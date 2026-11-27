@@ -6,6 +6,7 @@ const BreakoutAdvancedShaders = @import("./build/BreakoutAdvancedShaders.zig");
 const LayoutApp = @import("./build/Layout.zig");
 const SDL3 = @import("./build/SDL3.zig");
 const Box2D = @import("./build/Box2D.zig");
+const FreeType = @import("./build/FreeType.zig");
 const FuzzTests = @import("./build/FuzzTests.zig");
 const BenchTests = @import("./build/BenchTests.zig");
 const Tests = @import("./build/Tests.zig");
@@ -31,6 +32,9 @@ pub const Options = struct {
     BOX2D_DISABLE_SIMD: bool,
     BOX2D_COMPILE_C_UNIT_TESTS: bool,
     BOX2D_COMPILE_ZIG_UNIT_TESTS: bool,
+    // FreeType options
+    INCLUDE_FREETYPE: bool,
+    FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG: bool,
 };
 
 pub const OptionsInLib = struct {
@@ -47,6 +51,9 @@ pub const OptionsInLib = struct {
     BOX2D_DISABLE_SIMD: bool,
     BOX2D_COMPILE_C_UNIT_TESTS: bool,
     BOX2D_COMPILE_ZIG_UNIT_TESTS: bool,
+    // FreeType options
+    INCLUDE_FREETYPE: bool,
+    FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG: bool,
 };
 
 pub fn build(b: *std.Build) void {
@@ -58,36 +65,41 @@ pub fn build(b: *std.Build) void {
         .TARGET = target,
         .OPTIMIZE = optimize,
         .USE_LLVM = FORCE_USE_LLVM or b.option(bool, "use-llvm", "use the LLVM compiler instead of the native x86-64 compiler (default: .debug = false, .Release___ = true)") orelse if (optimize == .debug) false else true,
-        .INCLUDE_SDL = b.option(bool, "include-sdl", "include SDL3 when building (default: true)") orelse true,
         .PREFERRED_LINKAGE = b.option(std.lang.LinkMode, "preferred-linkage", "Prefer building statically or dynamically linked libraries (default: static)") orelse .static,
         .STRIP_DEBUG = b.option(bool, "strip-debug", "Strip debug symbols (default: varies)") orelse (optimize != .debug),
         .POS_INDEPENDANT_CODE = b.option(bool, "pos-independant-code", "Produce position-independent code (default: varies)") orelse true,
         .LINK_TIME_OPTIMIZE = b.option(std.zig.LtoMode, "link-time-optimize", "Perform link time optimization (default: varies)") orelse if (optimize == .debug) std.zig.LtoMode.none else std.zig.LtoMode.full,
+        .INCLUDE_SDL = b.option(bool, "include-sdl", "include the SDL3 module (default: false)") orelse false,
         .SDL_EMSCRIPTEN_PTHREADS = b.option(bool, "sdl-emscripten-pthreads", "Build with pthreads support when targeting Emscripten (default: false)") orelse false,
         .SDL_INSTALL_BUILD_CONFIG_H = b.option(bool, "sdl-install-build-config-h", "Additionally install 'SDL_build_config.h' when installing SDL (default: false)") orelse false,
         .SDL_USER_HANDLES_MAIN = b.option(bool, "sdl-user-handles-main", "define `SDL_MAIN_HANDLED` when importing SDL (default: true)") orelse true,
         .SDL_USER_PROVIDES_CALLBACKS = b.option(bool, "sdl-user-provides-callbacks", "define `SDL_MAIN_USE_CALLBACKS` when importing SDL (default: false)") orelse false,
         .SDL_GFX_CONTROLLER_MAX_STORAGE_REGISTERS = b.option(u32, "sdl-gfx-controller-max-storage-registers", "max number of storage registers that can exist in one shader (default: 64)\n\t(# sampled textures + # storage textures + # storage buffers)") orelse 64,
-        .INCLUDE_BOX2D = b.option(bool, "include-box2d", "include Box2D when building (default: true)") orelse true,
+        .INCLUDE_BOX2D = b.option(bool, "include-box2d", "include the Box2D module (default: false)") orelse false,
         .BOX2D_DISABLE_SIMD = b.option(bool, "box2d-disable-simd", "disable Box2D SIMD math for compatibility (default: false)") orelse false,
         .BOX2D_COMPILE_C_UNIT_TESTS = b.option(bool, "box2d-c-unit-tests", "compile Box2D C unit tests (default: false)") orelse false,
         .BOX2D_COMPILE_ZIG_UNIT_TESTS = b.option(bool, "box2d-zig-unit-tests", "compile Box2D Zig unit tests (default: false)") orelse false,
+        .INCLUDE_FREETYPE = b.option(bool, "include-freetype", "include the FreeType module (default: false)") orelse false,
+        .FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG = b.option(bool, "freetype-enable-png-glyphs", "enable FreeType PNG encoded font glyphs by building libpng (default: false)") orelse false,
     };
 
     const opts_in_lib = OptionsInLib{
         .USE_LLVM = opts.USE_LLVM,
-        //
+        // SDL options
         .INCLUDE_SDL = opts.INCLUDE_SDL,
         .SDL_EMSCRIPTEN_PTHREADS = opts.SDL_EMSCRIPTEN_PTHREADS,
         .SDL_GFX_CONTROLLER_MAX_STORAGE_REGISTERS = opts.SDL_GFX_CONTROLLER_MAX_STORAGE_REGISTERS,
         .SDL_INSTALL_BUILD_CONFIG_H = opts.SDL_INSTALL_BUILD_CONFIG_H,
         .SDL_USER_HANDLES_MAIN = opts.SDL_USER_HANDLES_MAIN,
         .SDL_USER_PROVIDES_CALLBACKS = opts.SDL_USER_PROVIDES_CALLBACKS,
-        //
+        // Box2D options
         .INCLUDE_BOX2D = opts.INCLUDE_BOX2D,
         .BOX2D_DISABLE_SIMD = opts.BOX2D_DISABLE_SIMD,
         .BOX2D_COMPILE_C_UNIT_TESTS = opts.BOX2D_COMPILE_C_UNIT_TESTS,
         .BOX2D_COMPILE_ZIG_UNIT_TESTS = opts.BOX2D_COMPILE_C_UNIT_TESTS,
+        // FreeType options
+        .INCLUDE_FREETYPE = opts.INCLUDE_FREETYPE,
+        .FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG = opts.FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG,
     };
 
     const code_options = b.addOptions();

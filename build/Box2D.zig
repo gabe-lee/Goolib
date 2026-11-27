@@ -5,7 +5,7 @@ const translate_c = @import("translate_c");
 
 pub fn sub_build(b: *std.Build, goolib: *std.Build.Module, opts: Options) void {
     if (opts.INCLUDE_BOX2D) {
-        const box2d_dep: *std.Build.Dependency = b.dependency("box2d", .{
+        const box2d_dep = try b.dependencyLazy("box2d", .{
             .target = opts.TARGET,
             .optimize = opts.OPTIMIZE,
             .shared = opts.PREFERRED_LINKAGE == .dynamic,

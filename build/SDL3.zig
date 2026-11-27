@@ -3,9 +3,9 @@ const builtin = @import("builtin");
 const Options = @import("../build.zig").Options;
 const translate_c = @import("translate_c");
 
-pub fn sub_build(b: *std.Build, goolib: *std.Build.Module, opts: Options) void {
+pub fn sub_build(b: *std.Build, goolib: *std.Build.Module, opts: Options) !void {
     if (opts.INCLUDE_SDL) {
-        const sdl_dep: *std.Build.Dependency = b.dependency("sdl", .{
+        const sdl_dep = try b.dependencyLazy("sdl3", .{
             .target = opts.TARGET,
             .optimize = opts.OPTIMIZE,
             .preferred_linkage = opts.PREFERRED_LINKAGE,
@@ -17,7 +17,7 @@ pub fn sub_build(b: *std.Build, goolib: *std.Build.Module, opts: Options) void {
         });
         const sdl_lib: *std.Build.Step.Compile = sdl_dep.artifact("SDL3");
 
-        const translate_c_dep = b.dependency("translate_c", .{});
+        const translate_c_dep = try b.dependencyLazy("translate_c", .{});
         const header_content = b.fmt(
             \\#define SDL_DISABLE_OLD_NAMES
             \\#include <SDL3/SDL.h>
@@ -31,7 +31,5 @@ pub fn sub_build(b: *std.Build, goolib: *std.Build.Module, opts: Options) void {
         });
         translator.linkLibrary(sdl_lib);
         goolib.addImport("sdl3_c", translator.mod);
-
-        // goolib.linkLibrary(sdl_lib);
     }
 }
