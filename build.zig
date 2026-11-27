@@ -6,6 +6,7 @@ const BreakoutAdvancedShaders = @import("./build/BreakoutAdvancedShaders.zig");
 const LayoutApp = @import("./build/Layout.zig");
 const SDL3 = @import("./build/SDL3.zig");
 const Box2D = @import("./build/Box2D.zig");
+const EziCode = @import("./build/EziCode.zig");
 const FreeType = @import("./build/FreeType.zig");
 const HarfBuzz = @import("./build/HarfBuzz.zig");
 const LibPNG = @import("./build/LibPNG.zig");
@@ -35,6 +36,8 @@ pub const Options = struct {
     BOX2D_DISABLE_SIMD: bool,
     BOX2D_COMPILE_C_UNIT_TESTS: bool,
     BOX2D_COMPILE_ZIG_UNIT_TESTS: bool,
+    // ezi-code options
+    INCLUDE_EZI_CODE: bool,
     // FreeType options
     INCLUDE_FREETYPE: bool,
     FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG: bool,
@@ -60,6 +63,8 @@ pub const OptionsInLib = struct {
     BOX2D_DISABLE_SIMD: bool,
     BOX2D_COMPILE_C_UNIT_TESTS: bool,
     BOX2D_COMPILE_ZIG_UNIT_TESTS: bool,
+    // ezi-code options
+    INCLUDE_EZI_CODE: bool,
     // FreeType options
     INCLUDE_FREETYPE: bool,
     FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG: bool,
@@ -94,6 +99,7 @@ pub fn build(b: *std.Build) !void {
         .BOX2D_DISABLE_SIMD = b.option(bool, "box2d-disable-simd", "disable Box2D SIMD math for compatibility (default: false)") orelse false,
         .BOX2D_COMPILE_C_UNIT_TESTS = b.option(bool, "box2d-c-unit-tests", "compile Box2D C unit tests (default: false)") orelse false,
         .BOX2D_COMPILE_ZIG_UNIT_TESTS = b.option(bool, "box2d-zig-unit-tests", "compile Box2D Zig unit tests (default: false)") orelse false,
+        .INCLUDE_EZI_CODE = b.option(bool, "include-ezi-code", "include the ezi-code module (default: false)") orelse false,
         .INCLUDE_FREETYPE = b.option(bool, "include-freetype", "include the FreeType module (default: false)") orelse false,
         .FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG = b.option(bool, "freetype-enable-png-glyphs", "enable FreeType PNG encoded font glyphs by building libpng (default: false)") orelse false,
         .INCLUDE_HARFBUZZ = b.option(bool, "include-harfbuzz", "include the HarfBuzz module (default: false)") orelse false,
@@ -101,7 +107,9 @@ pub fn build(b: *std.Build) !void {
         .INCLUDE_ZLIB = b.option(bool, "include-zlib", "include the zlib module (default: false)") orelse false,
     };
 
+    // FreeType needs libpng when PNG-encoded glyph support is requested.
     const include_libpng = opts.INCLUDE_LIBPNG or opts.FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG;
+    // FreeType and libpng both link against the same zlib build.
     const include_zlib = opts.INCLUDE_ZLIB or include_libpng or opts.INCLUDE_FREETYPE;
 
     const opts_in_lib = OptionsInLib{
@@ -118,6 +126,8 @@ pub fn build(b: *std.Build) !void {
         .BOX2D_DISABLE_SIMD = opts.BOX2D_DISABLE_SIMD,
         .BOX2D_COMPILE_C_UNIT_TESTS = opts.BOX2D_COMPILE_C_UNIT_TESTS,
         .BOX2D_COMPILE_ZIG_UNIT_TESTS = opts.BOX2D_COMPILE_C_UNIT_TESTS,
+        // ezi-code options
+        .INCLUDE_EZI_CODE = opts.INCLUDE_EZI_CODE,
         // FreeType options
         .INCLUDE_FREETYPE = opts.INCLUDE_FREETYPE,
         .FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG = opts.FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG,
@@ -149,6 +159,7 @@ pub fn build(b: *std.Build) !void {
     //OPTIONAL DEPENDANCIES
     try SDL3.sub_build(b, goolib, opts);
     try Box2D.sub_build(b, goolib, opts);
+    try EziCode.sub_build(b, goolib, opts);
     const zlib = try ZLib.sub_build(b, goolib, opts);
     const libpng = try LibPNG.sub_build(b, goolib, opts, zlib);
     const freetype = try FreeType.sub_build(b, goolib, opts, zlib, libpng);
