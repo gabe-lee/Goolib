@@ -177,6 +177,30 @@ pub const AllocSource = union(AllocSourceKind) {
         return AllocSource{ .COMPILANT_INSTANTIATED_ALLOCATOR_COMPTIME_PTR = .{ .INSTANTIATED_ALLOC = INSTANTIATED_ALLOC, .INSTANTIATED_ALLOC_PTR = PTR } };
     }
 
+    pub fn cached_to_passed_get_parent_child(comptime self: AllocSource) struct { AllocSource, AllocSource } {
+        const child: AllocSource = switch (comptime self) {
+            .NEVER_ALLOCATES,
+            .PASSED_ALLOCATOR_INTERFACE,
+            .COMPTIME_ALLOCATOR_INTERFACE_PTR,
+            .COMPILANT_GLOBAL_ALLOCATOR,
+            .COMPILANT_INSTANTIATED_ALLOCATOR_PASSED_PTR,
+            .COMPILANT_INSTANTIATED_ALLOCATOR_COMPTIME_PTR,
+            => self,
+            .CACHED_ALLOCATOR_INTERFACE => AllocSource.passed_allocator_interface(),
+            .COMPILANT_INSTANTIATED_ALLOCATOR_CACHED_PTR => |TYPE| AllocSource.compliant_instantiated_allocator_passed_ptr(TYPE),
+        };
+        const parent: AllocSource = switch (comptime self) {
+            .NEVER_ALLOCATES,
+            .COMPTIME_ALLOCATOR_INTERFACE_PTR,
+            .COMPILANT_GLOBAL_ALLOCATOR,
+            .COMPILANT_INSTANTIATED_ALLOCATOR_COMPTIME_PTR,
+            => AllocSource.never_allocates(),
+            .PASSED_ALLOCATOR_INTERFACE, .CACHED_ALLOCATOR_INTERFACE => AllocSource.cached_allocator_interface(),
+            .COMPILANT_INSTANTIATED_ALLOCATOR_PASSED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_CACHED_PTR => |TYPE| AllocSource.compliant_instantiated_allocator_cached_ptr(TYPE),
+        };
+        return .{ parent, child };
+    }
+
     pub fn CONST_TYPE(comptime self: AllocSource) type {
         return switch (comptime self) {
             .NEVER_ALLOCATES => void,
