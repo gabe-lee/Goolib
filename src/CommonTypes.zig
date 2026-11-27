@@ -39,6 +39,9 @@ const assert_unreachable = Assert.assert_unreachable;
 /// - It should choose some default type/value for this parameter
 pub const Auto = struct {};
 
+/// An alternative to `void: {}` 
+pub const Empty = struct {};
+
 /// TODO documentation
 pub const ShapeWinding = enum(i8) {
     /// TODO documentation

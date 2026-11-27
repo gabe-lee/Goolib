@@ -9,8 +9,8 @@
             .lazy = true,
         },
         .harfbuzz = .{
-            .url = "git+https://github.com/allyourcodebase/harfbuzz.git#f0ef449604b91b6c8114c9e45eb89c268c8b3513",
-            .hash = "harfbuzz-14.4.0-Ip1VAiYQAACn-VyaB8b0cfn4QvbblcAz270gTKMGrL1l",
+            .url = "git+https://github.com/harfbuzz/harfbuzz.git?ref=14.4.0#36cb489cb02ce4b92099669ba9f9bea348eff93f",
+            .hash = "N-V-__8AAAJ_FwYXbjMIdM8T_4Z402GcERnA3uFfjFDuQP4c",
             .lazy = true,
         },
         .sdl = .{
@@ -24,8 +24,18 @@
             .lazy = true,
         },
         .freetype = .{
-            .url = "git+https://github.com/allyourcodebase/freetype.git#4317b65493b7acf63b8c4e5e8818597aa50c39d0",
-            .hash = "freetype-2.14.3-C3-WdcEaAAD-lcpr49B1QSWrwRLJbTI47BrkJJe5202A",
+            .url = "https://downloads.sourceforge.net/project/freetype/freetype2/2.15.0/freetype-2.15.0.tar.xz?ts=gAAAAABrCc-kfhfZFBqT-vh6vo1Z6plcwu_dw2p6Fc3VZBJdhpwlXLE4USApeSqK7P5jvnBDuSXh7HAkoONazZExB4h3L1PUnQ%3D%3D&r=https%3A%2F%2Fsourceforge.net%2Fprojects%2Ffreetype%2Ffiles%2Ffreetype2%2F2.15.0%2Ffreetype-2.15.0.tar.xz%2Fdownload",
+            .hash = "N-V-__8AAOifNQHeG8LWEk8vTKJvdEHXW0b89201Lv65Zcj1",
+            .lazy = true,
+        },
+        .libpng = .{
+            .url = "https://github.com/glennrp/libpng/archive/refs/tags/v1.6.59.tar.gz",
+            .hash = "N-V-__8AALklYQB8O4neIy7xVIGTKkDqkIwe5uoN9ExqSXov",
+            .lazy = true,
+        },
+        .zlib = .{
+            .url = "https://github.com/madler/zlib/archive/refs/tags/v1.3.2.tar.gz",
+            .hash = "N-V-__8AAI4ANwDM8MWhHTUFLKfvLE_n2NQk6mh0sFDzhTqO",
             .lazy = true,
         },
         .ezi_code = .{

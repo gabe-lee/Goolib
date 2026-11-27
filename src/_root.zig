@@ -26,7 +26,7 @@ const build = @import("builtin");
 const CONFIG_STRUCT = @import("config");
 pub const CONFIG = CONFIG_STRUCT.OPTS;
 
-pub const VERSION = "0.5.0";
+pub const VERSION = "0.9.0";
 pub const NAME = "Goolib";
 
 pub const AABB2 = @import("./AABB2.zig");
@@ -95,10 +95,10 @@ pub const Stack = @import("./Stack.zig");
 pub const SweepPruneList = @import("./SweepPruneList.zig");
 // pub const StaticAllocVectorizedStructOfArrays = @import("./StaticAllocVectorizedStructOfArrays.zig");
 pub const Testing = @import("./Testing.zig");
+pub const Text = @import("./Text.zig");
 pub const Threading = @import("./Threading.zig");
 pub const Time = @import("./Time.zig");
 // pub const Traverser = @import("./Traverser.zig");
-pub const TrueType = @import("./TrueType.zig");
 pub const Types = @import("./Types.zig");
 pub const UniqueQueue = @import("./UniqueQueue.zig");
 pub const Utils = @import("./Utils.zig");
@@ -170,10 +170,10 @@ comptime {
         // _ = @import("./StaticAllocVectorizedStructOfArrays.zig");
         // _ = @import("./Template.zig");
         _ = @import("./Testing.zig");
+        _ = @import("./Text.zig");
         _ = @import("./Threading.zig");
         _ = @import("./Time.zig");
         // _ = @import("./Traverser.zig");
-        _ = @import("./TrueType.zig");
         _ = @import("./Types.zig");
         _ = @import("./UniqueQueue.zig");
         _ = @import("./Utils.zig");

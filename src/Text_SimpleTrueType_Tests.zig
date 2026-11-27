@@ -62,13 +62,13 @@ const assert_unreachable = Assert.assert_unreachable;
 const num_cast = Cast.num_cast;
 const read_int = std.mem.readInt;
 
-const Vertex = Root.TrueType.Vertex;
-const VertexListPool = Root.TrueType.VertexListPool;
-const TrueTypeFont = Root.TrueType.TrueTypeFont;
-const convert_vertex_list_to_shape = Root.TrueType.convert_vertex_list_to_shape;
-const ShapedGlyphList = Root.TrueType.ShapedGlyphList;
+const Vertex = Root.Text.SimpleTrueType.Vertex;
+const VertexListPool = Root.Text.SimpleTrueType.VertexListPool;
+const TrueTypeFont = Root.Text.SimpleTrueType.TrueTypeFont;
+const convert_vertex_list_to_shape = Root.Text.SimpleTrueType.convert_vertex_list_to_shape;
+const ShapedGlyphList = Root.Text.SimpleTrueType.ShapedGlyphList;
 
-test "TrueTypeFont -> load and render chars" {
+test "SimpleTrueType load and render chars" {
     @setEvalBranchQuota(5000);
     const alloc = std.heap.smp_allocator;
     const OUT_DEF = DataGridModule.GridDefinition{

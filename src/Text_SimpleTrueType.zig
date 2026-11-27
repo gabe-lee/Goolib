@@ -59,6 +59,7 @@
 //! AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
 //! ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 //! WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+//!
 //! ### License (https://codeberg.org/andrewrk/TrueType): MIT
 //! The MIT License (Expat)
 //!
@@ -105,7 +106,7 @@
 
 comptime {
     if (build.is_test) {
-        _ = @import("./TrueType_Tests.zig");
+        _ = @import("./Text_SimpleTrueType_Tests.zig");
     }
 }
 

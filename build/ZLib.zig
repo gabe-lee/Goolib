@@ -8,7 +8,7 @@ pub const Build = struct {
 };
 
 pub fn sub_build(b: *std.Build, goolib: *std.Build.Module, opts: Options) !?Build {
-    if (!opts.INCLUDE_ZLIB and !opts.INCLUDE_LIBPNG and (!opts.INCLUDE_FREETYPE or !opts.FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG)) return null;
+    if (!opts.INCLUDE_ZLIB and !opts.INCLUDE_LIBPNG and !opts.INCLUDE_FREETYPE and !opts.FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG) return null;
 
     const zlib_dep = try b.dependencyLazy("zlib", .{});
 

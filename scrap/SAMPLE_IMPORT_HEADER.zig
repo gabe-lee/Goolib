@@ -32,6 +32,7 @@ const DEBUG = std.debug.print;
 
 /// Goolib imports
 const Root = @import("./_root.zig");
+const CONFIG = Root.CONFIG;
 const Cast = Root.Cast;
 const Type = Root.Types;
 const Math = Root.Math;

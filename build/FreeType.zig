@@ -12,7 +12,7 @@ pub const Build = struct {
 pub fn sub_build(b: *std.Build, goolib: *std.Build.Module, opts: Options, zlib: ?ZLib.Build, libpng: ?LibPNG.Build) !?Build {
     if (!opts.INCLUDE_FREETYPE) return null;
 
-    const upstream = try b.dependencyLazy("freetype", .{});
+    const freetype_lib = try b.dependencyLazy("freetype", .{});
     const zlib_build = zlib orelse return error.ZLibMustBeBuiltBeforeFreeType;
 
     const lib = b.addLibrary(.{
@@ -26,7 +26,7 @@ pub fn sub_build(b: *std.Build, goolib: *std.Build.Module, opts: Options, zlib: 
             .strip = opts.STRIP_DEBUG,
         }),
     });
-    lib.root_module.addIncludePath(upstream.path("include"));
+    lib.root_module.addIncludePath(freetype_lib.path("include"));
 
     var flags: std.ArrayList([]const u8) = .empty;
     defer flags.deinit(b.allocator);
@@ -50,22 +50,22 @@ pub fn sub_build(b: *std.Build, goolib: *std.Build.Module, opts: Options, zlib: 
     }
 
     lib.root_module.addCSourceFiles(.{
-        .root = upstream.path(""),
+        .root = freetype_lib.path(""),
         .files = source_files,
         .flags = flags.items,
     });
 
     switch (opts.TARGET.result.os.tag) {
         .linux => lib.root_module.addCSourceFile(.{
-            .file = upstream.path("builds/unix/ftsystem.c"),
+            .file = freetype_lib.path("builds/unix/ftsystem.c"),
             .flags = flags.items,
         }),
         .windows => lib.root_module.addCSourceFile(.{
-            .file = upstream.path("builds/windows/ftsystem.c"),
+            .file = freetype_lib.path("builds/windows/ftsystem.c"),
             .flags = flags.items,
         }),
         else => lib.root_module.addCSourceFile(.{
-            .file = upstream.path("src/base/ftsystem.c"),
+            .file = freetype_lib.path("src/base/ftsystem.c"),
             .flags = flags.items,
         }),
     }
@@ -73,21 +73,21 @@ pub fn sub_build(b: *std.Build, goolib: *std.Build.Module, opts: Options, zlib: 
     switch (opts.TARGET.result.os.tag) {
         .windows => {
             lib.root_module.addCSourceFile(.{
-                .file = upstream.path("builds/windows/ftdebug.c"),
+                .file = freetype_lib.path("builds/windows/ftdebug.c"),
                 .flags = flags.items,
             });
             lib.root_module.addWin32ResourceFile(.{
-                .file = upstream.path("src/base/ftver.rc"),
+                .file = freetype_lib.path("src/base/ftver.rc"),
             });
         },
         else => lib.root_module.addCSourceFile(.{
-            .file = upstream.path("src/base/ftdebug.c"),
+            .file = freetype_lib.path("src/base/ftdebug.c"),
             .flags = flags.items,
         }),
     }
 
     lib.installHeadersDirectory(
-        upstream.path("include"),
+        freetype_lib.path("include"),
         "",
         .{ .include_extensions = &.{".h"} },
     );
@@ -134,7 +134,7 @@ pub fn sub_build(b: *std.Build, goolib: *std.Build.Module, opts: Options, zlib: 
 
     return .{
         .lib = lib,
-        .include_path = upstream.path("include"),
+        .include_path = freetype_lib.path("include"),
     };
 }
 
