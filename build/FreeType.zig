@@ -179,4 +179,5 @@ const source_files: []const []const u8 = &.{
     "src/type1/type1.c",
     "src/type42/type42.c",
     "src/winfonts/winfnt.c",
+    "src/hvf/hvf.c",
 };
