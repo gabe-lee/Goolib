@@ -7,6 +7,9 @@ const LayoutApp = @import("./build/Layout.zig");
 const SDL3 = @import("./build/SDL3.zig");
 const Box2D = @import("./build/Box2D.zig");
 const FreeType = @import("./build/FreeType.zig");
+const HarfBuzz = @import("./build/HarfBuzz.zig");
+const LibPNG = @import("./build/LibPNG.zig");
+const ZLib = @import("./build/ZLib.zig");
 const FuzzTests = @import("./build/FuzzTests.zig");
 const BenchTests = @import("./build/BenchTests.zig");
 const Tests = @import("./build/Tests.zig");
@@ -35,6 +38,12 @@ pub const Options = struct {
     // FreeType options
     INCLUDE_FREETYPE: bool,
     FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG: bool,
+    // HarfBuzz options
+    INCLUDE_HARFBUZZ: bool,
+    // libpng options
+    INCLUDE_LIBPNG: bool,
+    // zlib options
+    INCLUDE_ZLIB: bool,
 };
 
 pub const OptionsInLib = struct {
@@ -54,9 +63,15 @@ pub const OptionsInLib = struct {
     // FreeType options
     INCLUDE_FREETYPE: bool,
     FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG: bool,
+    // HarfBuzz options
+    INCLUDE_HARFBUZZ: bool,
+    // libpng options
+    INCLUDE_LIBPNG: bool,
+    // zlib options
+    INCLUDE_ZLIB: bool,
 };
 
-pub fn build(b: *std.Build) void {
+pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
@@ -81,7 +96,13 @@ pub fn build(b: *std.Build) void {
         .BOX2D_COMPILE_ZIG_UNIT_TESTS = b.option(bool, "box2d-zig-unit-tests", "compile Box2D Zig unit tests (default: false)") orelse false,
         .INCLUDE_FREETYPE = b.option(bool, "include-freetype", "include the FreeType module (default: false)") orelse false,
         .FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG = b.option(bool, "freetype-enable-png-glyphs", "enable FreeType PNG encoded font glyphs by building libpng (default: false)") orelse false,
+        .INCLUDE_HARFBUZZ = b.option(bool, "include-harfbuzz", "include the HarfBuzz module (default: false)") orelse false,
+        .INCLUDE_LIBPNG = b.option(bool, "include-libpng", "include the libpng module (default: false)") orelse false,
+        .INCLUDE_ZLIB = b.option(bool, "include-zlib", "include the zlib module (default: false)") orelse false,
     };
+
+    const include_libpng = opts.INCLUDE_LIBPNG or opts.FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG;
+    const include_zlib = opts.INCLUDE_ZLIB or include_libpng or opts.INCLUDE_FREETYPE;
 
     const opts_in_lib = OptionsInLib{
         .USE_LLVM = opts.USE_LLVM,
@@ -100,12 +121,18 @@ pub fn build(b: *std.Build) void {
         // FreeType options
         .INCLUDE_FREETYPE = opts.INCLUDE_FREETYPE,
         .FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG = opts.FREETYPE_ENABLE_PNG_GLYPHS_VIA_LIBPNG,
+        // HarfBuzz options
+        .INCLUDE_HARFBUZZ = opts.INCLUDE_HARFBUZZ,
+        // libpng options
+        .INCLUDE_LIBPNG = include_libpng,
+        // zlib options
+        .INCLUDE_ZLIB = include_zlib,
     };
 
     const code_options = b.addOptions();
     code_options.addOption(OptionsInLib, "OPTS", opts_in_lib);
 
-    const LIBC = opts.INCLUDE_SDL or opts.INCLUDE_BOX2D;
+    const LIBC = opts.INCLUDE_SDL or opts.INCLUDE_BOX2D or opts.INCLUDE_FREETYPE or opts.INCLUDE_HARFBUZZ or include_zlib;
 
     //MAIN LIBRARY
     const goolib = b.addModule("Goolib", .{
@@ -120,8 +147,12 @@ pub fn build(b: *std.Build) void {
     goolib.addImport("config", code_options.createModule());
 
     //OPTIONAL DEPENDANCIES
-    SDL3.sub_build(b, goolib, opts);
-    Box2D.sub_build(b, goolib, opts);
+    try SDL3.sub_build(b, goolib, opts);
+    try Box2D.sub_build(b, goolib, opts);
+    const zlib = try ZLib.sub_build(b, goolib, opts);
+    const libpng = try LibPNG.sub_build(b, goolib, opts, zlib);
+    const freetype = try FreeType.sub_build(b, goolib, opts, zlib, libpng);
+    try HarfBuzz.sub_build(b, goolib, opts, freetype);
 
     //SAMPLE APPS
     BreakoutApp.sub_build(b, goolib, opts);
