@@ -38,9 +38,9 @@ const Assert = Root.Assert;
 const Types = Root.Types;
 const assert_with_reason = Assert.assert_with_reason;
 const assert_unreachable = Assert.assert_unreachable;
-const ptr_cast = Root.Cast.ptr_cast;
+const addr_cast = Root.Cast.addr_cast;
 const num_cast = Root.Cast.num_cast;
-const bit_cast = Root.Cast.bit_cast;
+const bitcast = Root.Cast.bitcast;
 
 const Kind = Types.Kind;
 const KindInfo = Types.KindInfo;
@@ -121,8 +121,8 @@ pub fn num_to_hex(num: anytype, comptime SETTINGS: NumToHexSettings) NumToHexRes
     var char_idx: u32 = RESULT.MAX_BYTE_LEN - 1;
     var hex_remaining: u32 = RESULT.MAX_HEX_CHARS;
     var val_remaining: Types.UnsignedIntegerWithSameSize(T), const is_neg: bool = switch (KIND) {
-        .INT, .FLOAT => if (num < 0) .{ bit_cast(@abs(num), UINT), true } else .{ bit_cast(num, UINT), false },
-        else => .{ bit_cast(num, UINT), false },
+        .INT, .FLOAT => if (num < 0) .{ bitcast(@abs(num), UINT), true } else .{ bitcast(num, UINT), false },
+        else => .{ bitcast(num, UINT), false },
     };
     const USE_SEPS = SETTINGS.separate_every_n_nibbles != null;
     const SEP_EVERY_N = if (SETTINGS.separate_every_n_nibbles) |N| @max(1, N);

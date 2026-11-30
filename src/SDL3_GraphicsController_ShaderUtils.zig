@@ -71,7 +71,7 @@ const assert_with_reason = Assert.assert_with_reason;
 const assert_unreachable = Assert.assert_unreachable;
 const assert_comptime_write_failure = Assert.assert_comptime_write_failure;
 const num_cast = Cast.num_cast;
-const bit_cast = Cast.bit_cast;
+const bitcast = Cast.bitcast;
 
 const define_vec2_type = Vec2.define_vec2_type;
 const define_vec3_type = Vec3.define_vec3_type;

@@ -938,8 +938,20 @@ pub inline fn type_is_enum(comptime T: type) bool {
 pub inline fn type_is_union(comptime T: type) bool {
     return @typeInfo(T) == .@"union";
 }
+pub inline fn type_is_packed_union(comptime T: type) bool {
+    return @typeInfo(T) == .@"union" and @typeInfo(T).@"union".backing_integer != null;
+}
+pub inline fn type_is_packed_union_with_backing_type(comptime T: type, comptime INT: type) bool {
+    return @typeInfo(T) == .@"union" and @typeInfo(T).@"union".backing_integer != null and @typeInfo(T).@"union".backing_integer.? == INT;
+}
 pub inline fn type_is_struct(comptime T: type) bool {
     return @typeInfo(T) == .@"struct";
+}
+pub inline fn type_is_packed_struct(comptime T: type) bool {
+    return @typeInfo(T) == .@"struct" and @typeInfo(T).@"struct".backing_integer != null;
+}
+pub inline fn type_is_packed_struct_with_backing_type(comptime T: type, comptime INT: type) bool {
+    return @typeInfo(T) == .@"struct" and @typeInfo(T).@"struct".backing_integer != null and @typeInfo(T).@"struct".backing_integer.? == INT;
 }
 pub inline fn type_is_tuple(comptime T: type) bool {
     return @typeInfo(T) == .@"struct" and @typeInfo(T).@"struct".is_tuple == true;

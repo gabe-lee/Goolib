@@ -36,7 +36,7 @@ const assert_with_reason = Assert.assert_with_reason;
 const Kind = Root.Types.Kind;
 const KindInfo = Root.Types.KindInfo;
 const num_cast = Root.Cast.num_cast;
-const bit_cast = Root.Cast.bit_cast;
+const bitcast = Root.Cast.bitcast;
 const int_cast_log2 = Root.Cast.int_cast_log2;
 const int_cast_log2_ceil = Root.Cast.int_cast_log2_ceil;
 
@@ -181,14 +181,14 @@ pub fn CompositeEnum(comptime ENUMS: anytype) type {
                 raw <<= FULL_SHIFT[IDX];
             }
             const raw_typed: TAG_RAW_TYPES[IDX] = @intCast(raw);
-            const tag_typed = if (ZIGZAG[IDX]) MathX.zig_zag_decode(TAG_TYPES[IDX], raw_typed) else bit_cast(raw_typed, TAG_TYPES[IDX]);
+            const tag_typed = if (ZIGZAG[IDX]) MathX.zig_zag_decode(TAG_TYPES[IDX], raw_typed) else bitcast(raw_typed, TAG_TYPES[IDX]);
             return @fromBackingInt(@intCast(tag_typed));
         }
 
         pub fn set(self: *Self, comptime enum_name: EnumName, val: EnumForName(enum_name)) void {
             const IDX = comptime @backingInt(enum_name);
             const tag_typed: TAG_TYPES[IDX] = @backingInt(val);
-            const raw_typed: TAG_RAW_TYPES[IDX] = if (ZIGZAG[IDX]) bit_cast(MathX.zig_zag_encode(tag_typed), TAG_RAW_TYPES[IDX]) else @bitCast(tag_typed);
+            const raw_typed: TAG_RAW_TYPES[IDX] = if (ZIGZAG[IDX]) bitcast(MathX.zig_zag_encode(tag_typed), TAG_RAW_TYPES[IDX]) else @bitCast(tag_typed);
             var new_raw: RAW = @intCast(raw_typed);
             if (FULL_SHIFT_DOWN[IDX]) {
                 new_raw <<= FULL_SHIFT[IDX];

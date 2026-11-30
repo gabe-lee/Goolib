@@ -41,7 +41,7 @@ const Utils = Root.Utils;
 const assert_with_reason = Assert.assert_with_reason;
 const assert_unreachable = Assert.assert_unreachable;
 const num_cast = Root.Cast.num_cast;
-const bit_cast = Root.Cast.bit_cast;
+const bitcast = Root.Cast.bitcast;
 pub const UnsignedIntegerWithSameSize = Types.UnsignedIntegerWithSameSize;
 pub const SignedIntegerWithSameSize = Types.SignedIntegerWithSameSize;
 const DEBUG = std.debug.print;
@@ -2039,6 +2039,6 @@ pub fn zig_zag_decode(comptime OUT: type, zig_zag: UnsignedIntegerWithSameSize(O
     const INT = SignedIntegerWithSameSize(OUT);
     const UINT = UnsignedIntegerWithSameSize(OUT);
     const uint: UINT = @bitCast(zig_zag);
-    const int: INT = (bit_cast(uint >> 1, INT)) ^ (-bit_cast(uint & 1, INT));
+    const int: INT = (bitcast(uint >> 1, INT)) ^ (-bitcast(uint & 1, INT));
     return @bitCast(int);
 }

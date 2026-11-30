@@ -990,7 +990,7 @@ pub const Thread = opaque {
     pub const from_c = c_opaque_conversions(Thread, C.SDL_Thread).from_c_ptr;
 
     pub fn create_thread_with_begin_end(thread_func: ?*const ThreadFunc, name: [*:0]const u8, userdata: ?*anyopaque, begin_func: ?*const ActionFuncCallback, end_func: ?*const ActionFuncCallback) Error!*Thread {
-        return ptr_cast_or_fail_err(*Thread, C.SDL_CreateThreadRuntime(Cast.ptr_cast(thread_func, C.SDL_ThreadFunction), name, userdata, begin_func, end_func));
+        return ptr_cast_or_fail_err(*Thread, C.SDL_CreateThreadRuntime(Cast.addr_cast(thread_func, C.SDL_ThreadFunction), name, userdata, begin_func, end_func));
     }
     pub fn create_thread_with_props_begin_end(props: PropertiesID, begin_func: ?*const ActionFuncCallback, end_func: ?*const ActionFuncCallback) Error!*Thread {
         return ptr_cast_or_fail_err(*Thread, C.SDL_CreateThreadWithPropertiesRuntime(props.id, begin_func, end_func));
@@ -8847,7 +8847,7 @@ pub const App = struct {
         return C.SDL_RunApp(arg_count, @ptrCast(@alignCast(arg_list)), main_func, null);
     }
     pub fn run_app_with_callbacks(arg_count: c_int, arg_list: ?[*:null]?[*:0]u8, init_func: *const AppInitFunc, update_func: *const AppUpdateFunc, event_func: *const AppEventFunc, quit_func: *const AppQuitFunc) c_int {
-        return C.SDL_EnterAppMainCallbacks(arg_count, @ptrCast(@alignCast(arg_list)), Cast.ptr_cast(init_func, C.SDL_AppInit_func), Cast.ptr_cast(update_func, C.SDL_AppIterate_func), Cast.ptr_cast(event_func, C.SDL_AppEvent_func), Cast.ptr_cast(quit_func, C.SDL_AppQuit_func));
+        return C.SDL_EnterAppMainCallbacks(arg_count, @ptrCast(@alignCast(arg_list)), Cast.addr_cast(init_func, C.SDL_AppInit_func), Cast.addr_cast(update_func, C.SDL_AppIterate_func), Cast.addr_cast(event_func, C.SDL_AppEvent_func), Cast.addr_cast(quit_func, C.SDL_AppQuit_func));
     }
     pub fn GDK_suspend_complete() void {
         C.SDL_GDKSuspendComplete();

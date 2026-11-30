@@ -32,11 +32,155 @@ const Root = @import("./_root.zig");
 const Assert = Root.Assert;
 const Types = Root.Types;
 const Utils = Root.Utils;
-const List = Root.IList.List;
 const assert_with_reason = Assert.assert_with_reason;
 const assert_unreachable = Assert.assert_unreachable;
 const Log2Int = math.Log2Int;
 const Log2IntCeil = math.Log2IntCeil;
+
+pub fn ptralign_cast(in: anytype, comptime OUT: type) OUT {
+    return @ptrCast(@alignCast(in));
+}
+
+pub fn c_non_opaque_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type {
+    assert_with_reason(@sizeOf(ZIG_TYPE) == @sizeOf(C_TYPE), @src(), "zig type {s} does not have the same size as C type {s}", .{ @typeName(ZIG_TYPE), @typeName(C_TYPE) });
+    const DIRECT_INT = (Types.type_is_enum(ZIG_TYPE) or Types.type_is_packed_struct(ZIG_TYPE) or Types.type_is_packed_union(ZIG_TYPE)) and Types.type_is_int(C_TYPE);
+    return struct {
+        pub fn to_c(self: ZIG_TYPE) C_TYPE {
+            if (comptime DIRECT_INT) {
+                return @as(C_TYPE, @intCast(@backingInt(self)));
+            } else {
+                return @as(*const C_TYPE, @ptrCast(@alignCast(&self))).*;
+            }
+        }
+        pub fn to_c_ptr(self: *ZIG_TYPE) *C_TYPE {
+            return @ptrCast(@alignCast(self));
+        }
+        pub fn to_c_ptr_const(self: *const ZIG_TYPE) *const C_TYPE {
+            return @ptrCast(@alignCast(self));
+        }
+        pub fn to_c_ptr_extern(self: *ZIG_TYPE) [*c]C_TYPE {
+            return @ptrCast(@alignCast(self));
+        }
+        pub fn to_c_ptr_const_extern(self: *const ZIG_TYPE) [*c]const C_TYPE {
+            return @ptrCast(@alignCast(self));
+        }
+        pub fn to_c_ptr_extern_nullable(self: ?*ZIG_TYPE) [*c]C_TYPE {
+            return @ptrCast(@alignCast(self));
+        }
+        pub fn to_c_ptr_const_extern_nullable(self: ?*const ZIG_TYPE) [*c]const C_TYPE {
+            return @ptrCast(@alignCast(self));
+        }
+        pub fn from_c(c_struct: C_TYPE) ZIG_TYPE {
+            if (comptime DIRECT_INT) {
+                switch (comptime @typeInfo(ZIG_TYPE)) {
+                    .@"struct" => |S| {
+                        return @fromBackingInt(@as(S.backing_integer.?, @intCast(c_struct)));
+                    },
+                    .@"union" => |U| {
+                        return @fromBackingInt(@as(U.backing_integer.?, @intCast(c_struct)));
+                    },
+                    .@"enum" => |E| {
+                        return @fromBackingInt(@as(E.tag_type, @intCast(c_struct)));
+                    },
+                    else => unreachable,
+                }
+            } else {
+                return @as(*const ZIG_TYPE, @ptrCast(@alignCast(&c_struct))).*;
+            }
+        }
+        pub fn from_c_ptr(c_ptr: *C_TYPE) *ZIG_TYPE {
+            return @ptrCast(@alignCast(c_ptr));
+        }
+        pub fn from_c_ptr_const(c_ptr: *const C_TYPE) *const ZIG_TYPE {
+            return @ptrCast(@alignCast(c_ptr));
+        }
+        pub fn from_c_ptr_extern(c_ptr: [*c]C_TYPE) ?*ZIG_TYPE {
+            return @ptrCast(@alignCast(c_ptr));
+        }
+        pub fn from_c_ptr_const_extern(c_ptr: [*c]const C_TYPE) ?*const ZIG_TYPE {
+            return @ptrCast(@alignCast(c_ptr));
+        }
+        pub fn from_c_ptr_extern_never_null(c_ptr: [*c]C_TYPE) *ZIG_TYPE {
+            return @as(?*ZIG_TYPE, @ptrCast(@alignCast(c_ptr))).?;
+        }
+        pub fn from_c_ptr_const_extern_never_null(c_ptr: [*c]const C_TYPE) *const ZIG_TYPE {
+            return @as(?*ZIG_TYPE, @ptrCast(@alignCast(c_ptr))).?;
+        }
+    };
+}
+
+pub fn c_opaque_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type {
+    return struct {
+        pub fn to_c_ptr(self: *ZIG_TYPE) *C_TYPE {
+            return @ptrCast(@alignCast(self));
+        }
+        pub fn to_c_ptr_const(self: *const ZIG_TYPE) *const C_TYPE {
+            return @ptrCast(@alignCast(self));
+        }
+        pub fn to_c_ptr_extern(self: *ZIG_TYPE) [*c]C_TYPE {
+            return @ptrCast(@alignCast(self));
+        }
+        pub fn to_c_ptr_const_extern(self: *const ZIG_TYPE) [*c]const C_TYPE {
+            return @ptrCast(@alignCast(self));
+        }
+        pub fn to_c_ptr_extern_nullable(self: ?*ZIG_TYPE) [*c]C_TYPE {
+            return @ptrCast(@alignCast(self));
+        }
+        pub fn to_c_ptr_const_extern_nullable(self: ?*const ZIG_TYPE) [*c]const C_TYPE {
+            return @ptrCast(@alignCast(self));
+        }
+        pub fn from_c_ptr(c_ptr: *C_TYPE) *ZIG_TYPE {
+            return @ptrCast(@alignCast(c_ptr));
+        }
+        pub fn from_c_ptr_const(c_ptr: *const C_TYPE) *const ZIG_TYPE {
+            return @ptrCast(@alignCast(c_ptr));
+        }
+        pub fn from_c_ptr_extern(c_ptr: [*c]C_TYPE) ?*ZIG_TYPE {
+            return @ptrCast(@alignCast(c_ptr));
+        }
+        pub fn from_c_ptr_const_extern(c_ptr: [*c]const C_TYPE) ?*const ZIG_TYPE {
+            return @ptrCast(@alignCast(c_ptr));
+        }
+        pub fn from_c_ptr_extern_never_null(c_ptr: [*c]C_TYPE) *ZIG_TYPE {
+            return @as(?*ZIG_TYPE, @ptrCast(@alignCast(c_ptr))).?;
+        }
+        pub fn from_c_ptr_const_extern_never_null(c_ptr: [*c]const C_TYPE) *const ZIG_TYPE {
+            return @as(?*ZIG_TYPE, @ptrCast(@alignCast(c_ptr))).?;
+        }
+    };
+}
+
+pub fn c_enum_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type {
+    assert_with_reason(Types.type_is_enum(ZIG_TYPE), @src(), "ZIG_TYPE not an enum", .{});
+    assert_with_reason(Types.type_is_int(C_TYPE), @src(), "C_TYPE not an integer", .{});
+    return struct {
+        pub fn to_c(self: ZIG_TYPE) C_TYPE {
+            return @backingInt(self);
+        }
+        pub fn from_c(c_integer: C_TYPE) ZIG_TYPE {
+            return @fromBackingInt(@intCast(c_integer));
+        }
+    };
+}
+pub fn c_enum_conversions_compat(comptime ZIG_TYPE: type, comptime C_TYPE_INTER: type, comptime C_TYPE_FINAL: type) type {
+    assert_with_reason(Types.type_is_enum(ZIG_TYPE), @src(), "ZIG_TYPE not an enum", .{});
+    assert_with_reason(Types.type_is_int(C_TYPE_INTER), @src(), "C_TYPE not an integer", .{});
+    assert_with_reason(Types.type_is_int(C_TYPE_FINAL), @src(), "C_TYPE not an integer", .{});
+    return struct {
+        pub fn to_c_inter(self: ZIG_TYPE) C_TYPE_INTER {
+            return @backingInt(self);
+        }
+        pub fn from_c_inter(c_integer: C_TYPE_INTER) ZIG_TYPE {
+            return @fromBackingInt(@intCast(c_integer));
+        }
+        pub fn to_c(self: ZIG_TYPE) C_TYPE_FINAL {
+            return @intCast(@backingInt(self));
+        }
+        pub fn from_c(c_integer: C_TYPE_FINAL) ZIG_TYPE {
+            return @fromBackingInt(@intCast(@as(C_TYPE_INTER, @intCast(c_integer))));
+        }
+    };
+}
 
 fn force_bitcast_internal(comptime FROM: type, from: *const FROM, comptime TO: type, comptime ASSERT_SIZE: bool) TO {
     const TO_SIZE = @sizeOf(TO);
@@ -64,7 +208,7 @@ pub inline fn force_bitcast_diff_size(comptime FROM: type, from: *const FROM, co
     return force_bitcast_internal(FROM, from, TO, false);
 }
 
-pub inline fn bit_cast(from: anytype, comptime TO: type) TO {
+pub inline fn bitcast(from: anytype, comptime TO: type) TO {
     return @as(TO, @bitCast(from));
 }
 
@@ -299,24 +443,33 @@ pub fn num_cast(from: anytype, comptime TO: type) TO {
     };
 }
 
-pub inline fn ptr_cast(from: anytype, comptime TO: type) TO {
+pub inline fn addr_cast(from: anytype, comptime TO: type) TO {
     const FROM = @TypeOf(from);
     const FI = @typeInfo(FROM);
     const TI = @typeInfo(TO);
     var raw_addr: usize = 0;
+    var len: usize = 1;
+    var was_null: bool = false;
     switch (FI) {
         .pointer => |PTR_INFO| switch (PTR_INFO.size) {
-            .slice => raw_addr = @intFromPtr(from.ptr),
+            .slice => {
+                raw_addr = @intFromPtr(from.ptr);
+                len = from.len;
+            },
             else => raw_addr = @intFromPtr(from),
         },
         .optional => |OPT_INFO| {
+            const CI = @typeInfo(OPT_INFO.child);
+            comptime assert_with_reason(CI == .pointer or CI == .int, @src(), "optional child was not a pointer or integer, cannot cast it to a pointer or usize, got type {s}", .{@typeName(FROM)});
             if (from == null) {
-                raw_addr == 0;
+                was_null = true;
             } else {
-                const OPT_CHILD_INFO = @typeInfo(OPT_INFO.child);
-                switch (OPT_CHILD_INFO) {
+                switch (CI) {
                     .pointer => |CHILD_PTR_INFO| switch (CHILD_PTR_INFO.size) {
-                        .slice => raw_addr = @intFromPtr(from.?.ptr),
+                        .slice => raw_addr = {
+                            raw_addr = @intFromPtr(from.?.ptr);
+                            len = from.?.len;
+                        },
                         else => raw_addr = @intFromPtr(from.?),
                     },
                     .int => |INT_INFO| {
@@ -334,21 +487,25 @@ pub inline fn ptr_cast(from: anytype, comptime TO: type) TO {
         else => assert_with_reason(false, @src(), "cannot convert from type {s}", .{@typeName(FROM)}),
     }
     switch (TI) {
-        .pointer => |PTR_INFO| switch (PTR_INFO.size) {
-            .slice => {
-                assert_with_reason(mem.isAligned(raw_addr, PTR_INFO.attrs.@"align" orelse @alignOf(PTR_INFO.child)), @src(), "address {d} was not aligned to required alignment for type {s} ({d})", .{ raw_addr, @typeName(TO), PTR_INFO.attrs.@"align" orelse @alignOf(PTR_INFO.child) });
-                var to: TO = undefined;
-                to.ptr = @ptrFromInt(raw_addr);
-                to.len = 0;
-                return to;
-            },
-            else => {
-                assert_with_reason(mem.isAligned(raw_addr, PTR_INFO.attrs.@"align" orelse @alignOf(PTR_INFO.child)), @src(), "address {d} was not aligned to required alignment for type {s} ({d})", .{ raw_addr, @typeName(TO), PTR_INFO.attrs.@"align" orelse @alignOf(PTR_INFO.child) });
-                return @ptrFromInt(raw_addr);
-            },
+        .pointer => |PTR_INFO| {
+            assert_with_reason(!was_null, @src(), "input was null, cannot cast to non-nullable output", .{});
+            switch (PTR_INFO.size) {
+                .slice => {
+                    assert_with_reason(mem.isAligned(raw_addr, PTR_INFO.attrs.@"align" orelse @alignOf(PTR_INFO.child)), @src(), "address {d} was not aligned to required alignment for type {s} ({d})", .{ raw_addr, @typeName(TO), PTR_INFO.attrs.@"align" orelse @alignOf(PTR_INFO.child) });
+                    var to: TO = undefined;
+                    to.ptr = @ptrFromInt(raw_addr);
+                    const len_bytes = len * @sizeOf(FROM);
+                    to.len = @divExact(len_bytes, @sizeOf(TO));
+                    return to;
+                },
+                else => {
+                    assert_with_reason(mem.isAligned(raw_addr, PTR_INFO.attrs.@"align" orelse @alignOf(PTR_INFO.child)), @src(), "address {d} was not aligned to required alignment for type {s} ({d})", .{ raw_addr, @typeName(TO), PTR_INFO.attrs.@"align" orelse @alignOf(PTR_INFO.child) });
+                    return @ptrFromInt(raw_addr);
+                },
+            }
         },
         .optional => |OPT_INFO| {
-            if (raw_addr == 0) {
+            if (was_null) {
                 return null;
             } else {
                 const OPT_CHILD_INFO = @typeInfo(OPT_INFO.child);
@@ -358,7 +515,8 @@ pub inline fn ptr_cast(from: anytype, comptime TO: type) TO {
                             assert_with_reason(mem.isAligned(raw_addr, CHILD_PTR_INFO.attrs.@"align" orelse @alignOf(CHILD_PTR_INFO.child)), @src(), "address {d} was not aligned to required alignment for type {s} ({d})", .{ raw_addr, @typeName(TO), CHILD_PTR_INFO.attrs.@"align" orelse @alignOf(CHILD_PTR_INFO.child) });
                             var to: TO = undefined;
                             to.ptr = @ptrFromInt(raw_addr);
-                            to.len = 0;
+                            const len_bytes = len * @sizeOf(FROM);
+                            to.len = @divExact(len_bytes, @sizeOf(TO));
                             return to;
                         },
                         else => {
