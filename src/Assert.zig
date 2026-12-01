@@ -88,7 +88,7 @@ pub inline fn comptime_info_header(comptime in_comptime: bool, comptime src_loc:
     return print_header_no_special("INFO: ", in_comptime, src_loc, log);
 }
 
-pub inline fn assert_with_reason(condition: bool, comptime src_loc: ?SourceLocation, reason_fmt: []const u8, reason_args: anytype) void {
+pub inline fn assert_with_reason(condition: bool, comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, reason_args: anytype) void {
     const in_comptime = @inComptime();
     if (in_comptime or build.mode == .debug or build.mode == .safe) {
         if (!condition) {
@@ -106,15 +106,21 @@ pub inline fn assert_with_reason(condition: bool, comptime src_loc: ?SourceLocat
         }
     }
 }
-pub inline fn assert_with_reason_debug_only(condition: bool, comptime src_loc: ?SourceLocation, reason_fmt: []const u8, reason_args: anytype) void {
+pub inline fn ct_assert_with_reason(comptime condition: bool, comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, comptime reason_args: anytype) void {
+    comptime assert_with_reason(condition, src_loc, reason_fmt, reason_args);
+}
+pub inline fn assert_with_reason_debug_only(condition: bool, comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, reason_args: anytype) void {
     if (IS_DEBUG) {
         assert_with_reason(condition, src_loc, reason_fmt, reason_args);
     }
 }
+pub inline fn ct_assert_with_reason_debug_only(comptime condition: bool, comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, comptime reason_args: anytype) void {
+    comptime assert_with_reason_debug_only(condition, src_loc, reason_fmt, reason_args);
+}
 pub inline fn assert_in_comptime(comptime src_loc: ?SourceLocation) void {
     assert_with_reason(@inComptime(), src_loc, "this function can only be called in a comptime context. you may need to specifiy 'comptime' before the function call if the compiler cannot infer the context is comptime", .{});
 }
-pub inline fn assert_with_reason_always_panic(condition: bool, comptime src_loc: ?SourceLocation, reason_fmt: []const u8, reason_args: anytype) void {
+pub inline fn assert_with_reason_always_panic(condition: bool, comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, reason_args: anytype) void {
     if (!condition) {
         if (@inComptime()) {
             @compileError(std.fmt.comptimePrint(err_header(true, src_loc, reason_fmt), reason_args));
@@ -124,8 +130,11 @@ pub inline fn assert_with_reason_always_panic(condition: bool, comptime src_loc:
         unreachable;
     }
 }
+pub inline fn ct_assert_with_reason_always_panic(comptime condition: bool, comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, comptime reason_args: anytype) void {
+    comptime assert_with_reason_always_panic(condition, src_loc, reason_fmt, reason_args);
+}
 
-pub inline fn warn_with_reason(condition: bool, comptime src_loc: ?SourceLocation, reason_fmt: []const u8, reason_args: anytype) void {
+pub inline fn warn_with_reason(condition: bool, comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, reason_args: anytype) void {
     const in_comptime = @inComptime();
     if (in_comptime or build.mode == .debug or build.mode == .safe) {
         if (!condition) {
@@ -137,7 +146,10 @@ pub inline fn warn_with_reason(condition: bool, comptime src_loc: ?SourceLocatio
         }
     }
 }
-pub inline fn warn_with_reason_always(condition: bool, comptime src_loc: ?SourceLocation, reason_fmt: []const u8, reason_args: anytype) void {
+pub inline fn ct_warn_with_reason(comptime condition: bool, comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, comptime reason_args: anytype) void {
+    comptime warn_with_reason(condition, src_loc, reason_fmt, reason_args);
+}
+pub inline fn warn_with_reason_always(condition: bool, comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, reason_args: anytype) void {
     if (!condition) {
         if (@inComptime()) {
             @compileLog(std.fmt.comptimePrint(comptime_warn_header(true, src_loc, reason_fmt), reason_args));
@@ -146,8 +158,11 @@ pub inline fn warn_with_reason_always(condition: bool, comptime src_loc: ?Source
         }
     }
 }
+pub inline fn ct_warn_with_reason_always(comptime condition: bool, comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, comptime reason_args: anytype) void {
+    comptime warn_with_reason_always(condition, src_loc, reason_fmt, reason_args);
+}
 
-pub inline fn warn_unconditional(comptime src_loc: ?SourceLocation, reason_fmt: []const u8, reason_args: anytype) void {
+pub inline fn warn_unconditional(comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, reason_args: anytype) void {
     if (@inComptime() or build.mode == .debug or build.mode == .safe) {
         if (@inComptime()) {
             @compileLog(std.fmt.comptimePrint(comptime_warn_header(true, src_loc, reason_fmt), reason_args));
@@ -156,21 +171,35 @@ pub inline fn warn_unconditional(comptime src_loc: ?SourceLocation, reason_fmt: 
         }
     }
 }
+pub inline fn ct_warn_unconditional(comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, comptime reason_args: anytype) void {
+    comptime warn_unconditional(src_loc, reason_fmt, reason_args);
+}
 
-pub inline fn warn_unconditional_always(comptime src_loc: ?SourceLocation, reason_fmt: []const u8, reason_args: anytype) void {
+pub inline fn warn_unconditional_always(comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, reason_args: anytype) void {
     if (@inComptime()) {
         @compileLog(std.fmt.comptimePrint(comptime_warn_header(true, src_loc, reason_fmt), reason_args));
     } else {
         std.debug.print(warn_header(false, src_loc, reason_fmt), reason_args);
     }
 }
+pub inline fn ct_warn_unconditional_always(comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, comptime reason_args: anytype) void {
+    comptime warn_unconditional_always(src_loc, reason_fmt, reason_args);
+}
 
-pub inline fn assert_unreachable(comptime src_loc: ?SourceLocation, reason_fmt: []const u8, reason_args: anytype) noreturn {
+pub inline fn assert_unreachable(comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, reason_args: anytype) noreturn {
     assert_with_reason(false, src_loc, reason_fmt, reason_args);
     unreachable;
 }
-pub inline fn assert_unreachable_always_panic(comptime src_loc: ?SourceLocation, reason_fmt: []const u8, reason_args: anytype) noreturn {
+pub inline fn ct_assert_unreachable(comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, comptime reason_args: anytype) noreturn {
+    comptime assert_with_reason(false, src_loc, reason_fmt, reason_args);
+    unreachable;
+}
+pub inline fn assert_unreachable_always_panic(comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, reason_args: anytype) noreturn {
     assert_with_reason_always_panic(false, src_loc, reason_fmt, reason_args);
+    unreachable;
+}
+pub inline fn ct_assert_unreachable_always_panic(comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, comptime reason_args: anytype) noreturn {
+    comptime assert_with_reason_always_panic(false, src_loc, reason_fmt, reason_args);
     unreachable;
 }
 
@@ -178,10 +207,17 @@ pub inline fn assert_unreachable_err(comptime src_loc: ?SourceLocation, err: any
     assert_with_reason(false, src_loc, "errors are expected to be unreachable here, got err: {s}", .{@errorName(err)});
     unreachable;
 }
+pub inline fn ct_assert_unreachable_err(comptime src_loc: ?SourceLocation, comptime err: anyerror) noreturn {
+    comptime assert_unreachable_err(src_loc, err);
+}
 
 pub inline fn assert_unreachable_err_always_panic(comptime src_loc: ?SourceLocation, err: anyerror) noreturn {
     assert_with_reason_always_panic(false, src_loc, "errors are expected to be unreachable here, got err: {s}", .{@errorName(err)});
     unreachable;
+}
+
+pub inline fn ct_assert_unreachable_err_always_panic(comptime src_loc: ?SourceLocation, comptime err: anyerror) noreturn {
+    comptime assert_unreachable_err_always_panic(src_loc, err);
 }
 
 pub fn assert_pointer_resides_in_slice(comptime T: type, slice: []const T, pointer: *const T, comptime src_loc: ?SourceLocation) void {
@@ -222,40 +258,49 @@ pub inline fn assert_allocation_failure_always_panic(comptime src: ?SourceLocati
     assert_with_reason_always_panic(false, src, "failed to allocate memory for {d} items of type {s} (size needed = {d} bytes), error = {s}", .{ count, @typeName(T), count * @sizeOf(T), @errorName(err) });
     unreachable;
 }
-pub fn assert_comptime_write_failure(comptime src: ?SourceLocation, err: anyerror) noreturn {
-    assert_with_reason(false, src, "a comptime write operation faied, error = {s}", .{@errorName(err)});
+pub fn assert_comptime_write_failure(comptime src: ?SourceLocation, comptime err: anyerror) noreturn {
+    comptime assert_with_reason(false, src, "a comptime write operation faied, error = {s}", .{@errorName(err)});
     unreachable;
 }
 
 pub fn assert_field_is_type(comptime field: std.lang.Type.StructField, comptime T: type) void {
-    assert_with_reason(field.type == T, @src(), "field `{s}` was type `{s}`, but needed to be type `{s}`", .{ field.name, @typeName(field.type), @typeName(T) });
+    comptime assert_with_reason(field.type == T, @src(), "field `{s}` was type `{s}`, but needed to be type `{s}`", .{ field.name, @typeName(field.type), @typeName(T) });
 }
 
 pub fn assert_is_type(comptime THIS_T: type, comptime NEED_T: type) void {
-    assert_with_reason(THIS_T == NEED_T, @src(), "got type `{s}`, but needed type `{s}`", .{ @typeName(THIS_T), @typeName(NEED_T) });
+    comptime assert_with_reason(THIS_T == NEED_T, @src(), "got type `{s}`, but needed type `{s}`", .{ @typeName(THIS_T), @typeName(NEED_T) });
 }
 
 pub fn assert_is_float(comptime T: type, comptime src: ?SourceLocation) void {
-    assert_with_reason(Types.type_is_float(T), src, "type must be a float type, got type `{s}`", .{@typeName(T)});
+    comptime assert_with_reason(Types.type_is_float(T), src, "type must be a float type, got type `{s}`", .{@typeName(T)});
 }
 pub fn assert_is_int(comptime T: type, comptime src: ?SourceLocation) void {
-    assert_with_reason(Types.type_is_int(T), src, "type must be an integer type, got type `{s}`", .{@typeName(T)});
+    comptime assert_with_reason(Types.type_is_int(T), src, "type must be an integer type, got type `{s}`", .{@typeName(T)});
 }
 pub fn assert_is_unsigned_int(comptime T: type, comptime src: ?SourceLocation) void {
-    assert_with_reason(Types.type_is_unsigned_int(T), src, "type must be an unsigned integer type, got type `{s}`", .{@typeName(T)});
+    comptime assert_with_reason(Types.type_is_unsigned_int(T), src, "type must be an unsigned integer type, got type `{s}`", .{@typeName(T)});
 }
 pub fn assert_is_signed_int(comptime T: type, comptime src: ?SourceLocation) void {
-    assert_with_reason(Types.type_is_signed_int(T), src, "type must be a signed integer type, got type `{s}`", .{@typeName(T)});
+    comptime assert_with_reason(Types.type_is_signed_int(T), src, "type must be a signed integer type, got type `{s}`", .{@typeName(T)});
 }
 
-pub fn warn_experimental(comptime src: SourceLocation, comptime msg: [:0]const u8, args: anytype) void {
+pub fn warn_experimental(comptime src: ?SourceLocation, comptime msg: [:0]const u8, args: anytype) void {
     warn_with_reason(SHOULD_ASSERT, src, "USING EXPERIMENTAL FEATURE: " ++ msg, args);
 }
-pub fn warn_untested(comptime src: SourceLocation, comptime msg: [:0]const u8, args: anytype) void {
+pub fn ct_warn_experimental(comptime src: ?SourceLocation, comptime msg: [:0]const u8, comptime args: anytype) void {
+    comptime warn_experimental(src, msg, args);
+}
+pub fn warn_untested(comptime src: ?SourceLocation, comptime msg: [:0]const u8, args: anytype) void {
     warn_with_reason(SHOULD_ASSERT, src, "USING FEATURE WITH NO TESTS: " ++ msg, args);
 }
-pub fn warn_has_bug_somewhere(comptime src: SourceLocation, comptime msg: [:0]const u8, args: anytype) void {
+pub fn ct_warn_untested(comptime src: ?SourceLocation, comptime msg: [:0]const u8, comptime args: anytype) void {
+    comptime warn_untested(src, msg, args);
+}
+pub fn warn_has_bug_somewhere(comptime src: ?SourceLocation, comptime msg: [:0]const u8, args: anytype) void {
     warn_with_reason(SHOULD_ASSERT, src, "FEATURE HAS UNLOCATED BUG: " ++ msg, args);
+}
+pub fn ct_warn_has_bug_somewhere(comptime src: ?SourceLocation, comptime msg: [:0]const u8, comptime args: anytype) void {
+    comptime warn_has_bug_somewhere(src, msg, args);
 }
 
 pub fn AssertHandler(comptime MODE: Common.AssertBehavior) type {
@@ -294,10 +339,10 @@ pub fn AssertHandler(comptime MODE: Common.AssertBehavior) type {
                 return @inComptime() or build.mode == .debug or build.mode == .safe;
             }
 
-            pub inline fn _with_reason(cond: bool, comptime src: ?SourceLocation, reason_fmt: []const u8, args: anytype) void {
+            pub inline fn _with_reason(cond: bool, comptime src: ?SourceLocation, comptime reason_fmt: []const u8, args: anytype) void {
                 assert_with_reason(cond, src, reason_fmt, args);
             }
-            pub inline fn _unreachable(comptime src: ?SourceLocation, reason_fmt: []const u8, args: anytype) noreturn {
+            pub inline fn _unreachable(comptime src: ?SourceLocation, comptime reason_fmt: []const u8, args: anytype) noreturn {
                 assert_unreachable(src, reason_fmt, args);
             }
             pub inline fn _unreachable_err(comptime src: ?SourceLocation, err: anyerror) noreturn {
@@ -320,10 +365,10 @@ pub fn AssertHandler(comptime MODE: Common.AssertBehavior) type {
                 return true;
             }
 
-            pub inline fn _with_reason(cond: bool, comptime src: ?SourceLocation, reason_fmt: []const u8, args: anytype) void {
+            pub inline fn _with_reason(cond: bool, comptime src: ?SourceLocation, comptime reason_fmt: []const u8, args: anytype) void {
                 assert_with_reason_always_panic(cond, src, reason_fmt, args);
             }
-            pub inline fn _unreachable(comptime src: ?SourceLocation, reason_fmt: []const u8, args: anytype) noreturn {
+            pub inline fn _unreachable(comptime src: ?SourceLocation, comptime reason_fmt: []const u8, args: anytype) noreturn {
                 assert_unreachable_always_panic(src, reason_fmt, args);
             }
             pub inline fn _unreachable_err(comptime src: ?SourceLocation, err: anyerror) noreturn {
@@ -368,12 +413,12 @@ pub fn WarnHandler(comptime MODE: Common.WarnBehavior) type {
                 return @inComptime() or build.mode == .debug;
             }
 
-            pub inline fn _with_reason(condition: bool, comptime src_loc: ?SourceLocation, reason_fmt: []const u8, reason_args: anytype) void {
+            pub inline fn _with_reason(condition: bool, comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, reason_args: anytype) void {
                 if (@inComptime() or build.mode == .debug) {
                     warn_with_reason(condition, src_loc, reason_fmt, reason_args);
                 }
             }
-            pub inline fn _unconditional(comptime src_loc: ?SourceLocation, reason_fmt: []const u8, reason_args: anytype) void {
+            pub inline fn _unconditional(comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, reason_args: anytype) void {
                 if (@inComptime() or build.mode == .debug) {
                     warn_unconditional(src_loc, reason_fmt, reason_args);
                 }
@@ -391,10 +436,10 @@ pub fn WarnHandler(comptime MODE: Common.WarnBehavior) type {
                 return @inComptime() or build.mode == .debug or build.mode == .safe;
             }
 
-            pub inline fn _with_reason(condition: bool, comptime src_loc: ?SourceLocation, reason_fmt: []const u8, reason_args: anytype) void {
+            pub inline fn _with_reason(condition: bool, comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, reason_args: anytype) void {
                 warn_with_reason(condition, src_loc, reason_fmt, reason_args);
             }
-            pub inline fn _unconditional(comptime src_loc: ?SourceLocation, reason_fmt: []const u8, reason_args: anytype) void {
+            pub inline fn _unconditional(comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, reason_args: anytype) void {
                 warn_unconditional(src_loc, reason_fmt, reason_args);
             }
             pub inline fn _exact_size_mismatch(a: anytype, b: anytype, comptime src_loc: ?SourceLocation) void {
@@ -408,10 +453,10 @@ pub fn WarnHandler(comptime MODE: Common.WarnBehavior) type {
                 return true;
             }
 
-            pub inline fn _with_reason(condition: bool, comptime src_loc: ?SourceLocation, reason_fmt: []const u8, reason_args: anytype) void {
+            pub inline fn _with_reason(condition: bool, comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, reason_args: anytype) void {
                 warn_with_reason_always(condition, src_loc, reason_fmt, reason_args);
             }
-            pub inline fn _unconditional(comptime src_loc: ?SourceLocation, reason_fmt: []const u8, reason_args: anytype) void {
+            pub inline fn _unconditional(comptime src_loc: ?SourceLocation, comptime reason_fmt: []const u8, reason_args: anytype) void {
                 warn_unconditional_always(src_loc, reason_fmt, reason_args);
             }
             pub inline fn _exact_size_mismatch(a: anytype, b: anytype, comptime src_loc: ?SourceLocation) void {

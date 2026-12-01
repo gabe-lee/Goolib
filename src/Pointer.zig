@@ -704,6 +704,15 @@ pub const PointerSource = union(PointerSourceKind) {
     }
 };
 
+/// A 'Pointer' type that can wraps a native
+/// pointer that can be resolved/manipulated via a
+/// small set of static functions on the PointerSource.STATIC_RESOLVER
+///
+/// This is exactly equivalent to `PointerAdvanced(.native_pointer(), PTR_DEF)`
+pub inline fn NativePointerAdvanced(comptime PTR_DEF: MakePtrDefNoSize) type {
+    return PointerAdvanced(.native_pointer(), PTR_DEF);
+}
+
 /// A generic 'Pointer' type that can wrap either a native
 /// pointer, or pointer handle that can be resolved/manipulated via a
 /// small set of static functions on the PointerSource.STATIC_RESOLVER
@@ -2016,4 +2025,29 @@ pub fn NullableConstPointer(comptime T: type, comptime SOURCE: PointerSource) ty
 }
 pub fn NullableConstPointerAlign(comptime T: type, comptime A: PowerOf2, comptime SOURCE: PointerSource) type {
     return PointerAdvanced(SOURCE, .{ .ELEMENT = T, .MUTABILITY = .CONST, .NULLABILITY = .NULLABLE, .ALIGNMENT = A });
+}
+
+pub fn NativePointer(comptime T: type) type {
+    return PointerAdvanced(.native_pointer(), .{ .ELEMENT = T });
+}
+pub fn NativePointerAlign(comptime T: type, comptime A: PowerOf2) type {
+    return PointerAdvanced(.native_pointer(), .{ .ELEMENT = T, .ALIGNMENT = A });
+}
+pub fn NativeNullablePointer(comptime T: type) type {
+    return PointerAdvanced(.native_pointer(), .{ .ELEMENT = T, .NULLABILITY = .NULLABLE });
+}
+pub fn NativeNullablePointerAlign(comptime T: type, comptime A: PowerOf2) type {
+    return PointerAdvanced(.native_pointer(), .{ .ELEMENT = T, .NULLABILITY = .NULLABLE, .ALIGNMENT = A });
+}
+pub fn NativeConstPointer(comptime T: type) type {
+    return PointerAdvanced(.native_pointer(), .{ .ELEMENT = T, .MUTABILITY = .CONST });
+}
+pub fn NativeConstPointerAlign(comptime T: type, comptime A: PowerOf2) type {
+    return PointerAdvanced(.native_pointer(), .{ .ELEMENT = T, .MUTABILITY = .CONST, .ALIGNMENT = A });
+}
+pub fn NativeNullableConstPointer(comptime T: type) type {
+    return PointerAdvanced(.native_pointer(), .{ .ELEMENT = T, .MUTABILITY = .CONST, .NULLABILITY = .NULLABLE });
+}
+pub fn NativeNullableConstPointerAlign(comptime T: type, comptime A: PowerOf2) type {
+    return PointerAdvanced(.native_pointer(), .{ .ELEMENT = T, .MUTABILITY = .CONST, .NULLABILITY = .NULLABLE, .ALIGNMENT = A });
 }

@@ -36,9 +36,13 @@ const Assert = Root.Assert;
 const MathX = Root.Math;
 const Utils = Root.Utils;
 const assert_with_reason = Assert.assert_with_reason;
+const ct_assert_with_reason = Assert.ct_assert_with_reason;
 const assert_unreachable = Assert.assert_unreachable;
+const ct_assert_unreachable = Assert.ct_assert_unreachable;
 pub const StructFieldAttr = Type.Struct.FieldAttributes;
 pub const UnionFieldAttr = Type.UnionField.Attributes;
+const PointerModule = Root.Pointer;
+const NativePointerAdv = PointerModule.NativePointerAdvanced;
 
 pub const Type = std.lang.Type;
 pub const TypeId = std.lang.TypeId;
@@ -1182,6 +1186,13 @@ pub fn real_type(comptime T: type) type {
         .comptime_float => f64,
         else => T,
     };
+}
+
+pub fn ptr_element_type(comptime POINTER_OR_SLICE: type) type {
+    const INFO = @typeInfo(POINTER_OR_SLICE);
+    assert_with_reason(INFO == .pointer, @src(), "type of `POINTER_OR_SLICE` must be a pointer type, got type `{s}`", .{@typeName(POINTER_OR_SLICE)});
+    const PTR = INFO.pointer;
+    return PTR.child;
 }
 
 // pub inline fn all_struct_fields_are_same_type(comptime T: type, comptime T_FIELD: type) bool {}
@@ -2342,4 +2353,196 @@ pub fn StructWithAllFieldsSameType(comptime FIELDS: type, comptime TYPE: type) t
     comptime var types: [NUM_FIELDS]type = @splat(TYPE);
     comptime var attrs: [NUM_FIELDS]std.lang.Type.Struct.FieldAttributes = @splat(.{});
     return @Struct(.auto, null, names[0..], &types, &attrs);
+}
+
+pub const PointerInfoFlat = struct {
+    optional: bool,
+    element: type,
+    size: std.lang.Type.Pointer.Size,
+    addr_space: ?std.lang.AddressSpace,
+    alignment: ?usize,
+    is_allowzero: bool,
+    is_const: bool,
+    is_volatile: bool,
+    sentinel: ?*const anyopaque,
+
+    pub const NullCheckStrategy = enum(u2) {
+        NEVER_NULL = 0b00,
+        C_ADDR_0 = 0b01,
+        OPTIONAL_TAG = 0b10,
+        C_ADDR_0_AND_OPTIONAL_TAG = 0b11,
+    };
+
+    pub inline fn get_sentinel(comptime self: PointerInfoFlat) self.element {
+        if (self.sentinel) |sentinel_opq| {
+            return @as(*const self.element, @ptrCast(@alignCast(sentinel_opq))).*;
+        } else {
+            assert_unreachable(@src(), "pointer has no sentinel", .{});
+        }
+    }
+    pub inline fn get_optional_sentinel(comptime self: PointerInfoFlat) ?self.element {
+        if (self.sentinel) |sentinel_opq| {
+            return @as(*const self.element, @ptrCast(@alignCast(sentinel_opq))).*;
+        } else {
+            return null;
+        }
+    }
+    pub inline fn null_check_strategy(comptime self: PointerInfoFlat) NullCheckStrategy {
+        const c_zero_is_null: u2 = comptime @intCast(@intFromBool(self.size == .c));
+        const has_optional: u2 = comptime @as(u2, @intCast(@intFromBool(self.optional))) << 1;
+        return @fromBackingInt(c_zero_is_null | has_optional);
+    }
+    pub inline fn can_be_null(comptime self: PointerInfoFlat) bool {
+        return self.null_check_strategy() != .NEVER_NULL;
+    }
+    pub inline fn is_null(comptime self: PointerInfoFlat, ptr: self.Type()) bool {
+        switch (comptime self.null_check_strategy()) {
+            .NEVER_NULL => return false,
+            .C_ADDR_0 => return @intFromPtr(ptr) == 0,
+            .OPTIONAL_TAG => return ptr == null,
+            .C_ADDR_0_AND_OPTIONAL_TAG => {
+                if (ptr) |ptr_unwrapped| {
+                    return @intFromPtr(ptr_unwrapped) == 0;
+                }
+                return true;
+            },
+        }
+    }
+    pub inline fn unwrap_optional(comptime self: PointerInfoFlat, ptr: self.Type()) self.change(.{ .optional = false }).Type() {
+        if (comptime self.optional) {
+            return ptr.?;
+        } else {
+            return ptr;
+        }
+    }
+
+    pub inline fn change(comptime self: PointerInfoFlat, comptime changes: PointerInfoFlatChanges) PointerInfoFlat {
+        comptime var new_flat = self;
+        if (changes.optional) |optional| {
+            new_flat.optional = optional;
+        }
+        if (changes.addr_space) |addr_space| {
+            new_flat.addr_space = addr_space;
+        }
+        if (changes.alignment) |alignment| {
+            new_flat.alignment = alignment;
+        }
+        if (changes.is_allowzero) |is_allowzero| {
+            new_flat.is_allowzero = is_allowzero;
+        }
+        if (changes.is_const) |is_const| {
+            new_flat.is_const = is_const;
+        }
+        if (changes.is_volatile) |is_volatile| {
+            new_flat.is_volatile = is_volatile;
+        }
+        if (changes.sentinel) |sentinel| {
+            new_flat.sentinel = sentinel;
+        }
+        if (changes.element) |element| {
+            if (self.element != element) {
+                new_flat.sentinel = @as(?*const anyopaque, null);
+            }
+            new_flat.element = element;
+        }
+        if (changes.size) |size| {
+            if (size == .one) {
+                new_flat.sentinel = @as(?*const anyopaque, null);
+            }
+            new_flat.size = size;
+        }
+        return new_flat;
+    }
+
+    pub inline fn Type(comptime self: PointerInfoFlat) type {
+        const P = @Pointer(self.size, .{
+            .@"addrspace" = self.addr_space,
+            .@"align" = self.alignment,
+            .@"allowzero" = self.is_allowzero,
+            .@"const" = self.is_const,
+            .@"volatile" = self.is_volatile,
+        }, self.element, self.get_optional_sentinel());
+        if (comptime self.optional) {
+            return ?P;
+        } else {
+            return P;
+        }
+    }
+
+    pub inline fn to_pointer_wrapper_def_assert_many(comptime self: PointerInfoFlat) PointerModule.MakePtrDefNoSize {
+        ct_assert_with_reason(self.size == .many, @src(), "this method can only be used for a many-item pointer, got kind `{s}`", .{@tagName(self.size)});
+        return self.to_pointer_wrapper_def_force_many();
+    }
+    pub inline fn to_pointer_wrapper_def_force_many(comptime self: PointerInfoFlat) PointerModule.MakePtrDefNoSize {
+        return PointerModule.MakePtrDefNoSize{
+            .ELEMENT = self.element,
+            .ADDRSPACE = self.addr_space,
+            .ALIGNMENT = if (self.alignment) |a| MathX.PowerOf2.alignment_power(a) else null,
+            .ALLOW_ZERO = if (self.is_allowzero) .ALLOW_ZERO else .NO_ALLOW_ZERO,
+            .MUTABILITY = if (self.is_const) .CONST else .MUTABLE,
+            .NULLABILITY = if (self.can_be_null) .CAN_BE_NULL else .NEVER_NULL,
+            .SENTINEL = self.sentinel,
+            .VOLATILE = if (self.is_volatile) .VOLATILE else .NOT_VOLATILE,
+        };
+    }
+
+    pub inline fn PointerWrapper(comptime self: PointerInfoFlat) type {
+        return NativePointerAdv(self.to_pointer_wrapper_def_assert_many());
+    }
+    pub fn to_wrapper(comptime self: PointerInfoFlat, ptr: self.Type()) self.PointerWrapper() {
+        const Ptr = self.PointerWrapper();
+        return Ptr.new_from(ptr);
+    }
+};
+pub fn get_pointer_info_flat(comptime T: type) PointerInfoFlat {
+    const INFO = @typeInfo(T);
+    switch (comptime INFO) {
+        .pointer => |PTR| {
+            return PointerInfoFlat{
+                .optional = false,
+                .element = PTR.child,
+                .addr_space = PTR.attrs.@"addrspace",
+                .alignment = PTR.attrs.@"align",
+                .is_allowzero = PTR.attrs.@"allowzero",
+                .is_const = PTR.attrs.@"const",
+                .is_volatile = PTR.attrs.@"volatile",
+                .sentinel = PTR.sentinel_ptr,
+                .size = PTR.size,
+            };
+        },
+        .optional => |OPT| {
+            const CINFO = @typeInfo(OPT.child);
+            switch (comptime CINFO) {
+                .pointer => |PTR| {
+                    return PointerInfoFlat{
+                        .optional = true,
+                        .element = PTR.child,
+                        .addr_space = PTR.attrs.@"addrspace",
+                        .alignment = PTR.attrs.@"align",
+                        .is_allowzero = PTR.attrs.@"allowzero",
+                        .is_const = PTR.attrs.@"const",
+                        .is_volatile = PTR.attrs.@"volatile",
+                        .sentinel = PTR.sentinel_ptr,
+                        .size = PTR.size,
+                    };
+                },
+                else => assert_unreachable(@src(), "type was not a pointer, got type {s}", .{@typeName(T)}),
+            }
+        },
+        else => assert_unreachable(@src(), "type was not a pointer, got type {s}", .{@typeName(T)}),
+    }
+}
+pub const PointerInfoFlatChanges = struct {
+    optional: ?bool = null,
+    element: ?type = null,
+    size: ?std.lang.Type.Pointer.Size = null,
+    addr_space: ??std.lang.AddressSpace = null,
+    alignment: ??usize = null,
+    is_allowzero: ?bool = null,
+    is_const: ?bool = null,
+    is_volatile: ?bool = null,
+    sentinel: ??*const anyopaque = null,
+};
+pub fn change_pointer_type(comptime T: type, comptime CHANGES: PointerInfoFlatChanges) type {
+    return get_pointer_info_flat(T).change(CHANGES).Type();
 }

@@ -36,6 +36,7 @@ const assert_with_reason = Assert.assert_with_reason;
 const assert_unreachable = Assert.assert_unreachable;
 const Log2Int = math.Log2Int;
 const Log2IntCeil = math.Log2IntCeil;
+const PointerInfoFlatChanges = Types.PointerInfoFlatChanges;
 
 pub fn ptralign_cast(in: anytype, comptime OUT: type) OUT {
     return @ptrCast(@alignCast(in));
@@ -155,7 +156,7 @@ pub fn c_enum_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type {
     assert_with_reason(Types.type_is_int(C_TYPE), @src(), "C_TYPE not an integer", .{});
     return struct {
         pub fn to_c(self: ZIG_TYPE) C_TYPE {
-            return @backingInt(self);
+            return @intCast(@backingInt(self));
         }
         pub fn from_c(c_integer: C_TYPE) ZIG_TYPE {
             return @fromBackingInt(@intCast(c_integer));
@@ -168,7 +169,7 @@ pub fn c_enum_conversions_compat(comptime ZIG_TYPE: type, comptime C_TYPE_INTER:
     assert_with_reason(Types.type_is_int(C_TYPE_FINAL), @src(), "C_TYPE not an integer", .{});
     return struct {
         pub fn to_c_inter(self: ZIG_TYPE) C_TYPE_INTER {
-            return @backingInt(self);
+            return @intCast(@backingInt(self));
         }
         pub fn from_c_inter(c_integer: C_TYPE_INTER) ZIG_TYPE {
             return @fromBackingInt(@intCast(c_integer));
@@ -212,37 +213,37 @@ pub inline fn bitcast(from: anytype, comptime TO: type) TO {
     return @as(TO, @bitCast(from));
 }
 
-pub fn real_cast(val: anytype) Types.real_type(@TypeOf(val)) {
+pub inline fn real_cast(val: anytype) Types.real_type(@TypeOf(val)) {
     return num_cast(val, Types.real_type(@TypeOf(val)));
 }
 
-pub fn int_cast_log2(from: anytype, comptime TO: type) Log2Int(TO) {
+pub inline fn int_cast_log2(from: anytype, comptime TO: type) Log2Int(TO) {
     return num_cast(from, Log2Int(TO));
 }
-pub fn int_cast_log2_ceil(from: anytype, comptime TO: type) Log2IntCeil(TO) {
+pub inline fn int_cast_log2_ceil(from: anytype, comptime TO: type) Log2IntCeil(TO) {
     return num_cast(from, Log2IntCeil(TO));
 }
 
-pub fn abs_cast(from: anytype, comptime TO: type) TO {
+pub inline fn abs_cast(from: anytype, comptime TO: type) TO {
     return num_cast(@abs(from), TO);
 }
 
-pub fn vector_to_array(vector: anytype) [@typeInfo(@TypeOf(vector)).vector.len]@typeInfo(@TypeOf(vector)).vector.child {
+pub inline fn vector_to_array(vector: anytype) [@typeInfo(@TypeOf(vector)).vector.len]@typeInfo(@TypeOf(vector)).vector.child {
     return @as([@typeInfo(@TypeOf(vector)).vector.len]@typeInfo(@TypeOf(vector)).vector.child, vector);
 }
-pub fn vector_to_array_pointer(vector_pointer: anytype) *const [@typeInfo(@typeInfo(@TypeOf(vector_pointer)).pointer.child).vector.len]@typeInfo(@typeInfo(@TypeOf(vector_pointer)).pointer.child).vector.child {
+pub inline fn vector_to_array_pointer(vector_pointer: anytype) *[@typeInfo(@typeInfo(@TypeOf(vector_pointer)).pointer.child).vector.len]@typeInfo(@typeInfo(@TypeOf(vector_pointer)).pointer.child).vector.child {
     return @ptrCast(vector_pointer);
 }
-pub fn vector_to_array_pointer_const(vector_pointer: anytype) *[@typeInfo(@typeInfo(@TypeOf(vector_pointer)).pointer.child).vector.len]@typeInfo(@typeInfo(@TypeOf(vector_pointer)).pointer.child).vector.child {
+pub inline fn vector_to_array_pointer_const(vector_pointer: anytype) *const [@typeInfo(@typeInfo(@TypeOf(vector_pointer)).pointer.child).vector.len]@typeInfo(@typeInfo(@TypeOf(vector_pointer)).pointer.child).vector.child {
     return @ptrCast(vector_pointer);
 }
-pub fn array_to_vector(array: anytype) @Vector(@typeInfo(@TypeOf(array)).array.len, @typeInfo(@TypeOf(array)).array.child) {
+pub inline fn array_to_vector(array: anytype) @Vector(@typeInfo(@TypeOf(array)).array.len, @typeInfo(@TypeOf(array)).array.child) {
     return @as(@Vector(@typeInfo(@TypeOf(array)).array.len, @typeInfo(@TypeOf(array)).array.child), array);
 }
-pub fn array_to_vector_pointer(array_pointer: anytype) *@Vector(@typeInfo(@typeInfo(@TypeOf(array_pointer)).pointer.child).array.len, @typeInfo(@typeInfo(@TypeOf(array_pointer)).pointer.child).array.child) {
+pub inline fn array_to_vector_pointer(array_pointer: anytype) *@Vector(@typeInfo(@typeInfo(@TypeOf(array_pointer)).pointer.child).array.len, @typeInfo(@typeInfo(@TypeOf(array_pointer)).pointer.child).array.child) {
     return @ptrCast(array_pointer);
 }
-pub fn array_to_vector_pointer_const(array_pointer: anytype) *const @Vector(@typeInfo(@typeInfo(@TypeOf(array_pointer)).pointer.child).array.len, @typeInfo(@typeInfo(@TypeOf(array_pointer)).pointer.child).array.child) {
+pub inline fn array_to_vector_pointer_const(array_pointer: anytype) *const @Vector(@typeInfo(@typeInfo(@TypeOf(array_pointer)).pointer.child).array.len, @typeInfo(@typeInfo(@TypeOf(array_pointer)).pointer.child).array.child) {
     return @ptrCast(array_pointer);
 }
 
@@ -273,9 +274,8 @@ pub fn num_cast(from: anytype, comptime TO: type) TO {
     const TO_PTR: comptime_int         = 0b0100_00;
     const TO_INT_VEC: comptime_int     = 0b0101_00;
     const TO_FLOAT_VEC: comptime_int   = 0b0110_00;
-    const TO_ENUM_VEC: comptime_int    = 0b0111_00;
-    const TO_BOOL_VEC: comptime_int    = 0b1000_00;
-    const TO_PTR_VEC: comptime_int     = 0b1001_00;
+    const TO_BOOL_VEC: comptime_int    = 0b0111_00;
+    const TO_PTR_VEC: comptime_int     = 0b1000_00;
     // zig fmt: on
     comptime var LEN_IN: comptime_int = 1;
     comptime var LEN_OUT: comptime_int = 1;
@@ -285,12 +285,12 @@ pub fn num_cast(from: anytype, comptime TO: type) TO {
         .vector => |VI| get: {
             LEN_IN = VI.len;
             break :get switch (@typeInfo(VI.child)) {
-                .int, .comptime_int, .@"enum", .bool, .pointer => FROM_INT_VEC,
+                .int, .comptime_int, .bool, .pointer => FROM_INT_VEC,
                 .float, .comptime_float => FROM_FLOAT_VEC,
-                else => assert_unreachable(@src(), "`from` type must be an integer, float, enum, bool, *T, or [*]T, or a @Vector(T, N) of any of the previous, got type `{s}`", .{@typeName(FROM)}),
+                else => assert_unreachable(@src(), "`from` type must be an integer, float, enum, bool, *T, or [*]T, or a @Vector(T, N) of any of the previous (except enums), got type `{s}`", .{@typeName(FROM)}),
             };
         },
-        else => assert_unreachable(@src(), "`from` type must be an integer, float, enum, bool, *T, or [*]T, or a @Vector(T, N) of any of the previous, got type `{s}`", .{@typeName(FROM)}),
+        else => assert_unreachable(@src(), "`from` type must be an integer, float, enum, bool, *T, or [*]T, or a @Vector(T, N) of any of the previous (except enums), got type `{s}`", .{@typeName(FROM)}),
     };
     const cast_from = switch (FI) {
         .int, .comptime_int, .float, .comptime_float => from,
@@ -299,7 +299,6 @@ pub fn num_cast(from: anytype, comptime TO: type) TO {
         .vector => |VI| get: {
             break :get switch (@typeInfo(VI.child)) {
                 .int, .comptime_int, .float, .comptime_float => from,
-                .@"enum" => |EI| @as(@Vector(VI.len, EI.tag_type), @bitCast(from)),
                 .bool => @as(@Vector(VI.len, u1), @bitCast(from)),
                 .pointer => |PI| get_addr: {
                     switch (PI.size) {
@@ -313,7 +312,7 @@ pub fn num_cast(from: anytype, comptime TO: type) TO {
                         },
                     }
                 },
-                else => assert_unreachable(@src(), "`from` type must be an integer, float, enum, bool, *T, or [*]T, or a @Vector(T, N) of any of the previous, got type `{s}`", .{@typeName(FROM)}),
+                else => comptime assert_unreachable(@src(), "`from` type must be an integer, float, enum, bool, *T, or [*]T, or a @Vector(T, N) of any of the previous (except enums), got type `{s}`", .{@typeName(FROM)}),
             };
         },
         .pointer => get_addr: {
@@ -325,13 +324,13 @@ pub fn num_cast(from: anytype, comptime TO: type) TO {
         else => unreachable,
     };
     const CAST_FROM = @TypeOf(cast_from);
-    const to_kind: comptime_int = switch (TI) {
+    const to_kind: comptime_int = comptime switch (TI) {
         .int, .comptime_int => TO_INT,
         .float, .comptime_float => TO_FLOAT,
         .@"enum" => TO_ENUM,
         .bool => TO_BOOL,
         .pointer => check: {
-            assert_with_reason(Types.pointer_is_single_many_or_c(TO), @src(), "`TO` type must be an integer, float, enum, bool, *T, [*]T, [*c]T, or a @Vector(N, T) of any of the previous, got type `{s}`", .{@typeName(TO)});
+            assert_with_reason(Types.pointer_is_single_many_or_c(TO), @src(), "`TO` type must be an integer, float, enum, bool, *T, [*]T, [*c]T, or a @Vector(N, T) of any of the previous (except enums), got type `{s}`", .{@typeName(TO)});
             break :check TO_PTR;
         },
         .vector => |VI| get: {
@@ -339,49 +338,33 @@ pub fn num_cast(from: anytype, comptime TO: type) TO {
             break :get switch (@typeInfo(VI.child)) {
                 .int, .comptime_int => TO_INT_VEC,
                 .float, .comptime_float => TO_FLOAT_VEC,
-                .@"enum" => TO_ENUM_VEC,
                 .bool => TO_BOOL_VEC,
-                .pointer => |PI| check: {
-                    assert_with_reason(Types.pointer_is_single_many_or_c(PI.child), @src(), "`TO` type must be an integer, float, enum, bool, *T, [*]T, [*c]T, or a @Vector(N, T) of any of the previous, got type `{s}`", .{@typeName(TO)});
+                .pointer => check: {
+                    assert_with_reason(Types.pointer_is_single_many_or_c(VI.child), @src(), "`TO` type must be an integer, float, enum, bool, *T, [*]T, [*c]T, or a @Vector(N, T) of any of the previous (except enums), got type `{s}`", .{@typeName(TO)});
                     break :check TO_PTR_VEC;
                 },
-                else => assert_unreachable(@src(), "`TO` type must be an integer, float, enum, bool, *T, [*]T, [*c]T, or a @Vector(N, T) of any of the previous, got type `{s}`", .{@typeName(TO)}),
+                else => assert_unreachable(@src(), "`TO` type must be an integer, float, enum, bool, *T, [*]T, [*c]T, or a @Vector(N, T) of any of the previous (except enums), got type `{s}`", .{@typeName(TO)}),
             };
         },
-        else => assert_unreachable(@src(), "`TO` type must be an integer, float, enum, bool, *T, [*]T, [*c]T, or a @Vector(N, T) of any of the previous, got type `{s}`", .{@typeName(TO)}),
+        else => assert_unreachable(@src(), "`TO` type must be an integer, float, enum, bool, *T, [*]T, [*c]T, or a @Vector(N, T) of any of the previous (except enums), got type `{s}`", .{@typeName(TO)}),
     };
-    assert_with_reason(LEN_IN == 1 or LEN_IN == LEN_OUT, @src(), "cannot convert from a vector to a scalar, or between two vectors of different lengths, got `{s}` => `{s}`", .{ @typeName(FROM), @typeName(TO) });
+    comptime assert_with_reason(LEN_IN == 1 or LEN_IN == LEN_OUT, @src(), "cannot convert from a vector to a scalar, or between two vectors of different lengths, got `{s}` => `{s}`", .{ @typeName(FROM), @typeName(TO) });
     const branch = comptime calc: {
         break :calc from_kind | to_kind;
     };
-    // 40 total cases (4 input (after cast) x 10 output)
+    // 36 total cases (4 input (after cast) x 9 output)
     // 10 invalid cases (vector to vector of different len, or vector to scalar)
     return switch (branch) {
-        // TO_BOOL cases (8 total, 6 valid, 2 invalid, 32 remaining)
+        // TO_BOOL cases (8 total, 6 valid, 2 invalid, 28 remaining)
         FROM_INT | TO_BOOL, FROM_FLOAT | TO_BOOL => cast_from != 0,
         FROM_INT | TO_BOOL_VEC, FROM_FLOAT | TO_BOOL_VEC => @splat(cast_from != 0),
-        FROM_INT_VEC | TO_BOOL_VEC, FROM_FLOAT_VEC | TO_BOOL_VEC => cast_from != @as(@Vector(CAST_FROM.len, CAST_FROM), @splat(@as(CAST_FROM, 0))),
-        // FROM_INT cases (16 total, 12 valid, 4 invalid, 16 remainig)
+        FROM_INT_VEC | TO_BOOL_VEC, FROM_FLOAT_VEC | TO_BOOL_VEC => cast_from != @as(CAST_FROM, @splat(0)),
+        // FROM_INT cases (14 total, 10 valid, 4 invalid, 14 remainig)
         FROM_INT | TO_INT, FROM_INT_VEC | TO_INT_VEC => @intCast(cast_from),
         FROM_INT | TO_INT_VEC => @splat(@intCast(cast_from)),
         FROM_INT | TO_FLOAT, FROM_INT_VEC | TO_FLOAT_VEC => @floatFromInt(cast_from),
         FROM_INT | TO_FLOAT_VEC => @splat(@floatFromInt(cast_from)),
         FROM_INT | TO_ENUM => @fromBackingInt(@intCast(cast_from)),
-        FROM_INT_VEC | TO_ENUM_VEC => check: {
-            if (Assert.should_assert()) {
-                var out: TO = undefined;
-                inline for (0..cast_from.len) |i| {
-                    out[i] = @fromBackingInt(@intCast(cast_from[i]));
-                }
-                break :check out;
-            } else {
-                const INT_TYPE = @typeInfo(@typeInfo(TO).vector.child).@"enum".tag_type;
-                const INTERMEDIATE = @Vector(TO.len, INT_TYPE);
-                const intermediate: INTERMEDIATE = @intCast(cast_from);
-                break :check @as(TO, @bitCast(intermediate));
-            }
-        },
-        FROM_INT | TO_ENUM_VEC => @splat(@fromBackingInt(@intCast(cast_from))),
         FROM_INT | TO_PTR => @ptrFromInt(cast_from),
         FROM_INT_VEC | TO_PTR_VEC => make: {
             if (Assert.should_assert()) {
@@ -397,7 +380,7 @@ pub fn num_cast(from: anytype, comptime TO: type) TO {
             }
         },
         FROM_INT | TO_PTR_VEC => @splat(@ptrFromInt(cast_from)),
-        // FROM_FLOAT cases (16 total, 12 valid, 4 invalid, 0 remainig)
+        // FROM_FLOAT cases (14 total, 10 valid, 4 invalid, 0 remainig)
         FROM_FLOAT | TO_INT, FROM_FLOAT_VEC | TO_INT_VEC => @intFromFloat(cast_from),
         FROM_FLOAT | TO_INT_VEC => @splat(@intFromFloat(cast_from)),
         FROM_FLOAT | TO_FLOAT, FROM_FLOAT_VEC | TO_FLOAT_VEC => @floatCast(cast_from),
@@ -405,24 +388,6 @@ pub fn num_cast(from: anytype, comptime TO: type) TO {
         FROM_FLOAT | TO_ENUM => make: {
             const INT_TYPE = @typeInfo(TO).@"enum".tag_type;
             break :make @fromBackingInt(@intCast(@as(INT_TYPE, @intFromFloat(cast_from))));
-        },
-        FROM_FLOAT_VEC | TO_ENUM_VEC => make: {
-            const INT_TYPE = @typeInfo(@typeInfo(TO).vector.child).@"enum".tag_type;
-            if (Assert.should_assert()) {
-                var out: TO = undefined;
-                inline for (0..cast_from.len) |i| {
-                    out[i] = @fromBackingInt(@intCast(@as(INT_TYPE, @intFromFloat(cast_from[i]))));
-                }
-                break :make out;
-            } else {
-                const INTERMEDIATE = @Vector(TO.len, INT_TYPE);
-                const intermediate: INTERMEDIATE = @intFromFloat(cast_from);
-                break :make @as(TO, @bitCast(intermediate));
-            }
-        },
-        FROM_FLOAT | TO_ENUM_VEC => make: {
-            const INT_TYPE = @typeInfo(@typeInfo(TO).vector.child).@"enum".tag_type;
-            break :make @splat(@fromBackingInt(@intCast(@as(INT_TYPE, @intFromFloat(cast_from)))));
         },
         FROM_FLOAT | TO_PTR => @ptrFromInt(@as(usize, @intFromFloat(cast_from))),
         FROM_FLOAT_VEC | TO_PTR_VEC => make: {
@@ -439,7 +404,7 @@ pub fn num_cast(from: anytype, comptime TO: type) TO {
             }
         },
         FROM_FLOAT | TO_PTR_VEC => @splat(@ptrFromInt(@as(usize, @intFromFloat(cast_from)))),
-        else => unreachable,
+        else => assert_unreachable(@src(), "invalid casting combination that wasn't caught earlier: {b:06}, this is a library error, see source code", .{branch}),
     };
 }
 
@@ -450,13 +415,17 @@ pub inline fn addr_cast(from: anytype, comptime TO: type) TO {
     var raw_addr: usize = 0;
     var len: usize = 1;
     var was_null: bool = false;
+    var in_size: usize = 1;
     switch (FI) {
-        .pointer => |PTR_INFO| switch (PTR_INFO.size) {
-            .slice => {
-                raw_addr = @intFromPtr(from.ptr);
-                len = from.len;
-            },
-            else => raw_addr = @intFromPtr(from),
+        .pointer => |PTR_INFO| {
+            in_size = @sizeOf(PTR_INFO.child);
+            switch (PTR_INFO.size) {
+                .slice => {
+                    raw_addr = @intFromPtr(from.ptr);
+                    len = from.len;
+                },
+                else => raw_addr = @intFromPtr(from),
+            }
         },
         .optional => |OPT_INFO| {
             const CI = @typeInfo(OPT_INFO.child);
@@ -465,12 +434,15 @@ pub inline fn addr_cast(from: anytype, comptime TO: type) TO {
                 was_null = true;
             } else {
                 switch (CI) {
-                    .pointer => |CHILD_PTR_INFO| switch (CHILD_PTR_INFO.size) {
-                        .slice => raw_addr = {
-                            raw_addr = @intFromPtr(from.?.ptr);
-                            len = from.?.len;
-                        },
-                        else => raw_addr = @intFromPtr(from.?),
+                    .pointer => |CHILD_PTR_INFO| {
+                        in_size = @sizeOf(CHILD_PTR_INFO.child);
+                        switch (CHILD_PTR_INFO.size) {
+                            .slice => {
+                                raw_addr = @intFromPtr(from.?.ptr);
+                                len = from.?.len;
+                            },
+                            else => raw_addr = @intFromPtr(from.?),
+                        }
                     },
                     .int => |INT_INFO| {
                         assert_with_reason(INT_INFO.signedness == .unsigned and INT_INFO.bits == @bitSizeOf(usize), @src(), "integers must be unsigned and the exact same size as `usize`", .{});
@@ -494,8 +466,8 @@ pub inline fn addr_cast(from: anytype, comptime TO: type) TO {
                     assert_with_reason(mem.isAligned(raw_addr, PTR_INFO.attrs.@"align" orelse @alignOf(PTR_INFO.child)), @src(), "address {d} was not aligned to required alignment for type {s} ({d})", .{ raw_addr, @typeName(TO), PTR_INFO.attrs.@"align" orelse @alignOf(PTR_INFO.child) });
                     var to: TO = undefined;
                     to.ptr = @ptrFromInt(raw_addr);
-                    const len_bytes = len * @sizeOf(FROM);
-                    to.len = @divExact(len_bytes, @sizeOf(TO));
+                    const len_bytes = len * in_size;
+                    to.len = @divExact(len_bytes, @sizeOf(PTR_INFO.child));
                     return to;
                 },
                 else => {
@@ -515,8 +487,8 @@ pub inline fn addr_cast(from: anytype, comptime TO: type) TO {
                             assert_with_reason(mem.isAligned(raw_addr, CHILD_PTR_INFO.attrs.@"align" orelse @alignOf(CHILD_PTR_INFO.child)), @src(), "address {d} was not aligned to required alignment for type {s} ({d})", .{ raw_addr, @typeName(TO), CHILD_PTR_INFO.attrs.@"align" orelse @alignOf(CHILD_PTR_INFO.child) });
                             var to: TO = undefined;
                             to.ptr = @ptrFromInt(raw_addr);
-                            const len_bytes = len * @sizeOf(FROM);
-                            to.len = @divExact(len_bytes, @sizeOf(TO));
+                            const len_bytes = len * in_size;
+                            to.len = @divExact(len_bytes, @sizeOf(CHILD_PTR_INFO.child));
                             return to;
                         },
                         else => {
@@ -541,146 +513,19 @@ pub inline fn addr_cast(from: anytype, comptime TO: type) TO {
     unreachable;
 }
 
-pub fn SameTypeSliceSameProps(comptime POINTER_OR_SLICE: type) type {
-    const INFO = @typeInfo(POINTER_OR_SLICE);
-    assert_with_reason(INFO == .pointer, @src(), "type of `POINTER_OR_SLICE` must be a pointer type, got type `{s}`", .{@typeName(POINTER_OR_SLICE)});
-    const PTR = INFO.pointer;
-    return @Pointer(.slice, .{
-        .@"addrspace" = PTR.address_space,
-        .@"align" = PTR.attrs.@"align" orelse @alignOf(PTR.child),
-        .@"allowzero" = PTR.is_allowzero,
-        .@"const" = PTR.is_const,
-        .@"volatile" = PTR.is_volatile,
-    }, PTR.child, PTR.sentinel_ptr);
-}
-
-pub fn TypeSliceSameProps(comptime POINTER_OR_SLICE: type, comptime NEW_TYPE: type) type {
-    const INFO = @typeInfo(POINTER_OR_SLICE);
-    assert_with_reason(INFO == .pointer, @src(), "type of `POINTER_OR_SLICE` must be a pointer type, got type `{s}`", .{@typeName(POINTER_OR_SLICE)});
-    const PTR = INFO.pointer;
-    return @Pointer(.slice, .{
-        .@"addrspace" = PTR.address_space,
-        .@"align" = PTR.attrs.@"align" orelse @alignOf(PTR.child),
-        .@"allowzero" = PTR.is_allowzero,
-        .@"const" = PTR.is_const,
-        .@"volatile" = PTR.is_volatile,
-    }, NEW_TYPE, if (PTR.child == NEW_TYPE) PTR.sentinel_ptr else null);
-}
-pub fn TypeSliceSamePropsAndType(comptime POINTER_OR_SLICE: type) type {
-    const INFO = @typeInfo(POINTER_OR_SLICE);
-    assert_with_reason(INFO == .pointer, @src(), "type of `POINTER_OR_SLICE` must be a pointer type, got type `{s}`", .{@typeName(POINTER_OR_SLICE)});
-    const PTR = INFO.pointer;
-    return @Pointer(.slice, .{
-        .@"addrspace" = PTR.address_space,
-        .@"align" = PTR.attrs.@"align" orelse @alignOf(PTR.child),
-        .@"allowzero" = PTR.is_allowzero,
-        .@"const" = PTR.is_const,
-        .@"volatile" = PTR.is_volatile,
-    }, PTR.child, PTR.sentinel_ptr);
-}
-
-pub fn many_item_with_sentinel_to_slice(many_item_ptr_with_sentinel: anytype) SameTypeSliceSameProps(@TypeOf(many_item_ptr_with_sentinel)) {
+pub fn many_item_with_sentinel_to_slice(many_item_ptr_with_sentinel: anytype) AlteredPointer(@TypeOf(many_item_ptr_with_sentinel), .{ .size = .slice }) {
     const MANY_ITEM_WITH_SENT = @TypeOf(many_item_ptr_with_sentinel);
     const INFO = @typeInfo(MANY_ITEM_WITH_SENT);
     assert_with_reason(INFO == .pointer and INFO.pointer.size == .many and INFO.pointer.sentinel_ptr != null, @src(), "type of `many_item_ptr_with_sentinel` must be a many-item pointer type with a sentinel, got type `{s}`", .{@typeName(MANY_ITEM_WITH_SENT)});
     const PTR = INFO.pointer;
     const SENTINEL = PTR.sentinel();
     var i: usize = 0;
+    // Let the compiler try to vectorize this, if possible.
     while (true) {
         if (many_item_ptr_with_sentinel[i] == SENTINEL) break;
         i += 1;
     }
     return @ptrCast(many_item_ptr_with_sentinel[0..i]);
-}
-
-pub fn ByteSliceSameProps(comptime POINTER_OR_SLICE: type) type {
-    const INFO = @typeInfo(POINTER_OR_SLICE);
-    assert_with_reason(INFO == .pointer, @src(), "type of `POINTER_OR_SLICE` must be a pointer type, got type `{s}`", .{@typeName(POINTER_OR_SLICE)});
-    const PTR = INFO.pointer;
-    return @Pointer(.slice, .{
-        .@"addrspace" = PTR.attrs.@"addrspace",
-        .@"align" = PTR.attrs.@"align" orelse @alignOf(PTR.child),
-        .@"allowzero" = PTR.attrs.@"allowzero",
-        .@"const" = PTR.attrs.@"const",
-        .@"volatile" = PTR.attrs.@"volatile",
-    }, u8, if (PTR.child == u8) PTR.sentinel() else null);
-}
-pub fn ByteSliceSamePropsAlign1(comptime POINTER_OR_SLICE: type) type {
-    const INFO = @typeInfo(POINTER_OR_SLICE);
-    assert_with_reason(INFO == .pointer, @src(), "type of `POINTER_OR_SLICE` must be a pointer type, got type `{s}`", .{@typeName(POINTER_OR_SLICE)});
-    const PTR = INFO.pointer;
-    return @Pointer(.slice, .{
-        .@"addrspace" = PTR.attrs.@"addrspace",
-        .@"align" = 1,
-        .@"allowzero" = PTR.attrs.@"allowzero",
-        .@"const" = PTR.attrs.@"const",
-        .@"volatile" = PTR.attrs.@"volatile",
-    }, u8, if (PTR.child == u8) PTR.sentinel() else null);
-}
-
-pub fn bytes_cast(pointer_or_slice: anytype) ByteSliceSameProps(@TypeOf(pointer_or_slice)) {
-    const POINTER_OR_SLICE = @TypeOf(pointer_or_slice);
-    const INFO = @typeInfo(POINTER_OR_SLICE);
-    assert_with_reason(INFO == .pointer, @src(), "type of `pointer_or_slice` must be a pointer type, got type `{s}`", .{@typeName(POINTER_OR_SLICE)});
-    const PTR = INFO.pointer;
-
-    // a slice of zero-bit values always occupies zero bytes
-    if (@sizeOf(PTR.child) == 0) return &[0]u8{};
-
-    const BYTE_SLICE = ByteSliceSameProps(@TypeOf(pointer_or_slice));
-    const CHILD = PTR.child;
-    var len: usize = if (PTR.size == .slice) pointer_or_slice.len else 1;
-    switch (PTR.size) {
-        .slice => {
-            if (@intFromPtr(pointer_or_slice.ptr) == 0 or (pointer_or_slice.len == 0 and PTR.sentinel_ptr == null)) return &[0]u8{};
-        },
-        .many => {
-            if (@intFromPtr(pointer_or_slice) == 0) return &[0]u8{};
-            assert_with_reason(PTR.sentinel_ptr != null, @src(), "cannot convert an unbound many-item pointer with no sentinel value to a byte slice, got type `{s}`", .{@typeName(POINTER_OR_SLICE)});
-            const as_slice = many_item_with_sentinel_to_slice(pointer_or_slice);
-            len = as_slice.len;
-        },
-        else => {
-            if (@intFromPtr(pointer_or_slice) == 0) return &[0]u8{};
-        },
-    }
-    const total_len = len * @sizeOf(CHILD);
-
-    return @as(BYTE_SLICE, @ptrCast(pointer_or_slice))[0..total_len];
-}
-
-pub fn element_type(comptime POINTER_OR_SLICE: type) type {
-    const INFO = @typeInfo(POINTER_OR_SLICE);
-    assert_with_reason(INFO == .pointer, @src(), "type of `POINTER_OR_SLICE` must be a pointer type, got type `{s}`", .{@typeName(POINTER_OR_SLICE)});
-    const PTR = INFO.pointer;
-    return PTR.child;
-}
-
-pub fn any_ptr_to_many_item_ptr(ptr_or_slice: anytype) [*]@typeInfo(@TypeOf(ptr_or_slice)).pointer.child {
-    const T = @TypeOf(ptr_or_slice);
-    const ptr = switch (@typeInfo(T)) {
-        .pointer => |PTR| switch (PTR.size) {
-            .one, .c, .many => ptr_or_slice,
-            .slice => ptr_or_slice.ptr,
-        },
-        else => assert_unreachable(@src(), "`ptr_or_slice` must be a pointer or slice type, got type `{s}`", .{@typeName(T)}),
-    };
-    return @ptrCast(ptr);
-}
-
-pub fn any_ptr_to_zero_len_slice(ptr_or_slice: anytype) TypeSliceSamePropsAndType(@TypeOf(ptr_or_slice)) {
-    const T = @TypeOf(ptr_or_slice);
-    const ptr = switch (@typeInfo(T)) {
-        .pointer => |PTR| switch (PTR.size) {
-            .one, .c, .many => ptr_or_slice,
-            .slice => ptr_or_slice.ptr,
-        },
-        else => assert_unreachable(@src(), "`ptr_or_slice` must be a pointer or slice type, got type `{s}`", .{@typeName(T)}),
-    };
-    var out: TypeSliceSamePropsAndType(@TypeOf(ptr_or_slice)) = undefined;
-    out.ptr = ptr;
-    out.len = 0;
-    return out;
 }
 
 pub fn name_cast(val: anytype, comptime ENUM_TYPE_FOR_INT: ?type) []const u8 {
@@ -707,104 +552,63 @@ pub fn name_cast(val: anytype, comptime ENUM_TYPE_FOR_INT: ?type) []const u8 {
     }
 }
 
-pub fn ChangePtrElemSameAttrs(
-    comptime source: type,
-    comptime size: std.lang.Type.Pointer.Size,
-    comptime child: type,
-) type {
-    const info = @typeInfo(source).pointer;
-    return @Pointer(size, .{
-        .@"addrspace" = info.attrs.@"addrspace",
-        .@"align" = info.attrs.@"align",
-        .@"allowzero" = info.attrs.@"allowzero",
-        .@"const" = info.attrs.@"const",
-        .@"volatile" = info.attrs.@"volatile",
-    }, child, null);
-}
-pub fn ChangePtrElemSameAttrsDiffAlign(
-    comptime source: type,
-    comptime size: std.lang.Type.Pointer.Size,
-    comptime child: type,
-    comptime alignment: usize,
-) type {
-    const info = @typeInfo(source).pointer;
-    return @Pointer(size, .{
-        .@"addrspace" = info.attrs.@"addrspace",
-        .@"align" = alignment,
-        .@"allowzero" = info.attrs.@"allowzero",
-        .@"const" = info.attrs.@"const",
-        .@"volatile" = info.attrs.@"volatile",
-    }, child, null);
-}
-
-pub fn PtrAsBytes(comptime PTR: type) type {
-    const pointer = @typeInfo(PTR).pointer;
-    switch (pointer.size) {
-        .one, .c, .many => {
-            const size = @sizeOf(pointer.child);
-            return ChangePtrElemSameAttrs(PTR, .one, [size]u8);
-        },
-        .slice => {
-            return ChangePtrElemSameAttrs(PTR, .slice, u8);
-        },
-    }
-}
+pub const AlteredPointer = Types.change_pointer_type;
 
 /// Given a pointer to a single item or slice, returns a slice of the underlying bytes, preserving pointer attributes.
 ///
-/// As a special case, a many-item pointer is interpeted as a single-item pointer
-pub fn ptr_as_bytes(ptr: anytype) PtrAsBytes(@TypeOf(ptr)) {
-    const PTR = @typeInfo(@TypeOf(ptr)).pointer;
-    switch (PTR.size) {
-        .one, .c, .many => return @ptrCast(@alignCast(ptr)),
+/// A many-item pointer or C-pointer is interpeted as a single-item pointer
+pub fn elems_as_bytes(ptr: anytype) AlteredPointer(@TypeOf(ptr), .{ .size = .slice, .element = u8 }) {
+    const PTR_IN = @TypeOf(ptr);
+    const PTR_IN_INFO_FLAT = comptime Types.get_pointer_info_flat(PTR_IN);
+    if (PTR_IN_INFO_FLAT.is_null(ptr)) return null;
+    const ptr_not_null = PTR_IN_INFO_FLAT.unwrap_optional(ptr);
+    const PTR_OUT_MANY = AlteredPointer(PTR_IN, .{ .size = .many, .element = u8, .optional = false });
+    const in_len: usize = switch (comptime PTR_IN_INFO_FLAT.size) {
+        .one, .many, .c => 1,
+        .slice => ptr_not_null.len,
+    };
+    const byte_len = in_len * @sizeOf(PTR_IN_INFO_FLAT.element);
+    const byte_ptr: PTR_OUT_MANY = @ptrCast(@alignCast(ptr_not_null));
+    return byte_ptr[0..byte_len];
+}
+
+/// Given a slice of bytes, convert it to a pointer to an element type with the same pointer attributes.
+///
+/// Input byte len must be exactly divisible by the size of the output element type
+pub fn bytes_as_elems(bytes: anytype, comptime size: std.lang.Type.Pointer.Size, comptime elem: type) AlteredPointer(@TypeOf(bytes), .{ .size = size, .element = elem }) {
+    const PTR_IN = @TypeOf(bytes);
+    const PTR_IN_INFO_FLAT = comptime Types.get_pointer_info_flat(PTR_IN);
+    comptime assert_with_reason(PTR_IN_INFO_FLAT.element == u8 and PTR_IN_INFO_FLAT.size == .slice, @src(), "input pointer must be a u8 slice type variant, got type {s}", .{@typeName(PTR_IN)});
+    if (PTR_IN_INFO_FLAT.is_null(bytes)) return null;
+    const bytes_not_null = PTR_IN_INFO_FLAT.unwrap_optional(bytes);
+    const OUT_SIZE = @sizeOf(elem);
+    const in_len = bytes_not_null.len;
+    if (comptime OUT_SIZE == 0) {
+        return switch (size) {
+            .slice => empty: {
+                const OUT_SLICE = AlteredPointer(PTR_IN, .{ .size = .slice, .element = elem, .optional = false });
+                var out: OUT_SLICE = undefined;
+                out.ptr = @ptrCast(@alignCast(bytes_not_null.ptr));
+                out.len = 0;
+                break :empty out;
+            },
+            .c, .many, .one => @ptrCast(@alignCast(bytes_not_null)),
+        };
+    }
+    switch (comptime size) {
         .slice => {
-            const ptr_adjust: ChangePtrElemSameAttrs(PTR, .many, u8) = @ptrCast(@alignCast(ptr.ptr));
-            const size = @sizeOf(PTR.child) * ptr.len;
-            return ptr_adjust[0..size];
+            const PTR_OUT_MANY = AlteredPointer(PTR_IN, .{ .size = .many, .element = elem, .optional = false });
+            const elem_ptr: PTR_OUT_MANY = @ptrCast(@alignCast(bytes_not_null.ptr));
+            assert_with_reason(in_len % OUT_SIZE == 0, @src(), "byte len is not exactly divisible by the size of the output element", .{});
+            return elem_ptr[0..@divExact(in_len, OUT_SIZE)];
+        },
+        .c, .many => {
+            assert_with_reason(in_len % OUT_SIZE == 0, @src(), "byte len is not exactly divisible by the size of the output element", .{});
+            return @ptrCast(@alignCast(bytes_not_null));
+        },
+        .one => {
+            assert_with_reason(in_len == OUT_SIZE, @src(), "byte len is not exactly the size of the output element", .{});
+            return @ptrCast(@alignCast(bytes_not_null));
         },
     }
-}
-
-fn ElemsAsBytes(comptime Slice: type) type {
-    return ChangePtrElemSameAttrs(Slice, .slice, u8);
-}
-
-pub fn elems_as_bytes(slice: anytype) ElemsAsBytes(@TypeOf(slice)) {
-    const Slice = @TypeOf(slice);
-
-    if (@sizeOf(std.meta.Elem(Slice)) == 0) return &[0]u8{};
-
-    if (slice.len == 0 and std.meta.sentinel(Slice) == null) return &[0]u8{};
-
-    const cast_target = ChangePtrElemSameAttrs(Slice, .many, u8);
-
-    return @as(cast_target, @ptrCast(slice))[0 .. slice.len * @sizeOf(std.meta.Elem(Slice))];
-}
-
-fn BytesAsElems(comptime T: type, comptime BYTES_SLICE: type) type {
-    return ChangePtrElemSameAttrs(BYTES_SLICE, .slice, T);
-}
-
-fn BytesAsElemsAligned(comptime T: type, comptime BYTES_SLICE: type) type {
-    return ChangePtrElemSameAttrsDiffAlign(BYTES_SLICE, .slice, T, @alignOf(T));
-}
-
-pub fn bytes_as_elems(comptime T: type, bytes: anytype) BytesAsElems(T, @TypeOf(bytes)) {
-    if (bytes.len == 0 or @sizeOf(T) == 0) {
-        return &[0]T{};
-    }
-
-    const cast_target = ChangePtrElemSameAttrs(@TypeOf(bytes), .many, T);
-
-    return @as(cast_target, @ptrCast(bytes))[0..@divExact(bytes.len, @sizeOf(T))];
-}
-
-pub fn bytes_as_elems_aligned(comptime T: type, bytes: anytype) BytesAsElems(T, @TypeOf(bytes)) {
-    if (bytes.len == 0 or @sizeOf(T) == 0) {
-        return &[0]T{};
-    }
-
-    const cast_target = ChangePtrElemSameAttrsDiffAlign(@TypeOf(bytes), .many, T, @alignOf(T));
-
-    return @as(cast_target, @ptrCast(@alignCast(bytes)))[0..@divExact(bytes.len, @sizeOf(T))];
 }

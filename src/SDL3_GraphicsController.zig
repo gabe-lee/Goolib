@@ -125,8 +125,8 @@ const assert_unreachable_err = Assert.assert_unreachable_err;
 const update_max = Utils.update_max;
 const update_min = Utils.update_min;
 const num_cast = Cast.num_cast;
-const bytes_cast = Cast.bytes_cast;
-const element_type = Cast.element_type;
+const elems_as_bytes = Cast.elems_as_bytes;
+const ptr_element_type = Types.ptr_element_type;
 
 const INVALID_ADDR = math.maxInt(usize);
 const TEXTURE_TRANSFER_MIN_ALIGN = 8;
@@ -2823,11 +2823,11 @@ pub fn GraphicsController(
 
             fn upload_to_vertex_buffer_internal(self: UploadPass, comptime dest: VertexBufferName, dest_index_of_first_vertex: u32, transfer_buf: UploadBufferName, source: anytype, comptime TYPE_CHECK: bool) !void {
                 self.controller.stage.assert(.UPLOAD_TO_GPU, @src());
-                const source_bytes: []const u8 = bytes_cast(source);
+                const source_bytes: []const u8 = elems_as_bytes(source);
                 const dest_idx = @backingInt(dest);
                 const dest_type = INTERNAL.VERTEX_BUFFER_TYPES[dest_idx];
                 if (TYPE_CHECK) {
-                    const source_element_type = element_type(@TypeOf(source));
+                    const source_element_type = ptr_element_type(@TypeOf(source));
                     assert_with_reason(source_element_type == dest_type, @src(), "source element type must be the same as the dest vertex buffer element type, but `{s}` != `{s}`", .{ @typeName(source_element_type), @typeName(dest_type) });
                 }
                 const dest_offset = @sizeOf(dest_type) * dest_index_of_first_vertex;
@@ -2856,7 +2856,7 @@ pub fn GraphicsController(
             }
             pub fn upload_to_index_buffer(self: UploadPass, comptime dest: IndexBufferName, dest_index_of_first_index: u32, transfer_buf: UploadBufferName, source: []const INTERNAL.INDEX_BUFFER_TYPES[@backingInt(dest)]) !void {
                 self.controller.stage.assert(.UPLOAD_TO_GPU, @src());
-                const source_bytes: []const u8 = bytes_cast(source);
+                const source_bytes: []const u8 = elems_as_bytes(source);
                 const dest_idx = @backingInt(dest);
                 const ELEM = INTERNAL.INDEX_BUFFER_TYPES[dest_idx];
                 const dest_offset = @sizeOf(ELEM) * dest_index_of_first_index;
@@ -2875,7 +2875,7 @@ pub fn GraphicsController(
             }
             pub fn upload_to_indirect_draw_call_buffer(self: UploadPass, comptime dest: IndirectDrawBufferName, dest_index_of_first_draw_call: u32, transfer_buf: UploadBufferName, source: []const INTERNAL.INDIRECT_BUFFER_TYPES[@backingInt(dest)]) !void {
                 self.controller.stage.assert(.UPLOAD_TO_GPU, @src());
-                const source_bytes: []const u8 = bytes_cast(source);
+                const source_bytes: []const u8 = elems_as_bytes(source);
                 const dest_idx = @backingInt(dest);
                 const ELEM = INTERNAL.INDIRECT_BUFFER_TYPES[dest_idx];
                 const dest_offset = @sizeOf(ELEM) * dest_index_of_first_draw_call;
@@ -2894,11 +2894,11 @@ pub fn GraphicsController(
             }
             fn upload_to_storage_buffer_internal(self: UploadPass, comptime dest: StorageBufferName, dest_index_of_first_element: u32, transfer_buf: UploadBufferName, source: anytype, comptime TYPE_CHECK: bool) !void {
                 self.controller.stage.assert(.UPLOAD_TO_GPU, @src());
-                const source_bytes: []const u8 = bytes_cast(source);
+                const source_bytes: []const u8 = elems_as_bytes(source);
                 const dest_idx = @backingInt(dest);
                 const dest_type = INTERNAL.STORAGE_BUFFER_TYPES[dest_idx];
                 if (TYPE_CHECK) {
-                    const source_element_type = element_type(@TypeOf(source));
+                    const source_element_type = ptr_element_type(@TypeOf(source));
                     assert_with_reason(source_element_type == dest_type, @src(), "source element type must be the same as the dest storage buffer element type, but `{s}` != `{s}`", .{ @typeName(source_element_type), @typeName(dest_type) });
                 }
                 const dest_offset = @sizeOf(dest_type) * dest_index_of_first_element;
@@ -2926,13 +2926,13 @@ pub fn GraphicsController(
             }
             fn upload_to_texture_internal(self: UploadPass, comptime dest: TextureName, dest_pos: Vec3(u32), dest_size: Vec3(u32), dest_mip_level: u32, dest_layer: u32, transfer_buf: UploadBufferName, source: anytype, comptime TYPE_CHECK: bool) !void {
                 self.controller.stage.assert(.UPLOAD_TO_GPU, @src());
-                const source_bytes: []const u8 = bytes_cast(source);
+                const source_bytes: []const u8 = elems_as_bytes(source);
                 const source_len: u32 = @intCast(source_bytes.len);
                 const dest_idx = @backingInt(dest);
                 const dest_texel_size = INTERNAL.TEXTURE_DEFS[dest_idx].pixel_format.texel_block_size();
                 const dest_byte_size = dest_size.x * dest_size.y * dest_size.z * dest_texel_size;
                 if (TYPE_CHECK) {
-                    const source_element_type = element_type(@TypeOf(source));
+                    const source_element_type = ptr_element_type(@TypeOf(source));
                     assert_with_reason(@sizeOf(source_element_type) == dest_texel_size, @src(), "source element type must be the same SIZE as the dest texture texel block size, but `{d}` != `{d}`", .{ @sizeOf(source_element_type), dest_texel_size });
                 }
                 assert_with_reason(source_len == dest_byte_size, @src(), "source byte len {d} does not equal texture destination size {d} ({d} * {any}) (cannot automatically resize textures)", .{ source_len, dest_byte_size, dest_texel_size, dest_size });
@@ -3210,14 +3210,14 @@ pub fn GraphicsController(
                 self.controller.sdl_copy_pass.download_from_gpu_texture_to_transfer_buffer(try from.to_sdl(self.controller), to.to_sdl(self.controller));
             }
 
-            fn download_from_vertex_buffer_internal(self: DownloadPass, comptime source: VertexBufferName, source_index_of_first_element: u32, source_element_count: u32, transfer_buf: DownloadBufferName, dest: anytype, comptime TYPE_CHECK: bool) ![]element_type(@TypeOf(dest)) {
+            fn download_from_vertex_buffer_internal(self: DownloadPass, comptime source: VertexBufferName, source_index_of_first_element: u32, source_element_count: u32, transfer_buf: DownloadBufferName, dest: anytype, comptime TYPE_CHECK: bool) ![]ptr_element_type(@TypeOf(dest)) {
                 self.controller.stage.assert(.DOWNLOAD_FROM_GPU, @src());
-                const dest_bytes: []u8 = bytes_cast(dest);
+                const dest_bytes: []u8 = elems_as_bytes(dest);
                 const source_idx = @backingInt(source);
                 const ELEM = INTERNAL.VERTEX_BUFFER_TYPES[source_idx];
                 const source_offset = @sizeOf(ELEM) * source_index_of_first_element;
                 if (comptime TYPE_CHECK) {
-                    const DEST_ELEM = element_type(@TypeOf(dest));
+                    const DEST_ELEM = ptr_element_type(@TypeOf(dest));
                     assert_with_reason(ELEM == DEST_ELEM, @src(), "source element type must be the same as the dest vertex buffer element type, but `{s}` != `{s}`", .{ @typeName(ELEM), @typeName(DEST_ELEM) });
                 }
                 const transfer_len: u32 = @sizeOf(ELEM) * source_element_count;
@@ -3236,14 +3236,14 @@ pub fn GraphicsController(
                 };
                 self.controller.download_list.append_one(details, self.controller.list_alloc);
                 self.controller.download_occured = true;
-                return Cast.bytes_as_elems_aligned(element_type(@TypeOf(dest)), dest_bytes[0..transfer_len]);
+                return Cast.bytes_as_elems(dest_bytes[0..transfer_len], .slice, ptr_element_type(@TypeOf(dest)));
             }
             /// `dest` MUST exist until the fence returned by the command buffer is signaled
             ///
             /// Returns the actual slice of `dest` that WILL BE written to when the pass is ended and submitted (in case it is smaller than the provided slice)
             ///
             /// dest slice will not contain the expected data until the PendingFinalDownloadHandle is submitted
-            pub fn download_from_vertex_buffer(self: DownloadPass, comptime source: VertexBufferName, source_index_of_first_element: u32, source_element_count: u32, transfer_buf: DownloadBufferName, dest: anytype) ![]element_type(@TypeOf(dest)) {
+            pub fn download_from_vertex_buffer(self: DownloadPass, comptime source: VertexBufferName, source_index_of_first_element: u32, source_element_count: u32, transfer_buf: DownloadBufferName, dest: anytype) ![]ptr_element_type(@TypeOf(dest)) {
                 return self.download_from_vertex_buffer_internal(source, source_index_of_first_element, source_element_count, transfer_buf, dest, true);
             }
             /// `dest` MUST exist until the fence returned by the command buffer is signaled
@@ -3251,7 +3251,7 @@ pub fn GraphicsController(
             /// Returns the actual slice of `dest` that WILL BE written to when the pass is ended and submitted (in case it is smaller than the provided slice)
             ///
             /// dest slice will not contain the expected data until the PendingFinalDownloadHandle is submitted
-            pub fn download_from_vertex_buffer_no_type_check(self: DownloadPass, comptime source: VertexBufferName, source_index_of_first_element: u32, source_element_count: u32, transfer_buf: DownloadBufferName, dest: anytype) ![]element_type(@TypeOf(dest)) {
+            pub fn download_from_vertex_buffer_no_type_check(self: DownloadPass, comptime source: VertexBufferName, source_index_of_first_element: u32, source_element_count: u32, transfer_buf: DownloadBufferName, dest: anytype) ![]ptr_element_type(@TypeOf(dest)) {
                 return self.download_from_vertex_buffer_internal(source, source_index_of_first_element, source_element_count, transfer_buf, dest, false);
             }
             /// `dest` MUST exist until the fence returned by the command buffer is signaled
@@ -3259,7 +3259,7 @@ pub fn GraphicsController(
             /// Returns the actual slice of `dest` that WILL BE written to when the pass is ended and submitted (in case it is smaller than the provided slice)
             ///
             /// dest slice will not contain the expected data until the PendingFinalDownloadHandle is submitted
-            pub fn download_from_vertex_buffer_typed(self: DownloadPass, comptime source: VertexBufferName, source_index_of_first_element: u32, source_element_count: u32, transfer_buf: DownloadBufferName, dest: anytype) ![]element_type(@TypeOf(dest)) {
+            pub fn download_from_vertex_buffer_typed(self: DownloadPass, comptime source: VertexBufferName, source_index_of_first_element: u32, source_element_count: u32, transfer_buf: DownloadBufferName, dest: anytype) ![]ptr_element_type(@TypeOf(dest)) {
                 return self.download_from_vertex_buffer_internal(source, source_index_of_first_element, source_element_count, transfer_buf, dest, true);
             }
             /// `dest` MUST exist until the fence returned by the command buffer is signaled
@@ -3267,13 +3267,13 @@ pub fn GraphicsController(
             /// Returns the actual slice of `dest` that WILL BE written to when the pass is ended and submitted (in case it is smaller than the provided slice)
             ///
             /// dest slice will not contain the expected data until the Fence or PendingFinalDownloadHandle is completed
-            fn download_from_index_buffer_internal(self: DownloadPass, comptime source: IndexBufferName, source_index_of_first_index: u32, source_index_count: u32, transfer_buf: DownloadBufferName, dest: anytype, comptime TYPE_CHECK: bool) ![]element_type(@TypeOf(dest)) {
+            fn download_from_index_buffer_internal(self: DownloadPass, comptime source: IndexBufferName, source_index_of_first_index: u32, source_index_count: u32, transfer_buf: DownloadBufferName, dest: anytype, comptime TYPE_CHECK: bool) ![]ptr_element_type(@TypeOf(dest)) {
                 self.controller.stage.assert(.DOWNLOAD_FROM_GPU, @src());
-                const dest_bytes: []u8 = bytes_cast(dest);
+                const dest_bytes: []u8 = elems_as_bytes(dest);
                 const source_idx = @backingInt(source);
                 const ELEM = INTERNAL.INDEX_BUFFER_TYPES[@backingInt(source)];
                 if (comptime TYPE_CHECK) {
-                    const DEST_ELEM = element_type(@TypeOf(dest));
+                    const DEST_ELEM = ptr_element_type(@TypeOf(dest));
                     assert_with_reason(ELEM == DEST_ELEM, @src(), "source element type must be the same as the dest index buffer element type, but `{s}` != `{s}`", .{ @typeName(ELEM), @typeName(DEST_ELEM) });
                 }
                 const source_offset = @sizeOf(ELEM) * source_index_of_first_index;
@@ -3293,14 +3293,14 @@ pub fn GraphicsController(
                 };
                 self.controller.download_list.append_one(details, self.controller.list_alloc);
                 self.controller.download_occured = true;
-                return Cast.bytes_as_elems_aligned(element_type(@TypeOf(dest)), dest_bytes[0..transfer_len]);
+                return Cast.bytes_as_elems(dest_bytes[0..transfer_len], .slice, ptr_element_type(@TypeOf(dest)));
             }
             /// `dest` MUST exist until the fence returned by the command buffer is signaled
             ///
             /// Returns the actual slice of `dest` that WILL BE written to when the pass is ended and submitted (in case it is smaller than the provided slice)
             ///
             /// dest slice will not contain the expected data until the Fence or PendingFinalDownloadHandle is completed
-            pub fn download_from_index_buffer(self: DownloadPass, comptime source: IndexBufferName, source_index_of_first_index: u32, source_index_count: u32, transfer_buf: DownloadBufferName, dest: anytype) ![]element_type(@TypeOf(dest)) {
+            pub fn download_from_index_buffer(self: DownloadPass, comptime source: IndexBufferName, source_index_of_first_index: u32, source_index_count: u32, transfer_buf: DownloadBufferName, dest: anytype) ![]ptr_element_type(@TypeOf(dest)) {
                 return self.download_from_index_buffer_internal(source, source_index_of_first_index, source_index_count, transfer_buf, dest, true);
             }
             /// `dest` MUST exist until the fence returned by the command buffer is signaled
@@ -3308,7 +3308,7 @@ pub fn GraphicsController(
             /// Returns the actual slice of `dest` that WILL BE written to when the pass is ended and submitted (in case it is smaller than the provided slice)
             ///
             /// dest slice will not contain the expected data until the Fence or PendingFinalDownloadHandle is completed
-            pub fn download_from_index_buffer_no_type_check(self: DownloadPass, comptime source: IndexBufferName, source_index_of_first_index: u32, source_index_count: u32, transfer_buf: DownloadBufferName, dest: anytype) ![]element_type(@TypeOf(dest)) {
+            pub fn download_from_index_buffer_no_type_check(self: DownloadPass, comptime source: IndexBufferName, source_index_of_first_index: u32, source_index_count: u32, transfer_buf: DownloadBufferName, dest: anytype) ![]ptr_element_type(@TypeOf(dest)) {
                 return self.download_from_index_buffer_internal(source, source_index_of_first_index, source_index_count, transfer_buf, dest, false);
             }
             /// `dest` MUST exist until the fence returned by the command buffer is signaled
@@ -3327,7 +3327,7 @@ pub fn GraphicsController(
             /// dest slice will not contain the expected data until the PendingFinalDownloadHandle is submitted
             pub fn download_from_indirect_draw_call_buffer(self: DownloadPass, comptime source: IndirectDrawBufferName, source_index_of_first_draw_call: u32, source_draw_call_count: u32, transfer_buf: DownloadBufferName, dest: []INTERNAL.INDIRECT_BUFFER_TYPES[@backingInt(source)]) ![]INTERNAL.INDIRECT_BUFFER_TYPES[@backingInt(source)] {
                 self.controller.stage.assert(.DOWNLOAD_FROM_GPU, @src());
-                const dest_bytes: []u8 = bytes_cast(dest);
+                const dest_bytes: []u8 = elems_as_bytes(dest);
                 const source_idx = @backingInt(source);
                 const ELEM = INTERNAL.INDIRECT_BUFFER_TYPES[@backingInt(source)];
                 const source_offset = @sizeOf(ELEM) * source_index_of_first_draw_call;
@@ -3347,7 +3347,7 @@ pub fn GraphicsController(
                 };
                 self.controller.download_list.append_one(details, self.controller.list_alloc);
                 self.controller.download_occured = true;
-                return Cast.bytes_as_elems_aligned(ELEM, dest_bytes[0..transfer_len]);
+                return Cast.bytes_as_elems(dest_bytes[0..transfer_len], .slice, ELEM);
             }
             /// `dest` MUST exist until the fence returned by the command buffer is signaled
             ///
@@ -3356,7 +3356,7 @@ pub fn GraphicsController(
             /// dest slice will not contain the expected data until the PendingFinalDownloadHandle is submitted
             pub fn download_from_storage_buffer(self: DownloadPass, comptime source: StorageBufferName, source_index_of_first_element: u32, source_element_count: u32, transfer_buf: DownloadBufferName, dest: []INTERNAL.STORAGE_BUFFER_TYPES[@backingInt(source)]) ![]INTERNAL.STORAGE_BUFFER_TYPES[@backingInt(source)] {
                 self.controller.stage.assert(.DOWNLOAD_FROM_GPU, @src());
-                const dest_bytes: []u8 = bytes_cast(dest);
+                const dest_bytes: []u8 = elems_as_bytes(dest);
                 const source_idx = @backingInt(source);
                 const ELEM = INTERNAL.STORAGE_BUFFER_TYPES[@backingInt(source)];
                 const source_offset = @sizeOf(ELEM) * source_index_of_first_element;
@@ -3376,13 +3376,13 @@ pub fn GraphicsController(
                 };
                 self.controller.download_list.append_one(details, self.controller.list_alloc);
                 self.controller.download_occured = true;
-                return Cast.bytes_as_elems_aligned(ELEM, dest_bytes[0..transfer_len]);
+                return Cast.bytes_as_elems(dest_bytes[0..transfer_len], .slice, ELEM);
             }
 
-            fn download_from_texture_internal(self: DownloadPass, comptime source_tex_name: TextureName, source_pos: Vec3(u32), source_size: Vec3(u32), source_mip_level: u32, source_layer: u32, transfer_buf: DownloadBufferName, dest: anytype, comptime TYPE_CHECK: bool) ![]element_type(@TypeOf(dest)) {
+            fn download_from_texture_internal(self: DownloadPass, comptime source_tex_name: TextureName, source_pos: Vec3(u32), source_size: Vec3(u32), source_mip_level: u32, source_layer: u32, transfer_buf: DownloadBufferName, dest: anytype, comptime TYPE_CHECK: bool) ![]ptr_element_type(@TypeOf(dest)) {
                 self.controller.stage.assert(.DOWNLOAD_FROM_GPU, @src());
-                const dest_bytes: []u8 = bytes_cast(dest);
-                const ELEM = element_type(@TypeOf(dest));
+                const dest_bytes: []u8 = elems_as_bytes(dest);
+                const ELEM = ptr_element_type(@TypeOf(dest));
                 var source_format: GPU_TextureFormat = undefined;
                 var source_full_size: Vec3(u32) = undefined;
                 const tex_idx = @backingInt(source_tex_name);
@@ -3411,14 +3411,14 @@ pub fn GraphicsController(
                 };
                 self.controller.download_list.append_one(details, self.controller.list_alloc);
                 self.controller.download_occured = true;
-                return Cast.bytes_as_elems_aligned(ELEM, dest_bytes[0..transfer_len]);
+                return Cast.bytes_as_elems(dest_bytes[0..transfer_len], .slice, ELEM);
             }
             /// `dest` MUST exist until the fence returned by the command buffer is signaled
             ///
             /// Returns the actual slice of `dest` that WILL BE written to when the pass is ended and submitted (in case it is smaller than the provided slice)
             ///
             /// dest slice will not contain the expected data until the PendingFinalDownloadHandle is submitted
-            pub fn download_from_texture(self: DownloadPass, comptime source_tex_name: TextureName, source_pos: Vec3(u32), source_size: Vec3(u32), source_mip_level: u32, source_layer: u32, transfer_buf: DownloadBufferName, dest: anytype) ![]element_type(@TypeOf(dest)) {
+            pub fn download_from_texture(self: DownloadPass, comptime source_tex_name: TextureName, source_pos: Vec3(u32), source_size: Vec3(u32), source_mip_level: u32, source_layer: u32, transfer_buf: DownloadBufferName, dest: anytype) ![]ptr_element_type(@TypeOf(dest)) {
                 return self.download_from_texture_internal(source_tex_name, source_pos, source_size, source_mip_level, source_layer, transfer_buf, dest, true);
             }
             /// `dest` MUST exist until the fence returned by the command buffer is signaled
@@ -3426,7 +3426,7 @@ pub fn GraphicsController(
             /// Returns the actual slice of `dest` that WILL BE written to when the pass is ended and submitted (in case it is smaller than the provided slice)
             ///
             /// dest slice will not contain the expected data until the PendingFinalDownloadHandle is submitted
-            pub fn download_from_texture_no_type_check(self: DownloadPass, comptime source_tex_name: TextureName, source_pos: Vec3(u32), source_size: Vec3(u32), source_mip_level: u32, source_layer: u32, transfer_buf: DownloadBufferName, dest: anytype) ![]element_type(@TypeOf(dest)) {
+            pub fn download_from_texture_no_type_check(self: DownloadPass, comptime source_tex_name: TextureName, source_pos: Vec3(u32), source_size: Vec3(u32), source_mip_level: u32, source_layer: u32, transfer_buf: DownloadBufferName, dest: anytype) ![]ptr_element_type(@TypeOf(dest)) {
                 return self.download_from_texture_internal(source_tex_name, source_pos, source_size, source_mip_level, source_layer, transfer_buf, dest, false);
             }
             /// `dest` MUST exist until the fence returned by the command buffer is signaled
