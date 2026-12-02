@@ -2446,7 +2446,7 @@ pub const PointerInfoFlat = struct {
             new_flat.element = element;
         }
         if (changes.size) |size| {
-            if (size == .one) {
+            if (size == .one or size == .c) {
                 new_flat.sentinel = @as(?*const anyopaque, null);
             }
             new_flat.size = size;

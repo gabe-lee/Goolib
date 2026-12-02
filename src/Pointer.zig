@@ -799,6 +799,69 @@ pub fn PointerAdvanced(comptime SOURCE_: PointerSource, comptime PTR_DEF_: MakeP
             return Self{ .internal = @ptrCast(@alignCast(any_ptr)) };
         }
 
+        /// Constructs a pointer wrapper from the start of a byte slice.
+        ///
+        /// The slice length is not stored by the wrapper. The byte length must be
+        /// exactly divisible by the element size, and callers that need a slice
+        /// should call `.slice(bytes.len / ELEMENT_SIZE)` afterwards.
+        pub inline fn from_bytes_slice(bytes: anytype) Self {
+            const B = @TypeOf(bytes);
+            const B_INFO = comptime Types.get_pointer_info_flat(B);
+            comptime assert_with_reason(B_INFO.element == u8 and B_INFO.size == .slice, @src(), "from_bytes_slice requires a u8 slice, got type `{s}`", .{@typeName(B)});
+            if (comptime B_INFO.optional) {
+                if (bytes == null) {
+                    if (comptime CAN_BE_NULL) return Self.new_null();
+                    assert_unreachable(@src(), "from_bytes_slice was given a null byte slice, but the constructed pointer type is never-null", .{});
+                }
+            }
+            const new_ptr = Self.from_bytes_slice_never_null(bytes);
+            if (comptime CAN_BE_NULL) return new_ptr.to_nullable();
+            return new_ptr;
+        }
+
+        /// Constructs a nullable pointer wrapper from the start of a byte slice.
+        ///
+        /// Returns a null-valued wrapper when the input byte slice is null.
+        pub inline fn from_bytes_slice_or_null(bytes: anytype) PointerAdvanced(SOURCE, PTR_DEF.with_nullability(.NULLABLE)) {
+            const B = @TypeOf(bytes);
+            const B_INFO = comptime Types.get_pointer_info_flat(B);
+            comptime assert_with_reason(B_INFO.element == u8 and B_INFO.size == .slice, @src(), "from_bytes_slice_or_null requires a u8 slice, got type `{s}`", .{@typeName(B)});
+            if (comptime B_INFO.optional) {
+                if (bytes == null) return Self.new_null();
+                return from_bytes_slice_with_nullability(.NULLABLE, bytes.?);
+            }
+            return from_bytes_slice_with_nullability(.NULLABLE, bytes);
+        }
+
+        /// Constructs a never-null pointer wrapper from the start of a byte slice.
+        ///
+        /// A null input byte slice is treated as an assertion failure.
+        pub inline fn from_bytes_slice_never_null(bytes: anytype) PointerAdvanced(SOURCE, PTR_DEF.with_nullability(.NEVER_NULL)) {
+            const B = @TypeOf(bytes);
+            const B_INFO = comptime Types.get_pointer_info_flat(B);
+            comptime assert_with_reason(B_INFO.element == u8 and B_INFO.size == .slice, @src(), "from_bytes_slice_never_null requires a u8 slice, got type `{s}`", .{@typeName(B)});
+            if (comptime B_INFO.optional) {
+                assert_with_reason(bytes != null, @src(), "from_bytes_slice_never_null was given a null byte slice", .{});
+                return from_bytes_slice_with_nullability(.NEVER_NULL, bytes.?);
+            }
+            return from_bytes_slice_with_nullability(.NEVER_NULL, bytes);
+        }
+
+        inline fn from_bytes_slice_with_nullability(comptime NULLABILITY: Nullability, bytes: anytype) PointerAdvanced(SOURCE, PTR_DEF.with_nullability(NULLABILITY)) {
+            assert_native(@src());
+            const NewPtr = PointerAdvanced(SOURCE, PTR_DEF.with_nullability(NULLABILITY));
+            const B = @TypeOf(bytes);
+            const B_INFO = comptime Types.get_pointer_info_flat(B);
+            comptime assert_with_reason(B_INFO.element == u8 and B_INFO.size == .slice and !B_INFO.optional, @src(), "from_bytes_slice requires a non-optional u8 slice, got type `{s}`", .{@typeName(B)});
+            if (comptime ELEMENT_SIZE != 0) {
+                assert_with_reason(bytes.len % ELEMENT_SIZE == 0, @src(), "byte slice length {d} is not exactly divisible by the element size {d} for type `{s}`", .{ bytes.len, ELEMENT_SIZE, @typeName(ELEMENT) });
+            }
+            if (comptime NewPtr.CAN_BE_NULL) {
+                if (@intFromPtr(bytes.ptr) == 0) return NewPtr.new_null();
+            }
+            return NewPtr.new_from_any(bytes.ptr);
+        }
+
         pub inline fn new_null() PointerAdvanced(SOURCE, PTR_DEF.with_nullability(.NULLABLE)) {
             return .{};
         }

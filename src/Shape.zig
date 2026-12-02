@@ -1902,10 +1902,10 @@ pub fn Contour(comptime T: type, comptime EDGE_USERDATA: type, comptime EDGE_USE
 
         pub fn add_mitered_bounds_to_aabb(self: *Self, aabb: *AABB, border_size: T, miter_limit: T, polarity: T) void {
             if (self.edges.is_empty()) return;
-            var prev_tangent = self.edges.get_last().tangent(1).normalize_may_be_zero(.NORM_ZERO_IS_ZERO);
+            var prev_tangent = self.edges.get_last().tangent(1.0).normalize_may_be_zero(.NORM_ZERO_IS_ZERO);
             var this_tangent: Vector = undefined;
             for (self.edges.zig_slice_entire()) |edge| {
-                this_tangent = edge.tangent(0).normalize_may_be_zero(.NORM_ZERO_IS_ZERO).negate();
+                this_tangent = edge.tangent(0.0).normalize_may_be_zero(.NORM_ZERO_IS_ZERO).negate();
                 if (polarity * prev_tangent.cross(this_tangent) >= 0) {
                     var miter_factor = miter_limit;
                     const q = 0.5 * (1 - prev_tangent.dot(this_tangent));
@@ -1916,7 +1916,7 @@ pub fn Contour(comptime T: type, comptime EDGE_USERDATA: type, comptime EDGE_USE
                     const miter_point = edge.get_start().add(miter_offest);
                     aabb.* = aabb.combine_with_point(miter_point);
                 }
-                prev_tangent = edge.tangent(1).normalize_may_be_zero(.NORM_ZERO_IS_ZERO);
+                prev_tangent = edge.tangent(1.0).normalize_may_be_zero(.NORM_ZERO_IS_ZERO);
             }
         }
 

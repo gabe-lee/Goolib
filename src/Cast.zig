@@ -32,11 +32,23 @@ const Root = @import("./_root.zig");
 const Assert = Root.Assert;
 const Types = Root.Types;
 const Utils = Root.Utils;
+const Math = Root.Math;
+const Pointer = Root.Pointer;
 const assert_with_reason = Assert.assert_with_reason;
 const assert_unreachable = Assert.assert_unreachable;
 const Log2Int = math.Log2Int;
 const Log2IntCeil = math.Log2IntCeil;
 const PointerInfoFlatChanges = Types.PointerInfoFlatChanges;
+const PointerInfoFlat = Types.PointerInfoFlat;
+const NativePointerAdvanced = Pointer.NativePointerAdvanced;
+const MakePtrDefNoSize = Pointer.MakePtrDefNoSize;
+const PowerOf2 = Math.PowerOf2;
+
+comptime {
+    if (build.is_test) {
+        _ = @import("./Cast_Tests.zig");
+    }
+}
 
 pub fn ptralign_cast(in: anytype, comptime OUT: type) OUT {
     return @ptrCast(@alignCast(in));
@@ -241,10 +253,10 @@ pub inline fn array_to_vector(array: anytype) @Vector(@typeInfo(@TypeOf(array)).
     return @as(@Vector(@typeInfo(@TypeOf(array)).array.len, @typeInfo(@TypeOf(array)).array.child), array);
 }
 pub inline fn array_to_vector_pointer(array_pointer: anytype) *@Vector(@typeInfo(@typeInfo(@TypeOf(array_pointer)).pointer.child).array.len, @typeInfo(@typeInfo(@TypeOf(array_pointer)).pointer.child).array.child) {
-    return @ptrCast(array_pointer);
+    return @ptrCast(@alignCast(array_pointer));
 }
 pub inline fn array_to_vector_pointer_const(array_pointer: anytype) *const @Vector(@typeInfo(@typeInfo(@TypeOf(array_pointer)).pointer.child).array.len, @typeInfo(@typeInfo(@TypeOf(array_pointer)).pointer.child).array.child) {
-    return @ptrCast(array_pointer);
+    return @ptrCast(@alignCast(array_pointer));
 }
 
 pub fn RuntimeNumeric(comptime T: type) type {
@@ -301,16 +313,14 @@ pub fn num_cast(from: anytype, comptime TO: type) TO {
                 .int, .comptime_int, .float, .comptime_float => from,
                 .bool => @as(@Vector(VI.len, u1), @bitCast(from)),
                 .pointer => |PI| get_addr: {
-                    switch (PI.size) {
-                        .c, .one, .many => break :get_addr @as(@Vector(VI.len, usize), @bitCast(from)),
-                        .slice => {
-                            var out: @Vector(VI.len, usize) = undefined;
-                            inline for (0..VI.len) |i| {
-                                out[i] = from[i].ptr;
-                            }
-                            break :get_addr out;
-                        },
+                    var out: @Vector(VI.len, usize) = undefined;
+                    inline for (0..VI.len) |i| {
+                        out[i] = switch (PI.size) {
+                            .c, .one, .many => @intFromPtr(from[i]),
+                            .slice => @intFromPtr(from[i].ptr),
+                        };
                     }
+                    break :get_addr out;
                 },
                 else => comptime assert_unreachable(@src(), "`from` type must be an integer, float, enum, bool, *T, or [*]T, or a @Vector(T, N) of any of the previous (except enums), got type `{s}`", .{@typeName(FROM)}),
             };
@@ -348,7 +358,9 @@ pub fn num_cast(from: anytype, comptime TO: type) TO {
         },
         else => assert_unreachable(@src(), "`TO` type must be an integer, float, enum, bool, *T, [*]T, [*c]T, or a @Vector(N, T) of any of the previous (except enums), got type `{s}`", .{@typeName(TO)}),
     };
-    comptime assert_with_reason(LEN_IN == 1 or LEN_IN == LEN_OUT, @src(), "cannot convert from a vector to a scalar, or between two vectors of different lengths, got `{s}` => `{s}`", .{ @typeName(FROM), @typeName(TO) });
+    const FROM_IS_VEC = from_kind == FROM_INT_VEC or from_kind == FROM_FLOAT_VEC;
+    const TO_IS_VEC = to_kind == TO_INT_VEC or to_kind == TO_FLOAT_VEC or to_kind == TO_BOOL_VEC or to_kind == TO_PTR_VEC;
+    comptime assert_with_reason(!FROM_IS_VEC or (TO_IS_VEC and LEN_IN == LEN_OUT), @src(), "cannot convert from a vector to a scalar, or between two vectors of different lengths, got `{s}` => `{s}`", .{ @typeName(FROM), @typeName(TO) });
     const branch = comptime calc: {
         break :calc from_kind | to_kind;
     };
@@ -365,21 +377,15 @@ pub fn num_cast(from: anytype, comptime TO: type) TO {
         FROM_INT | TO_FLOAT, FROM_INT_VEC | TO_FLOAT_VEC => @floatFromInt(cast_from),
         FROM_INT | TO_FLOAT_VEC => @splat(@floatFromInt(cast_from)),
         FROM_INT | TO_ENUM => @fromBackingInt(@intCast(cast_from)),
-        FROM_INT | TO_PTR => @ptrFromInt(cast_from),
+        FROM_INT | TO_PTR => @ptrFromInt(@as(usize, @intCast(cast_from))),
         FROM_INT_VEC | TO_PTR_VEC => make: {
-            if (Assert.should_assert()) {
-                var out: TO = undefined;
-                inline for (0..cast_from.len) |i| {
-                    out[i] = @ptrFromInt(cast_from[i]);
-                }
-                break :make out;
-            } else {
-                const INTERMEDIATE = @Vector(TO.len, usize);
-                const intermediate: INTERMEDIATE = @intCast(cast_from);
-                break :make @as(TO, @bitCast(intermediate));
+            var out: TO = undefined;
+            inline for (0..LEN_OUT) |i| {
+                out[i] = @ptrFromInt(@as(usize, @intCast(cast_from[i])));
             }
+            break :make out;
         },
-        FROM_INT | TO_PTR_VEC => @splat(@ptrFromInt(cast_from)),
+        FROM_INT | TO_PTR_VEC => @splat(@ptrFromInt(@as(usize, @intCast(cast_from)))),
         // FROM_FLOAT cases (14 total, 10 valid, 4 invalid, 0 remainig)
         FROM_FLOAT | TO_INT, FROM_FLOAT_VEC | TO_INT_VEC => @intFromFloat(cast_from),
         FROM_FLOAT | TO_INT_VEC => @splat(@intFromFloat(cast_from)),
@@ -391,17 +397,11 @@ pub fn num_cast(from: anytype, comptime TO: type) TO {
         },
         FROM_FLOAT | TO_PTR => @ptrFromInt(@as(usize, @intFromFloat(cast_from))),
         FROM_FLOAT_VEC | TO_PTR_VEC => make: {
-            if (Assert.should_assert()) {
-                var out: TO = undefined;
-                inline for (0..cast_from.len) |i| {
-                    out[i] = @ptrFromInt(@as(usize, @intFromFloat(cast_from[i])));
-                }
-                break :make out;
-            } else {
-                const INTERMEDIATE = @Vector(TO.len, usize);
-                const intermediate: INTERMEDIATE = @intFromFloat(cast_from);
-                break :make @as(TO, @bitCast(intermediate));
+            var out: TO = undefined;
+            inline for (0..LEN_OUT) |i| {
+                out[i] = @ptrFromInt(@as(usize, @intFromFloat(cast_from[i])));
             }
+            break :make out;
         },
         FROM_FLOAT | TO_PTR_VEC => @splat(@ptrFromInt(@as(usize, @intFromFloat(cast_from)))),
         else => assert_unreachable(@src(), "invalid casting combination that wasn't caught earlier: {b:06}, this is a library error, see source code", .{branch}),
@@ -424,6 +424,10 @@ pub inline fn addr_cast(from: anytype, comptime TO: type) TO {
                     raw_addr = @intFromPtr(from.ptr);
                     len = from.len;
                 },
+                .c => {
+                    raw_addr = @intFromPtr(from);
+                    was_null = raw_addr == 0;
+                },
                 else => raw_addr = @intFromPtr(from),
             }
         },
@@ -440,6 +444,10 @@ pub inline fn addr_cast(from: anytype, comptime TO: type) TO {
                             .slice => {
                                 raw_addr = @intFromPtr(from.?.ptr);
                                 len = from.?.len;
+                            },
+                            .c => {
+                                raw_addr = @intFromPtr(from.?);
+                                was_null = raw_addr == 0;
                             },
                             else => raw_addr = @intFromPtr(from.?),
                         }
@@ -460,14 +468,16 @@ pub inline fn addr_cast(from: anytype, comptime TO: type) TO {
     }
     switch (TI) {
         .pointer => |PTR_INFO| {
-            assert_with_reason(!was_null, @src(), "input was null, cannot cast to non-nullable output", .{});
+            if (PTR_INFO.size != .c) {
+                assert_with_reason(!was_null, @src(), "input was null, cannot cast to non-nullable output", .{});
+            }
             switch (PTR_INFO.size) {
                 .slice => {
                     assert_with_reason(mem.isAligned(raw_addr, PTR_INFO.attrs.@"align" orelse @alignOf(PTR_INFO.child)), @src(), "address {d} was not aligned to required alignment for type {s} ({d})", .{ raw_addr, @typeName(TO), PTR_INFO.attrs.@"align" orelse @alignOf(PTR_INFO.child) });
                     var to: TO = undefined;
                     to.ptr = @ptrFromInt(raw_addr);
                     const len_bytes = len * in_size;
-                    to.len = @divExact(len_bytes, @sizeOf(PTR_INFO.child));
+                    to.len = if (comptime @sizeOf(PTR_INFO.child) == 0) 0 else @divExact(len_bytes, @sizeOf(PTR_INFO.child));
                     return to;
                 },
                 else => {
@@ -485,11 +495,11 @@ pub inline fn addr_cast(from: anytype, comptime TO: type) TO {
                     .pointer => |CHILD_PTR_INFO| switch (CHILD_PTR_INFO.size) {
                         .slice => {
                             assert_with_reason(mem.isAligned(raw_addr, CHILD_PTR_INFO.attrs.@"align" orelse @alignOf(CHILD_PTR_INFO.child)), @src(), "address {d} was not aligned to required alignment for type {s} ({d})", .{ raw_addr, @typeName(TO), CHILD_PTR_INFO.attrs.@"align" orelse @alignOf(CHILD_PTR_INFO.child) });
-                            var to: TO = undefined;
-                            to.ptr = @ptrFromInt(raw_addr);
+                            var inner: OPT_INFO.child = undefined;
+                            inner.ptr = @ptrFromInt(raw_addr);
                             const len_bytes = len * in_size;
-                            to.len = @divExact(len_bytes, @sizeOf(CHILD_PTR_INFO.child));
-                            return to;
+                            inner.len = if (comptime @sizeOf(CHILD_PTR_INFO.child) == 0) 0 else @divExact(len_bytes, @sizeOf(CHILD_PTR_INFO.child));
+                            return inner;
                         },
                         else => {
                             assert_with_reason(mem.isAligned(raw_addr, CHILD_PTR_INFO.attrs.@"align" orelse @alignOf(CHILD_PTR_INFO.child)), @src(), "address {d} was not aligned to required alignment for type {s} ({d})", .{ raw_addr, @typeName(TO), CHILD_PTR_INFO.attrs.@"align" orelse @alignOf(CHILD_PTR_INFO.child) });
@@ -554,22 +564,44 @@ pub fn name_cast(val: anytype, comptime ENUM_TYPE_FOR_INT: ?type) []const u8 {
 
 pub const AlteredPointer = Types.change_pointer_type;
 
+fn pointer_wrapper_def_from_flat(comptime INFO: PointerInfoFlat, comptime ELEMENT: type) MakePtrDefNoSize {
+    return .{
+        .ELEMENT = ELEMENT,
+        .ALIGNMENT = if (INFO.alignment) |ALIGN| PowerOf2.alignment_power(ALIGN) else null,
+        .ALLOW_ZERO = if (INFO.is_allowzero) .ALLOW_ZERO else .NO_ALLOW_ZERO,
+        .MUTABILITY = if (INFO.is_const) .CONST else .MUTABLE,
+        .NULLABILITY = .NEVER_NULL,
+        .ADDRSPACE = INFO.addr_space,
+        .VOLATILE = if (INFO.is_volatile) .VOLATILE else .NOT_VOLATILE,
+        .SENTINEL = INFO.sentinel,
+    };
+}
+
 /// Given a pointer to a single item or slice, returns a slice of the underlying bytes, preserving pointer attributes.
 ///
 /// A many-item pointer or C-pointer is interpeted as a single-item pointer
 pub fn elems_as_bytes(ptr: anytype) AlteredPointer(@TypeOf(ptr), .{ .size = .slice, .element = u8 }) {
     const PTR_IN = @TypeOf(ptr);
     const PTR_IN_INFO_FLAT = comptime Types.get_pointer_info_flat(PTR_IN);
-    if (PTR_IN_INFO_FLAT.is_null(ptr)) return null;
+    const OUT_FLAT = comptime PTR_IN_INFO_FLAT.change(.{ .size = .slice, .element = u8 });
+    const was_null = PTR_IN_INFO_FLAT.is_null(ptr);
+    if (was_null and comptime OUT_FLAT.optional) return null;
+
     const ptr_not_null = PTR_IN_INFO_FLAT.unwrap_optional(ptr);
-    const PTR_OUT_MANY = AlteredPointer(PTR_IN, .{ .size = .many, .element = u8, .optional = false });
-    const in_len: usize = switch (comptime PTR_IN_INFO_FLAT.size) {
+    const PTR_DEF = comptime pointer_wrapper_def_from_flat(PTR_IN_INFO_FLAT, PTR_IN_INFO_FLAT.element);
+    const Ptr = NativePointerAdvanced(PTR_DEF);
+    const ptr_for_init = switch (comptime PTR_IN_INFO_FLAT.size) {
+        .slice => ptr_not_null.ptr,
+        else => ptr_not_null,
+    };
+    const np = Ptr.new_from_any(ptr_for_init);
+    const in_len: usize = if (was_null) 0 else switch (comptime PTR_IN_INFO_FLAT.size) {
         .one, .many, .c => 1,
         .slice => ptr_not_null.len,
     };
-    const byte_len = in_len * @sizeOf(PTR_IN_INFO_FLAT.element);
-    const byte_ptr: PTR_OUT_MANY = @ptrCast(@alignCast(ptr_not_null));
-    return byte_ptr[0..byte_len];
+    const bytes_out = np.byte_slice(in_len);
+    if (comptime OUT_FLAT.sentinel != null) return @ptrCast(bytes_out);
+    return bytes_out;
 }
 
 /// Given a slice of bytes, convert it to a pointer to an element type with the same pointer attributes.
@@ -579,36 +611,32 @@ pub fn bytes_as_elems(bytes: anytype, comptime size: std.lang.Type.Pointer.Size,
     const PTR_IN = @TypeOf(bytes);
     const PTR_IN_INFO_FLAT = comptime Types.get_pointer_info_flat(PTR_IN);
     comptime assert_with_reason(PTR_IN_INFO_FLAT.element == u8 and PTR_IN_INFO_FLAT.size == .slice, @src(), "input pointer must be a u8 slice type variant, got type {s}", .{@typeName(PTR_IN)});
-    if (PTR_IN_INFO_FLAT.is_null(bytes)) return null;
-    const bytes_not_null = PTR_IN_INFO_FLAT.unwrap_optional(bytes);
-    const OUT_SIZE = @sizeOf(elem);
-    const in_len = bytes_not_null.len;
-    if (comptime OUT_SIZE == 0) {
-        return switch (size) {
-            .slice => empty: {
-                const OUT_SLICE = AlteredPointer(PTR_IN, .{ .size = .slice, .element = elem, .optional = false });
-                var out: OUT_SLICE = undefined;
-                out.ptr = @ptrCast(@alignCast(bytes_not_null.ptr));
-                out.len = 0;
-                break :empty out;
-            },
-            .c, .many, .one => @ptrCast(@alignCast(bytes_not_null)),
-        };
+    const OUT_FLAT = comptime PTR_IN_INFO_FLAT.change(.{ .size = size, .element = elem });
+    if (PTR_IN_INFO_FLAT.is_null(bytes)) {
+        if (comptime OUT_FLAT.optional) return null;
+        assert_unreachable(@src(), "non-optional byte slice unexpectedly reported null", .{});
     }
+    const bytes_not_null = PTR_IN_INFO_FLAT.unwrap_optional(bytes);
+    const PTR_DEF = comptime pointer_wrapper_def_from_flat(OUT_FLAT, elem);
+    const Ptr = NativePointerAdvanced(PTR_DEF);
+    const np = Ptr.from_bytes_slice_never_null(bytes_not_null);
     switch (comptime size) {
         .slice => {
-            const PTR_OUT_MANY = AlteredPointer(PTR_IN, .{ .size = .many, .element = elem, .optional = false });
-            const elem_ptr: PTR_OUT_MANY = @ptrCast(@alignCast(bytes_not_null.ptr));
-            assert_with_reason(in_len % OUT_SIZE == 0, @src(), "byte len is not exactly divisible by the size of the output element", .{});
-            return elem_ptr[0..@divExact(in_len, OUT_SIZE)];
+            const len: usize = if (comptime @sizeOf(elem) == 0) 0 else @divExact(bytes_not_null.len, @sizeOf(elem));
+            return np.slice(len);
         },
-        .c, .many => {
-            assert_with_reason(in_len % OUT_SIZE == 0, @src(), "byte len is not exactly divisible by the size of the output element", .{});
-            return @ptrCast(@alignCast(bytes_not_null));
+        .many => return np.ptr_many(),
+        .c => {
+            const OUT_NON_NULL = OUT_FLAT.change(.{ .optional = false });
+            const OUT_PTR = OUT_NON_NULL.Type();
+            const out: OUT_PTR = @ptrCast(np.ptr_many());
+            return out;
         },
         .one => {
-            assert_with_reason(in_len == OUT_SIZE, @src(), "byte len is not exactly the size of the output element", .{});
-            return @ptrCast(@alignCast(bytes_not_null));
+            if (comptime @sizeOf(elem) != 0) {
+                assert_with_reason(bytes_not_null.len == @sizeOf(elem), @src(), "byte len is not exactly the size of the output element", .{});
+            }
+            return np.ptr();
         },
     }
 }
