@@ -39,7 +39,7 @@ const assert_unreachable = Assert.assert_unreachable;
 /// - It should choose some default type/value for this parameter
 pub const Auto = struct {};
 
-/// An alternative to `void: {}` 
+/// An alternative to `void: {}`
 pub const Empty = struct {};
 
 /// TODO documentation
@@ -639,22 +639,50 @@ pub const Bool1 = enum(u1) {
     }
 
     pub fn is_true(self: Bool1) bool {
-        return @bitCast(@backingInt(self));
+        return @backingInt(self) == 1;
+    }
+    pub fn is_false(self: Bool1) bool {
+        return @backingInt(self) == 0;
     }
 };
 
-pub const Bool32 = enum(u32) {
-    FALSE = 0,
-    TRUE = 1,
-};
-pub const Bool16 = enum(u16) {
-    FALSE = 0,
-    TRUE = 1,
-};
-pub const Bool8 = enum(u8) {
-    FALSE = 0,
-    TRUE = 1,
-};
+pub fn BoolInt(comptime INT: type) type {
+    return enum(INT) {
+        FALSE = 0,
+        TRUE = 1,
+        _,
+
+        const Self = @This();
+
+        pub inline fn raw(self: Self) INT {
+            return @backingInt(self);
+        }
+        pub inline fn new(cond: bool) Self {
+            return @fromBackingInt(@as(INT, @intCast(@intFromBool(cond))));
+        }
+        pub inline fn new_raw(state: INT) Self {
+            return @fromBackingInt(state);
+        }
+        pub inline fn is_true(self: Self) bool {
+            return @backingInt(self) != 0;
+        }
+        pub inline fn is_false(self: Self) bool {
+            return @backingInt(self) == 0;
+        }
+        pub inline fn and_(self: Self, other: Self) Self {
+            return new(self.is_true() and other.is_true());
+        }
+        pub inline fn or_(self: Self, other: Self) Self {
+            return new(self.is_true() or other.is_true());
+        }
+        pub inline fn xor(self: Self, other: Self) Self {
+            return new(self.is_true() != other.is_true());
+        }
+        pub inline fn invert(self: Self) Self {
+            return new(!self.is_true());
+        }
+    };
+}
 
 pub const IncludeOffests = enum(u8) {
     DO_NOT_INCLUDE_OFFSETS,

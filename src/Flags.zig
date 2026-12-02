@@ -33,6 +33,7 @@ const Types = Root.Types;
 const Assert = Root.Assert;
 const MathX = Root.Math;
 const assert_with_reason = Assert.assert_with_reason;
+const ct_assert_with_reason = Assert.ct_assert_with_reason;
 const Kind = Root.Types.Kind;
 const KindInfo = Root.Types.KindInfo;
 const num_cast = Root.Cast.num_cast;
@@ -921,5 +922,268 @@ pub fn SingleBitFlags(comptime LAYOUT: FlagTagLayout, comptime ENUM: type) type 
                 return bit_to_flag(lowest_bit);
             }
         };
+    };
+}
+
+/// A very simple flags struct for maximum compatability. No limitations on bit patterns,
+/// allows for an optional non-exhaustive enum with identical backing integer for ergonomics
+pub fn SimpleFlags(comptime INT: type, comptime OPTIONAL_ENUM: ?type) type {
+    ct_assert_with_reason(Types.type_is_int(INT), @src(), "`INT` must be an integer type, got type `{s}`", .{@typeName(INT)});
+    if (OPTIONAL_ENUM) |E| {
+        ct_assert_with_reason(Types.type_is_non_exhaustive_enum_with_backing_integer(E, INT), @src(), "when `OPTIONAL_ENUM` is provided, it MUST be a non-exhaustive enum with a backing type of `INT`, got type `{s}`", @typeName(E));
+    }
+    return extern struct {
+        raw: INT = 0,
+
+        const Self = @This();
+        const HAS_E = OPTIONAL_ENUM != null;
+        pub const ENUM: if (HAS_E) type else void = if (HAS_E) OPTIONAL_ENUM.? else {};
+
+        pub inline fn to_raw(self: Self) INT {
+            return self.raw;
+        }
+        pub inline fn from_raw(raw_: INT) Self {
+            return Self{ .raw = raw_ };
+        }
+        pub inline fn from_enum(enum_: ENUM) Self {
+            assert_has_enum(@src());
+            return Self{ .raw = @backingInt(enum_) };
+        }
+        pub inline fn from_enums(enums: []const ENUM) Self {
+            assert_has_enum(@src());
+            var self: Self = no_bits_set();
+            for (enums) |e| {
+                self.raw |= @backingInt(e);
+            }
+            return self;
+        }
+
+        inline fn assert_has_enum(comptime src: ?std.lang.SourceLocation) void {
+            ct_assert_with_reason(HAS_E, src, "no enum type provided, cannot use this function", .{});
+        }
+        inline fn combine_enums(enums: []const ENUM) INT {
+            var raw_: INT = 0;
+            for (enums) |e| {
+                raw_ |= @backingInt(e);
+            }
+            return raw_;
+        }
+
+        pub inline fn no_bits_set() Self {
+            return Self{ .raw = 0 };
+        }
+        pub inline fn all_bits_set() Self {
+            return Self{ .raw = ~@as(INT, 0) };
+        }
+
+        pub inline fn has_no_bits_set(self: Self) bool {
+            return self.raw == 0;
+        }
+        pub inline fn has_any_bits_set(self: Self) bool {
+            return self.raw != 0;
+        }
+
+        pub inline fn copy(self: Self) Self {
+            return Self{ .raw = self.raw };
+        }
+
+        pub inline fn union_with(self: Self, other: Self) Self {
+            return Self{ .raw = self.raw | other.raw };
+        }
+        pub inline fn intersection_with(self: Self, other: Self) Self {
+            return Self{ .raw = self.raw & other.raw };
+        }
+        pub inline fn xor_with(self: Self, other: Self) Self {
+            return Self{ .raw = self.raw ^ other.raw };
+        }
+
+        pub inline fn set(self: Self, flags: INT) Self {
+            return Self{ .raw = self.raw | flags };
+        }
+        pub inline fn set_if_true(self: Self, condition: bool, flags: INT) Self {
+            if (condition) {
+                return Self{ .raw = self.raw | flags };
+            }
+            return self;
+        }
+        pub inline fn set_enum(self: Self, enum_: ENUM) Self {
+            assert_has_enum(@src());
+            return Self{ .raw = self.raw | @backingInt(enum_) };
+        }
+        pub inline fn set_enum_if_true(self: Self, condition: bool, enum_: ENUM) Self {
+            assert_has_enum(@src());
+            if (condition) {
+                return Self{ .raw = self.raw | @backingInt(enum_) };
+            }
+            return self;
+        }
+        pub inline fn set_many_enums(self: Self, enums: []const ENUM) Self {
+            assert_has_enum(@src());
+            const raw_ = combine_enums(enums);
+            return self.set(raw_);
+        }
+        pub inline fn set_many_enums_if_true(self: Self, condition: bool, enums: []const ENUM) Self {
+            assert_has_enum(@src());
+            if (condition) {
+                const raw_ = combine_enums(enums);
+                return self.set(raw_);
+            }
+            return self;
+        }
+
+        pub inline fn unset(self: Self, flags: INT) Self {
+            return Self{ .raw = self.raw & ~flags };
+        }
+        pub inline fn unset_if_true(self: Self, condition: bool, flags: INT) Self {
+            if (condition) {
+                return Self{ .raw = self.raw & ~flags };
+            }
+            return self;
+        }
+        pub inline fn unset_enum(self: Self, enum_: ENUM) Self {
+            assert_has_enum(@src());
+            return Self{ .raw = self.raw & ~@backingInt(enum_) };
+        }
+        pub inline fn unset_enum_if_true(self: Self, condition: bool, enum_: ENUM) Self {
+            assert_has_enum(@src());
+            if (condition) {
+                return Self{ .raw = self.raw & ~@backingInt(enum_) };
+            }
+            return self;
+        }
+        pub inline fn unset_many_enums(self: Self, enums: []const ENUM) Self {
+            assert_has_enum(@src());
+            const raw_ = combine_enums(enums);
+            return self.unset(raw_);
+        }
+        pub inline fn unset_many_enums_if_true(self: Self, condition: bool, enums: []const ENUM) Self {
+            assert_has_enum(@src());
+            if (condition) {
+                const raw_ = combine_enums(enums);
+                return self.unset(raw_);
+            }
+            return self;
+        }
+
+        pub inline fn toggle_bits(self: Self, flags: INT) Self {
+            return Self{ .raw = self.raw ^ flags };
+        }
+        pub inline fn toggle_bits_if_true(self: Self, condition: bool, flags: INT) Self {
+            if (condition) {
+                return Self{ .raw = self.raw ^ flags };
+            }
+            return self;
+        }
+        pub inline fn toggle_bits_in_enum(self: Self, enum_: ENUM) Self {
+            assert_has_enum(@src());
+            return Self{ .raw = self.raw ^ @backingInt(enum_) };
+        }
+        pub inline fn toggle_bits_in_enum_if_true(self: Self, condition: bool, enum_: ENUM) Self {
+            assert_has_enum(@src());
+            if (condition) {
+                return Self{ .raw = self.raw ^ @backingInt(enum_) };
+            }
+            return self;
+        }
+        pub inline fn toggle_bits_in_many_enums(self: Self, enums: []const ENUM) Self {
+            assert_has_enum(@src());
+            const raw_ = combine_enums(enums);
+            return self.toggle_bits(raw_);
+        }
+        pub inline fn toggle_bits_in_many_enums_if_true(self: Self, condition: bool, enums: []const ENUM) Self {
+            assert_has_enum(@src());
+            if (condition) {
+                const raw_ = combine_enums(enums);
+                return self.toggle_bits(raw_);
+            }
+            return self;
+        }
+
+        pub inline fn set_if_true_else_unset(self: Self, condition: bool, flags: INT) Self {
+            if (condition) {
+                return self.set(flags);
+            } else {
+                return self.unset(flags);
+            }
+        }
+        pub inline fn set_enum_if_true_else_unset(self: Self, condition: bool, enum_: ENUM) Self {
+            assert_has_enum(@src());
+            if (condition) {
+                return self.set_enum(enum_);
+            } else {
+                return self.unset_enum(enum_);
+            }
+        }
+        pub inline fn set_many_enums_if_true_else_unset(self: Self, condition: bool, enums: []const ENUM) Self {
+            assert_has_enum(@src());
+            if (condition) {
+                return self.set_many_enums(enums);
+            } else {
+                return self.unset_many_enums(enums);
+            }
+        }
+
+        pub inline fn has_all_flags(self: Self, flags: INT) bool {
+            return self.raw & flags == flags;
+        }
+        pub inline fn does_not_have_all_flags(self: Self, flags: INT) bool {
+            return self.raw & flags != flags;
+        }
+        pub inline fn has_any_bits_in_flags(self: Self, flags: INT) bool {
+            return self.raw & flags != 0;
+        }
+        pub inline fn does_not_have_any_bits_in_flags(self: Self, flags: INT) bool {
+            return self.raw & flags == 0;
+        }
+
+        pub inline fn has_enum(self: Self, enum_: ENUM) bool {
+            assert_has_enum(@src());
+            const raw_ = @backingInt(enum_);
+            return self.raw & raw_ == raw_;
+        }
+        pub inline fn does_not_have_enum(self: Self, enum_: ENUM) bool {
+            assert_has_enum(@src());
+            const raw_ = @backingInt(enum_);
+            return self.raw & raw_ != raw_;
+        }
+        pub inline fn has_any_bits_in_enum(self: Self, enum_: ENUM) bool {
+            assert_has_enum(@src());
+            const raw_ = @backingInt(enum_);
+            return self.raw & raw_ != 0;
+        }
+        pub inline fn does_not_have_any_bits_in_enum(self: Self, enum_: ENUM) bool {
+            assert_has_enum(@src());
+            const raw_ = @backingInt(enum_);
+            return self.raw & raw_ == 0;
+        }
+
+        pub inline fn has_all_enums(self: Self, enums: []const ENUM) bool {
+            assert_has_enum(@src());
+            const raw_ = combine_enums(enums);
+            return self.raw & raw_ == raw_;
+        }
+        pub inline fn does_not_have_all_enums(self: Self, enums: []const ENUM) bool {
+            assert_has_enum(@src());
+            const raw_ = combine_enums(enums);
+            return self.raw & raw_ != raw_;
+        }
+        pub inline fn has_any_bits_in_any_enums(self: Self, enums: []const ENUM) bool {
+            assert_has_enum(@src());
+            const raw_ = combine_enums(enums);
+            return self.raw & raw_ != 0;
+        }
+        pub inline fn does_not_have_any_bits_in_any_enums(self: Self, enums: []const ENUM) bool {
+            assert_has_enum(@src());
+            const raw_ = combine_enums(enums);
+            return self.raw & raw_ == 0;
+        }
+
+        pub inline fn select_first_if_true_else_second(condition: bool, first: Self, second: Self) Self {
+            if (condition) {
+                return first;
+            } else {
+                return second;
+            }
+        }
     };
 }

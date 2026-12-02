@@ -228,56 +228,18 @@ const AABB = Root.AABB2.define_aabb2_type;
 /// --- end of FTL.TXT ---
 pub const C = @import("freetype_c");
 
-fn c_non_opaque_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type {
-    return struct {
-        pub fn to_c(self: ZIG_TYPE) C_TYPE {
-            return @bitCast(self);
-        }
-        pub fn to_c_ptr(self: *ZIG_TYPE) *C_TYPE {
-            return @ptrCast(@alignCast(self));
-        }
-        pub fn to_c_ptr_const(self: *const ZIG_TYPE) *const C_TYPE {
-            return @ptrCast(@alignCast(self));
-        }
-        pub fn from_c(c_struct: C_TYPE) ZIG_TYPE {
-            return @bitCast(c_struct);
-        }
-        pub fn from_c_ptr(c_ptr: *C_TYPE) *ZIG_TYPE {
-            return @ptrCast(@alignCast(c_ptr));
-        }
-        pub fn from_c_ptr_const(c_ptr: *const C_TYPE) *const ZIG_TYPE {
-            return @ptrCast(@alignCast(c_ptr));
-        }
-    };
-}
+const c_non_opaque_conversions = Cast.c_non_opaque_conversions;
+const c_enum_conversions = Cast.c_enum_conversions;
 
 fn c_opaque_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type {
+    const Opaque = Cast.c_opaque_conversions(ZIG_TYPE, C_TYPE);
     return struct {
-        pub fn to_c_ptr(self: *ZIG_TYPE) *C_TYPE {
-            return @ptrCast(@alignCast(self));
-        }
-        pub fn from_c_ptr(c_ptr: *C_TYPE) *ZIG_TYPE {
-            return @ptrCast(@alignCast(c_ptr));
-        }
-        pub fn to_c_ptr_const(self: *const ZIG_TYPE) *const C_TYPE {
-            return @ptrCast(@alignCast(self));
-        }
-        pub fn from_c_ptr_const(c_ptr: *const C_TYPE) *const ZIG_TYPE {
-            return @ptrCast(@alignCast(c_ptr));
-        }
-    };
-}
-
-fn c_enum_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type {
-    assert_with_reason(Type.type_is_enum(ZIG_TYPE), @src(), "ZIG_TYPE not an enum", .{});
-    assert_with_reason(Type.type_is_int(C_TYPE), @src(), "C_TYPE not an integer", .{});
-    return struct {
-        pub fn to_c(self: ZIG_TYPE) C_TYPE {
-            return @backingInt(self);
-        }
-        pub fn from_c(c_integer: C_TYPE) ZIG_TYPE {
-            return @fromBackingInt(@intCast(c_integer));
-        }
+        pub const to_c = Opaque.to_c_ptr;
+        pub const from_c = Opaque.from_c_ptr;
+        pub const to_c_ptr = Opaque.to_c_ptr;
+        pub const to_c_ptr_const = Opaque.to_c_ptr_const;
+        pub const from_c_ptr = Opaque.from_c_ptr;
+        pub const from_c_ptr_const = Opaque.from_c_ptr_const;
     };
 }
 
@@ -299,7 +261,16 @@ pub const UintFWord = c_ushort;
 pub const Int8 = i8;
 pub const Byte = u8;
 pub const Bytes = ?[*]const Byte;
-pub const Tag = UInt32;
+pub const Tag = extern struct {
+    val: UInt32,
+
+    pub const to_c = c_non_opaque_conversions(Tag, UInt32).to_c;
+    pub const from_c = c_non_opaque_conversions(Tag, UInt32).from_c;
+
+    pub fn new(val: UInt32) Tag {
+        return Tag{ .val = val };
+    }
+};
 pub const Uint8 = u8;
 pub const IntShort = c_short;
 pub const UIntShort = c_ushort;
@@ -789,31 +760,31 @@ pub const DebugHook = enum(c_uint) {
     TRUETYPE = C.FT_DEBUG_HOOK_TRUETYPE,
 };
 
-pub const ParamTag = enum(Tag) {
-    IGNORE_TYPOGRAPHIC_FAMILY = make_tag('i', 'g', 'p', 'f'),
-    IGNORE_TYPOGRAPHIC_SUBFAMILY = make_tag('i', 'g', 'p', 's'),
-    INCREMENTAL = make_tag('i', 'n', 'c', 'r'),
-    IGNORE_SBIX = make_tag('i', 's', 'b', 'x'),
-    LCD_FILTER_WEIGHTS = make_tag('l', 'c', 'd', 'f'),
-    RANDOM_SEED = make_tag('s', 'e', 'e', 'd'),
-    STEM_DARKENING = make_tag('d', 'a', 'r', 'k'),
-    UNPATENTED_HINTING = make_tag('u', 'n', 'p', 'a'),
+pub const ParamTag = enum(UInt32) {
+    IGNORE_TYPOGRAPHIC_FAMILY = make_tag_raw('i', 'g', 'p', 'f'),
+    IGNORE_TYPOGRAPHIC_SUBFAMILY = make_tag_raw('i', 'g', 'p', 's'),
+    INCREMENTAL = make_tag_raw('i', 'n', 'c', 'r'),
+    IGNORE_SBIX = make_tag_raw('i', 's', 'b', 'x'),
+    LCD_FILTER_WEIGHTS = make_tag_raw('l', 'c', 'd', 'f'),
+    RANDOM_SEED = make_tag_raw('s', 'e', 'e', 'd'),
+    STEM_DARKENING = make_tag_raw('d', 'a', 'r', 'k'),
+    UNPATENTED_HINTING = make_tag_raw('u', 'n', 'p', 'a'),
 
     pub const IGNORE_PREFERRED_FAMILY = ParamTag.IGNORE_TYPOGRAPHIC_FAMILY;
     pub const IGNORE_PREFERRED_SUBFAMILY = ParamTag.IGNORE_TYPOGRAPHIC_SUBFAMILY;
 };
 
-pub const Version = enum(c_int) {
-    MAJOR = 2,
-    MINOR = 15,
-    PATCH = 0,
+pub const Version = struct {
+    pub const MAJOR: c_int = 2;
+    pub const MINOR: c_int = 15;
+    pub const PATCH: c_int = 0;
 };
 
-pub const Angles = enum(c_long) {
-    PI = @as(c_long, 180) << 16,
-    PI_2 = (@as(c_long, 180) << 16) * 2,
-    PI_OVER_2 = (@as(c_long, 180) << 16) / 2,
-    PI_OVER_4 = (@as(c_long, 180) << 16) / 4,
+pub const Angles = struct {
+    pub const PI: c_long = @as(c_long, 180) << 16;
+    pub const PI_2: c_long = (@as(c_long, 180) << 16) * 2;
+    pub const PI_OVER_2: c_long = (@as(c_long, 180) << 16) / 2;
+    pub const PI_OVER_4: c_long = (@as(c_long, 180) << 16) / 4;
 };
 
 pub const Error = enum(c_int) {
@@ -919,33 +890,33 @@ pub const Error = enum(c_int) {
     pub const from_c = c_enum_conversions(Error, C.FT_Error).from_c;
 };
 
-pub const ModuleError = enum(c_int) {
-    BASE = 0,
-    MAX = 1,
-    pub const AUTOFIT = ModuleError.BASE;
-    pub const BDF = ModuleError.BASE;
-    pub const BZIP2 = ModuleError.BASE;
-    pub const CACHE = ModuleError.BASE;
-    pub const CFF = ModuleError.BASE;
-    pub const CID = ModuleError.BASE;
-    pub const GZIP = ModuleError.BASE;
-    pub const LZW = ModuleError.BASE;
-    pub const OTVALID = ModuleError.BASE;
-    pub const PCF = ModuleError.BASE;
-    pub const PFR = ModuleError.BASE;
-    pub const PSAUX = ModuleError.BASE;
-    pub const PSHINTER = ModuleError.BASE;
-    pub const PSNAMES = ModuleError.BASE;
-    pub const RASTER = ModuleError.BASE;
-    pub const SFNT = ModuleError.BASE;
-    pub const SMOOTH = ModuleError.BASE;
-    pub const TRUE_TYPE = ModuleError.BASE;
-    pub const TYPE1 = ModuleError.BASE;
-    pub const TYPE42 = ModuleError.BASE;
-    pub const WINFONTS = ModuleError.BASE;
-    pub const GXVALID = ModuleError.BASE;
-    pub const SDF = ModuleError.BASE;
-    pub const HVF = ModuleError.BASE;
+pub const ModuleError = struct {
+    pub const BASE: c_int = 0;
+    pub const MAX: c_int = 1;
+    pub const AUTOFIT: c_int = BASE;
+    pub const BDF: c_int = BASE;
+    pub const BZIP2: c_int = BASE;
+    pub const CACHE: c_int = BASE;
+    pub const CFF: c_int = BASE;
+    pub const CID: c_int = BASE;
+    pub const GZIP: c_int = BASE;
+    pub const LZW: c_int = BASE;
+    pub const OTVALID: c_int = BASE;
+    pub const PCF: c_int = BASE;
+    pub const PFR: c_int = BASE;
+    pub const PSAUX: c_int = BASE;
+    pub const PSHINTER: c_int = BASE;
+    pub const PSNAMES: c_int = BASE;
+    pub const RASTER: c_int = BASE;
+    pub const SFNT: c_int = BASE;
+    pub const SMOOTH: c_int = BASE;
+    pub const TRUE_TYPE: c_int = BASE;
+    pub const TYPE1: c_int = BASE;
+    pub const TYPE42: c_int = BASE;
+    pub const WINFONTS: c_int = BASE;
+    pub const GXVALID: c_int = BASE;
+    pub const SDF: c_int = BASE;
+    pub const HVF: c_int = BASE;
 };
 // -----------------------------------------------------------------------------
 // Structs and unions
@@ -1384,7 +1355,11 @@ pub const Library = opaque {
     pub const to_c_ptr = c_opaque_conversions(Library, C.struct_FT_LibraryRec_).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(Library, C.struct_FT_LibraryRec_).from_c_ptr;
 
-    pub fn done_free_type(self: *Library) ErrorInt {
+    pub fn init(alibrary: *?*Library) ErrorInt {
+        return C.FT_Init_FreeType(@ptrCast(@alignCast(alibrary)));
+    }
+
+    pub fn done(self: *Library) ErrorInt {
         return C.FT_Done_FreeType(@ptrCast(@alignCast(self)));
     }
 
@@ -1417,7 +1392,7 @@ pub const Library = opaque {
     }
 
     pub fn bitmap_blend(self: *Library, source: *const Bitmap, source_offset: Vector, target: *Bitmap, atarget_offset: *Vector, color: Color) ErrorInt {
-        return C.FT_Bitmap_Blend(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(source)), source_offset.to_c(), @ptrCast(@alignCast(target)), @ptrCast(@alignCast(atarget_offset)), color.to_c());
+        return C.FT_Bitmap_Blend(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(source)), source_offset.to_c(), @ptrCast(@alignCast(target)), @ptrCast(@alignCast(atarget_offset)), ColorUtils.to_c(color));
     }
 
     pub fn bitmap_done(self: *Library, bitmap: *Bitmap) ErrorInt {
@@ -1472,12 +1447,8 @@ pub const Library = opaque {
         C.FT_Set_Default_Properties(@ptrCast(@alignCast(self)));
     }
 
-    pub fn reference_library(self: *Library) ErrorInt {
+    pub fn reference(self: *Library) ErrorInt {
         return C.FT_Reference_Library(@ptrCast(@alignCast(self)));
-    }
-
-    pub fn done_library(self: *Library) ErrorInt {
-        return C.FT_Done_Library(@ptrCast(@alignCast(self)));
     }
 
     pub fn set_debug_hook(self: *Library, hook_index: Uint, debug_hook: DebugHookFunc) void {
@@ -1684,7 +1655,7 @@ pub const Size = extern struct {
     pub const to_c_ptr_const = c_non_opaque_conversions(Size, C.struct_FT_SizeRec_).to_c_ptr_const;
     pub const from_c_ptr_const = c_non_opaque_conversions(Size, C.struct_FT_SizeRec_).from_c_ptr_const;
 
-    pub fn done_size(self: *Size) ErrorInt {
+    pub fn done(self: *Size) ErrorInt {
         return C.FT_Done_Size(@ptrCast(@alignCast(self)));
     }
 
@@ -1752,7 +1723,7 @@ pub const Face = extern struct {
         return C.FT_Reference_Face(@ptrCast(@alignCast(self)));
     }
 
-    pub fn done_face(self: *Face) ErrorInt {
+    pub fn done(self: *Face) ErrorInt {
         return C.FT_Done_Face(@ptrCast(@alignCast(self)));
     }
 
@@ -1856,12 +1827,12 @@ pub const Face = extern struct {
         return @ptrCast(C.FT_Face_GetCharsOfVariant(@ptrCast(@alignCast(self)), variant_selector));
     }
 
-    pub fn check_truetype_patents(self: *Face) IntBool {
-        return C.FT_Face_CheckTrueTypePatents(@ptrCast(@alignCast(self)));
+    pub fn check_truetype_patents(self: *Face) bool {
+        return C.FT_Face_CheckTrueTypePatents(@ptrCast(@alignCast(self))) != 0;
     }
 
-    pub fn set_unpatented_hinting(self: *Face, value: IntBool) IntBool {
-        return C.FT_Face_SetUnpatentedHinting(@ptrCast(@alignCast(self)), value);
+    pub fn set_unpatented_hinting(self: *Face, value: bool) bool {
+        return C.FT_Face_SetUnpatentedHinting(@ptrCast(@alignCast(self)), @intFromBool(value)) != 0;
     }
 
     pub fn get_bdf_charset_id(self: *Face, acharset_encoding: ?*?[*:0]const u8, acharset_registry: ?*?[*:0]const u8) ErrorInt {
@@ -1881,39 +1852,42 @@ pub const Face = extern struct {
     }
 
     pub fn palette_set_foreground_color(self: *Face, foreground_color: Color) ErrorInt {
-        return C.FT_Palette_Set_Foreground_Color(@ptrCast(@alignCast(self)), foreground_color.to_c());
+        return C.FT_Palette_Set_Foreground_Color(@ptrCast(@alignCast(self)), ColorUtils.to_c(foreground_color));
     }
 
-    pub fn get_color_glyph_layer(self: *Face, base_glyph: Uint, aglyph_index: ?*Uint, acolor_index: ?*Uint, iterator: *LayerIterator) IntBool {
-        return C.FT_Get_Color_Glyph_Layer(@ptrCast(@alignCast(self)), base_glyph, @ptrCast(@alignCast(aglyph_index)), @ptrCast(@alignCast(acolor_index)), @ptrCast(@alignCast(iterator)));
+    pub fn get_color_glyph_layer(self: *Face, base_glyph: Uint, aglyph_index: ?*Uint, acolor_index: ?*Uint, iterator: *LayerIterator) bool {
+        return C.FT_Get_Color_Glyph_Layer(@ptrCast(@alignCast(self)), base_glyph, @ptrCast(@alignCast(aglyph_index)), @ptrCast(@alignCast(acolor_index)), @ptrCast(@alignCast(iterator))) != 0;
     }
 
-    pub fn get_color_glyph_paint(self: *Face, base_glyph: Uint, root_transform: ColorRootTransform, paint: *OpaquePaint) IntBool {
-        return C.FT_Get_Color_Glyph_Paint(@ptrCast(@alignCast(self)), base_glyph, root_transform.to_c(), @ptrCast(@alignCast(paint)));
+    pub fn get_color_glyph_paint(self: *Face, base_glyph: Uint, root_transform: ColorRootTransform, paint: *OpaquePaint) bool {
+        return C.FT_Get_Color_Glyph_Paint(@ptrCast(@alignCast(self)), base_glyph, root_transform.to_c(), @ptrCast(@alignCast(paint))) != 0;
     }
 
-    pub fn get_color_glyph_clip_box(self: *Face, base_glyph: Uint, clip_box: *ClipBox) IntBool {
-        return C.FT_Get_Color_Glyph_ClipBox(@ptrCast(@alignCast(self)), base_glyph, @ptrCast(@alignCast(clip_box)));
+    pub fn get_color_glyph_clip_box(self: *Face, base_glyph: Uint, clip_box: *ClipBox) bool {
+        return C.FT_Get_Color_Glyph_ClipBox(@ptrCast(@alignCast(self)), base_glyph, @ptrCast(@alignCast(clip_box))) != 0;
     }
 
-    pub fn get_paint_layers(self: *Face, iterator: *LayerIterator, paint: *OpaquePaint) IntBool {
-        return C.FT_Get_Paint_Layers(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(iterator)), @ptrCast(@alignCast(paint)));
+    pub fn get_paint_layers(self: *Face, iterator: *LayerIterator, paint: *OpaquePaint) bool {
+        return C.FT_Get_Paint_Layers(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(iterator)), @ptrCast(@alignCast(paint))) != 0;
     }
 
-    pub fn get_colorline_stops(self: *Face, color_stop: *ColorStop, iterator: *ColorStopIterator) IntBool {
-        return C.FT_Get_Colorline_Stops(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(color_stop)), @ptrCast(@alignCast(iterator)));
+    pub fn get_colorline_stops(self: *Face, color_stop: *ColorStop, iterator: *ColorStopIterator) bool {
+        return C.FT_Get_Colorline_Stops(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(color_stop)), @ptrCast(@alignCast(iterator))) != 0;
     }
 
-    pub fn get_paint(self: *Face, opaque_paint: OpaquePaint, paint: *ColrPaint) IntBool {
-        return C.FT_Get_Paint(@ptrCast(@alignCast(self)), opaque_paint, @ptrCast(@alignCast(paint)));
+    pub fn get_paint(self: *Face, opaque_paint: OpaquePaint, paint: *ColrPaint) bool {
+        return C.FT_Get_Paint(@ptrCast(@alignCast(self)), opaque_paint, @ptrCast(@alignCast(paint))) != 0;
     }
 
     pub fn get_cid_registry_ordering_supplement(self: *Face, registry: ?*?[*:0]const u8, ordering: ?*?[*:0]const u8, supplement: ?*Int) ErrorInt {
         return C.FT_Get_CID_Registry_Ordering_Supplement(@ptrCast(@alignCast(self)), @ptrCast(registry), @ptrCast(ordering), @ptrCast(@alignCast(supplement)));
     }
 
-    pub fn get_cid_is_internally_cid_keyed(self: *Face, is_cid: ?*IntBool) ErrorInt {
-        return C.FT_Get_CID_Is_Internally_CID_Keyed(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(is_cid)));
+    pub fn get_cid_is_internally_cid_keyed(self: *Face, is_cid: ?*bool) ErrorInt {
+        var c_is_cid: IntBool = 0;
+        const err = C.FT_Get_CID_Is_Internally_CID_Keyed(@ptrCast(@alignCast(self)), &c_is_cid);
+        if (is_cid) |out| out.* = c_is_cid != 0;
+        return err;
     }
 
     pub fn get_cid_from_glyph_index(self: *Face, glyph_index: Uint, cid: ?*Uint) ErrorInt {
@@ -2099,12 +2073,10 @@ pub const BDFProperty = extern struct {
     pub const from_c_ptr_const = c_non_opaque_conversions(BDFProperty, C.struct_BDF_PropertyRec_).from_c_ptr_const;
 };
 
-pub const Color = extern struct {
-    blue: Byte,
-    green: Byte,
-    red: Byte,
-    alpha: Byte,
+/// FreeType stores colors as BGRA bytes, which matches the library color layout.
+pub const Color = Root.Color.define_color_type(Byte, .BGRA);
 
+pub const ColorUtils = struct {
     pub const to_c = c_non_opaque_conversions(Color, C.struct_FT_Color_).to_c;
     pub const from_c = c_non_opaque_conversions(Color, C.struct_FT_Color_).from_c;
     pub const to_c_ptr = c_non_opaque_conversions(Color, C.struct_FT_Color_).to_c_ptr;
@@ -2191,7 +2163,7 @@ pub const ColorLine = extern struct {
     pub const from_c_ptr_const = c_non_opaque_conversions(ColorLine, C.struct_FT_ColorLine_).from_c_ptr_const;
 };
 
-pub const Affine_23 = extern struct {
+pub const Affine23 = extern struct {
     xx: IntFixed,
     xy: IntFixed,
     dx: IntFixed,
@@ -2199,12 +2171,12 @@ pub const Affine_23 = extern struct {
     yy: IntFixed,
     dy: IntFixed,
 
-    pub const to_c = c_non_opaque_conversions(Affine_23, C.struct_FT_Affine_23_).to_c;
-    pub const from_c = c_non_opaque_conversions(Affine_23, C.struct_FT_Affine_23_).from_c;
-    pub const to_c_ptr = c_non_opaque_conversions(Affine_23, C.struct_FT_Affine_23_).to_c_ptr;
-    pub const from_c_ptr = c_non_opaque_conversions(Affine_23, C.struct_FT_Affine_23_).from_c_ptr;
-    pub const to_c_ptr_const = c_non_opaque_conversions(Affine_23, C.struct_FT_Affine_23_).to_c_ptr_const;
-    pub const from_c_ptr_const = c_non_opaque_conversions(Affine_23, C.struct_FT_Affine_23_).from_c_ptr_const;
+    pub const to_c = c_non_opaque_conversions(Affine23, C.struct_FT_Affine_23_).to_c;
+    pub const from_c = c_non_opaque_conversions(Affine23, C.struct_FT_Affine_23_).from_c;
+    pub const to_c_ptr = c_non_opaque_conversions(Affine23, C.struct_FT_Affine_23_).to_c_ptr;
+    pub const from_c_ptr = c_non_opaque_conversions(Affine23, C.struct_FT_Affine_23_).from_c_ptr;
+    pub const to_c_ptr_const = c_non_opaque_conversions(Affine23, C.struct_FT_Affine_23_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_non_opaque_conversions(Affine23, C.struct_FT_Affine_23_).from_c_ptr_const;
 };
 
 pub const OpaquePaint = extern struct {
@@ -2305,7 +2277,7 @@ pub const PaintColrGlyph = extern struct {
 
 pub const PaintTransform = extern struct {
     paint: OpaquePaint,
-    affine: Affine_23,
+    affine: Affine23,
 
     pub const to_c = c_non_opaque_conversions(PaintTransform, C.struct_FT_PaintTransform_).to_c;
     pub const from_c = c_non_opaque_conversions(PaintTransform, C.struct_FT_PaintTransform_).from_c;
@@ -2452,20 +2424,20 @@ pub const Glyph = extern struct {
         C.FT_Glyph_Get_CBox(@ptrCast(@alignCast(self)), bbox_mode.to_c(), @ptrCast(@alignCast(acbox)));
     }
 
-    pub fn done_glyph(self: *Glyph) void {
+    pub fn done(self: *Glyph) void {
         C.FT_Done_Glyph(@ptrCast(@alignCast(self)));
     }
 
-    pub fn stroke(self: *Glyph, stroker: *Stroker, destroy: IntBool) ErrorInt {
-        return C.FT_Glyph_Stroke(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(stroker)), destroy);
+    pub fn stroke(self: *Glyph, stroker: *Stroker, destroy: bool) ErrorInt {
+        return C.FT_Glyph_Stroke(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(stroker)), @intFromBool(destroy));
     }
 
-    pub fn stroke_border(self: *Glyph, stroker: *Stroker, inside: IntBool, destroy: IntBool) ErrorInt {
-        return C.FT_Glyph_StrokeBorder(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(stroker)), inside, destroy);
+    pub fn stroke_border(self: *Glyph, stroker: *Stroker, inside: bool, destroy: bool) ErrorInt {
+        return C.FT_Glyph_StrokeBorder(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(stroker)), @intFromBool(inside), @intFromBool(destroy));
     }
 
-    pub fn to_bitmap(self: *Glyph, render_mode: RenderMode, origin: ?*const Vector, destroy: IntBool) ErrorInt {
-        return C.FT_Glyph_To_Bitmap(@ptrCast(@alignCast(self)), render_mode.to_c(), @ptrCast(origin), destroy);
+    pub fn to_bitmap(self: *Glyph, render_mode: RenderMode, origin: ?*const Vector, destroy: bool) ErrorInt {
+        return C.FT_Glyph_To_Bitmap(@ptrCast(@alignCast(self)), render_mode.to_c(), @ptrCast(origin), @intFromBool(destroy));
     }
 };
 
@@ -2850,12 +2822,12 @@ pub const Stroker = opaque {
         C.FT_Stroker_Rewind(@ptrCast(@alignCast(self)));
     }
 
-    pub fn parse_outline(self: *Stroker, outline: *Outline, opened: IntBool) ErrorInt {
-        return C.FT_Stroker_ParseOutline(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(outline)), opened);
+    pub fn parse_outline(self: *Stroker, outline: *Outline, opened: bool) ErrorInt {
+        return C.FT_Stroker_ParseOutline(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(outline)), @intFromBool(opened));
     }
 
-    pub fn begin_subpath(self: *Stroker, to: *Vector, open: IntBool) ErrorInt {
-        return C.FT_Stroker_BeginSubPath(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(to)), open);
+    pub fn begin_subpath(self: *Stroker, to: *Vector, open: bool) ErrorInt {
+        return C.FT_Stroker_BeginSubPath(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(to)), @intFromBool(open));
     }
 
     pub fn end_subpath(self: *Stroker) ErrorInt {
@@ -2886,7 +2858,7 @@ pub const Stroker = opaque {
         return C.FT_Stroker_GetCounts(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(anum_points)), @ptrCast(@alignCast(anum_contours)));
     }
 
-    pub fn export_(self: *Stroker, outline: *Outline) void {
+    pub fn export_outline(self: *Stroker, outline: *Outline) void {
         C.FT_Stroker_Export(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(outline)));
     }
 
@@ -2895,7 +2867,7 @@ pub const Stroker = opaque {
     }
 };
 
-pub const TT_Header = extern struct {
+pub const TtHeader = extern struct {
     table_version: IntFixed,
     font_revision: IntFixed,
     check_sum_adjust: IntLong,
@@ -2913,15 +2885,15 @@ pub const TT_Header = extern struct {
     font_direction: IntShort,
     index_to_loc_format: IntShort,
     glyph_data_format: IntShort,
-    pub const to_c = c_non_opaque_conversions(TT_Header, C.struct_TT_Header_).to_c;
-    pub const from_c = c_non_opaque_conversions(TT_Header, C.struct_TT_Header_).from_c;
-    pub const to_c_ptr = c_non_opaque_conversions(TT_Header, C.struct_TT_Header_).to_c_ptr;
-    pub const from_c_ptr = c_non_opaque_conversions(TT_Header, C.struct_TT_Header_).from_c_ptr;
-    pub const to_c_ptr_const = c_non_opaque_conversions(TT_Header, C.struct_TT_Header_).to_c_ptr_const;
-    pub const from_c_ptr_const = c_non_opaque_conversions(TT_Header, C.struct_TT_Header_).from_c_ptr_const;
+    pub const to_c = c_non_opaque_conversions(TtHeader, C.struct_TT_Header_).to_c;
+    pub const from_c = c_non_opaque_conversions(TtHeader, C.struct_TT_Header_).from_c;
+    pub const to_c_ptr = c_non_opaque_conversions(TtHeader, C.struct_TT_Header_).to_c_ptr;
+    pub const from_c_ptr = c_non_opaque_conversions(TtHeader, C.struct_TT_Header_).from_c_ptr;
+    pub const to_c_ptr_const = c_non_opaque_conversions(TtHeader, C.struct_TT_Header_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_non_opaque_conversions(TtHeader, C.struct_TT_Header_).from_c_ptr_const;
 };
 
-pub const TT_HoriHeader = extern struct {
+pub const TtHoriHeader = extern struct {
     version: IntFixed,
     ascender: IntShort,
     descender: IntShort,
@@ -2939,15 +2911,15 @@ pub const TT_HoriHeader = extern struct {
     long_metrics: ?*anyopaque,
     short_metrics: ?*anyopaque,
 
-    pub const to_c = c_non_opaque_conversions(TT_HoriHeader, C.struct_TT_HoriHeader_).to_c;
-    pub const from_c = c_non_opaque_conversions(TT_HoriHeader, C.struct_TT_HoriHeader_).from_c;
-    pub const to_c_ptr = c_non_opaque_conversions(TT_HoriHeader, C.struct_TT_HoriHeader_).to_c_ptr;
-    pub const from_c_ptr = c_non_opaque_conversions(TT_HoriHeader, C.struct_TT_HoriHeader_).from_c_ptr;
-    pub const to_c_ptr_const = c_non_opaque_conversions(TT_HoriHeader, C.struct_TT_HoriHeader_).to_c_ptr_const;
-    pub const from_c_ptr_const = c_non_opaque_conversions(TT_HoriHeader, C.struct_TT_HoriHeader_).from_c_ptr_const;
+    pub const to_c = c_non_opaque_conversions(TtHoriHeader, C.struct_TT_HoriHeader_).to_c;
+    pub const from_c = c_non_opaque_conversions(TtHoriHeader, C.struct_TT_HoriHeader_).from_c;
+    pub const to_c_ptr = c_non_opaque_conversions(TtHoriHeader, C.struct_TT_HoriHeader_).to_c_ptr;
+    pub const from_c_ptr = c_non_opaque_conversions(TtHoriHeader, C.struct_TT_HoriHeader_).from_c_ptr;
+    pub const to_c_ptr_const = c_non_opaque_conversions(TtHoriHeader, C.struct_TT_HoriHeader_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_non_opaque_conversions(TtHoriHeader, C.struct_TT_HoriHeader_).from_c_ptr_const;
 };
 
-pub const TT_VertHeader = extern struct {
+pub const TtVertHeader = extern struct {
     version: IntFixed,
     ascender: IntShort,
     descender: IntShort,
@@ -2965,15 +2937,15 @@ pub const TT_VertHeader = extern struct {
     long_metrics: ?*anyopaque,
     short_metrics: ?*anyopaque,
 
-    pub const to_c = c_non_opaque_conversions(TT_VertHeader, C.struct_TT_VertHeader_).to_c;
-    pub const from_c = c_non_opaque_conversions(TT_VertHeader, C.struct_TT_VertHeader_).from_c;
-    pub const to_c_ptr = c_non_opaque_conversions(TT_VertHeader, C.struct_TT_VertHeader_).to_c_ptr;
-    pub const from_c_ptr = c_non_opaque_conversions(TT_VertHeader, C.struct_TT_VertHeader_).from_c_ptr;
-    pub const to_c_ptr_const = c_non_opaque_conversions(TT_VertHeader, C.struct_TT_VertHeader_).to_c_ptr_const;
-    pub const from_c_ptr_const = c_non_opaque_conversions(TT_VertHeader, C.struct_TT_VertHeader_).from_c_ptr_const;
+    pub const to_c = c_non_opaque_conversions(TtVertHeader, C.struct_TT_VertHeader_).to_c;
+    pub const from_c = c_non_opaque_conversions(TtVertHeader, C.struct_TT_VertHeader_).from_c;
+    pub const to_c_ptr = c_non_opaque_conversions(TtVertHeader, C.struct_TT_VertHeader_).to_c_ptr;
+    pub const from_c_ptr = c_non_opaque_conversions(TtVertHeader, C.struct_TT_VertHeader_).from_c_ptr;
+    pub const to_c_ptr_const = c_non_opaque_conversions(TtVertHeader, C.struct_TT_VertHeader_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_non_opaque_conversions(TtVertHeader, C.struct_TT_VertHeader_).from_c_ptr_const;
 };
 
-pub const TT_OS2 = extern struct {
+pub const TtOs2 = extern struct {
     version: UIntShort,
     x_avg_char_width: IntShort,
     us_weight_class: UIntShort,
@@ -3013,15 +2985,15 @@ pub const TT_OS2 = extern struct {
     us_max_context: UIntShort,
     us_lower_optical_point_size: UIntShort,
     us_upper_optical_point_size: UIntShort,
-    pub const to_c = c_non_opaque_conversions(TT_OS2, C.struct_TT_OS2_).to_c;
-    pub const from_c = c_non_opaque_conversions(TT_OS2, C.struct_TT_OS2_).from_c;
-    pub const to_c_ptr = c_non_opaque_conversions(TT_OS2, C.struct_TT_OS2_).to_c_ptr;
-    pub const from_c_ptr = c_non_opaque_conversions(TT_OS2, C.struct_TT_OS2_).from_c_ptr;
-    pub const to_c_ptr_const = c_non_opaque_conversions(TT_OS2, C.struct_TT_OS2_).to_c_ptr_const;
-    pub const from_c_ptr_const = c_non_opaque_conversions(TT_OS2, C.struct_TT_OS2_).from_c_ptr_const;
+    pub const to_c = c_non_opaque_conversions(TtOs2, C.struct_TT_OS2_).to_c;
+    pub const from_c = c_non_opaque_conversions(TtOs2, C.struct_TT_OS2_).from_c;
+    pub const to_c_ptr = c_non_opaque_conversions(TtOs2, C.struct_TT_OS2_).to_c_ptr;
+    pub const from_c_ptr = c_non_opaque_conversions(TtOs2, C.struct_TT_OS2_).from_c_ptr;
+    pub const to_c_ptr_const = c_non_opaque_conversions(TtOs2, C.struct_TT_OS2_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_non_opaque_conversions(TtOs2, C.struct_TT_OS2_).from_c_ptr_const;
 };
 
-pub const TT_Postscript = extern struct {
+pub const TtPostscript = extern struct {
     format_type: IntFixed,
     italic_angle: IntFixed,
     underline_position: IntShort,
@@ -3031,15 +3003,15 @@ pub const TT_Postscript = extern struct {
     max_mem_type42: UintLong,
     min_mem_type1: UintLong,
     max_mem_type1: UintLong,
-    pub const to_c = c_non_opaque_conversions(TT_Postscript, C.struct_TT_Postscript_).to_c;
-    pub const from_c = c_non_opaque_conversions(TT_Postscript, C.struct_TT_Postscript_).from_c;
-    pub const to_c_ptr = c_non_opaque_conversions(TT_Postscript, C.struct_TT_Postscript_).to_c_ptr;
-    pub const from_c_ptr = c_non_opaque_conversions(TT_Postscript, C.struct_TT_Postscript_).from_c_ptr;
-    pub const to_c_ptr_const = c_non_opaque_conversions(TT_Postscript, C.struct_TT_Postscript_).to_c_ptr_const;
-    pub const from_c_ptr_const = c_non_opaque_conversions(TT_Postscript, C.struct_TT_Postscript_).from_c_ptr_const;
+    pub const to_c = c_non_opaque_conversions(TtPostscript, C.struct_TT_Postscript_).to_c;
+    pub const from_c = c_non_opaque_conversions(TtPostscript, C.struct_TT_Postscript_).from_c;
+    pub const to_c_ptr = c_non_opaque_conversions(TtPostscript, C.struct_TT_Postscript_).to_c_ptr;
+    pub const from_c_ptr = c_non_opaque_conversions(TtPostscript, C.struct_TT_Postscript_).from_c_ptr;
+    pub const to_c_ptr_const = c_non_opaque_conversions(TtPostscript, C.struct_TT_Postscript_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_non_opaque_conversions(TtPostscript, C.struct_TT_Postscript_).from_c_ptr_const;
 };
 
-pub const TT_PCLT = extern struct {
+pub const TtPclt = extern struct {
     version: IntFixed,
     font_number: UintLong,
     pitch: UIntShort,
@@ -3055,15 +3027,15 @@ pub const TT_PCLT = extern struct {
     width_type: Int8,
     serif_style: Byte,
     reserved: Byte,
-    pub const to_c = c_non_opaque_conversions(TT_PCLT, C.struct_TT_PCLT_).to_c;
-    pub const from_c = c_non_opaque_conversions(TT_PCLT, C.struct_TT_PCLT_).from_c;
-    pub const to_c_ptr = c_non_opaque_conversions(TT_PCLT, C.struct_TT_PCLT_).to_c_ptr;
-    pub const from_c_ptr = c_non_opaque_conversions(TT_PCLT, C.struct_TT_PCLT_).from_c_ptr;
-    pub const to_c_ptr_const = c_non_opaque_conversions(TT_PCLT, C.struct_TT_PCLT_).to_c_ptr_const;
-    pub const from_c_ptr_const = c_non_opaque_conversions(TT_PCLT, C.struct_TT_PCLT_).from_c_ptr_const;
+    pub const to_c = c_non_opaque_conversions(TtPclt, C.struct_TT_PCLT_).to_c;
+    pub const from_c = c_non_opaque_conversions(TtPclt, C.struct_TT_PCLT_).from_c;
+    pub const to_c_ptr = c_non_opaque_conversions(TtPclt, C.struct_TT_PCLT_).to_c_ptr;
+    pub const from_c_ptr = c_non_opaque_conversions(TtPclt, C.struct_TT_PCLT_).from_c_ptr;
+    pub const to_c_ptr_const = c_non_opaque_conversions(TtPclt, C.struct_TT_PCLT_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_non_opaque_conversions(TtPclt, C.struct_TT_PCLT_).from_c_ptr_const;
 };
 
-pub const TT_MaxProfile = extern struct {
+pub const TtMaxProfile = extern struct {
     version: IntFixed,
     num_glyphs: UIntShort,
     max_points: UIntShort,
@@ -3079,12 +3051,12 @@ pub const TT_MaxProfile = extern struct {
     max_size_of_instructions: UIntShort,
     max_component_elements: UIntShort,
     max_component_depth: UIntShort,
-    pub const to_c = c_non_opaque_conversions(TT_MaxProfile, C.struct_TT_MaxProfile_).to_c;
-    pub const from_c = c_non_opaque_conversions(TT_MaxProfile, C.struct_TT_MaxProfile_).from_c;
-    pub const to_c_ptr = c_non_opaque_conversions(TT_MaxProfile, C.struct_TT_MaxProfile_).to_c_ptr;
-    pub const from_c_ptr = c_non_opaque_conversions(TT_MaxProfile, C.struct_TT_MaxProfile_).from_c_ptr;
-    pub const to_c_ptr_const = c_non_opaque_conversions(TT_MaxProfile, C.struct_TT_MaxProfile_).to_c_ptr_const;
-    pub const from_c_ptr_const = c_non_opaque_conversions(TT_MaxProfile, C.struct_TT_MaxProfile_).from_c_ptr_const;
+    pub const to_c = c_non_opaque_conversions(TtMaxProfile, C.struct_TT_MaxProfile_).to_c;
+    pub const from_c = c_non_opaque_conversions(TtMaxProfile, C.struct_TT_MaxProfile_).from_c;
+    pub const to_c_ptr = c_non_opaque_conversions(TtMaxProfile, C.struct_TT_MaxProfile_).to_c_ptr;
+    pub const from_c_ptr = c_non_opaque_conversions(TtMaxProfile, C.struct_TT_MaxProfile_).from_c_ptr;
+    pub const to_c_ptr_const = c_non_opaque_conversions(TtMaxProfile, C.struct_TT_MaxProfile_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_non_opaque_conversions(TtMaxProfile, C.struct_TT_MaxProfile_).from_c_ptr_const;
 };
 
 pub const WinFNTHeader = extern struct {
@@ -3173,8 +3145,12 @@ pub const RendererSetModeFunc = ?*const fn (renderer: ?*Renderer, mode_tag: Uint
 // -----------------------------------------------------------------------------
 // Helpers and numeric constants
 // -----------------------------------------------------------------------------
+pub inline fn make_tag_raw(a: u8, b: u8, c: u8, d: u8) UInt32 {
+    return (@as(UInt32, a) << 24) | (@as(UInt32, b) << 16) | (@as(UInt32, c) << 8) | @as(UInt32, d);
+}
+
 pub inline fn make_tag(a: u8, b: u8, c: u8, d: u8) Tag {
-    return (@as(Tag, a) << 24) | (@as(Tag, b) << 16) | (@as(Tag, c) << 8) | @as(Tag, d);
+    return Tag.new(make_tag_raw(a, b, c, d));
 }
 
 pub inline fn load_target(mode: RenderMode) LoadFlags {
@@ -3189,8 +3165,8 @@ pub inline fn curve_tag(flag: u8) CurveTag {
     return @fromBackingInt(@intCast(if (flag & 1 != 0) 1 else flag & 3));
 }
 
-pub inline fn to_bool(x: anytype) IntBool {
-    return @intFromBool(x != 0);
+pub inline fn to_bool(x: anytype) bool {
+    return x != 0;
 }
 
 pub const Limits = struct {
@@ -3220,10 +3196,6 @@ pub const Limits = struct {
 // -----------------------------------------------------------------------------
 pub fn error_string(error_code: ErrorInt) ?[*:0]const u8 {
     return @ptrCast(C.FT_Error_String(error_code));
-}
-
-pub fn init_free_type(alibrary: *?*Library) ErrorInt {
-    return C.FT_Init_FreeType(@ptrCast(@alignCast(alibrary)));
 }
 
 pub fn mul_div(a: IntLong, b: IntLong, c: IntLong) IntLong {
@@ -3271,7 +3243,7 @@ pub fn angle_diff(angle_1: Angle, angle_2: Angle) Angle {
 }
 
 test "FreeType enum fields are valid" {
-    const enum_types = .{ PixelMode, GlyphFormat, Encoding, SizeRequestType, RenderMode, KerningMode, GlyphBBoxMode, LcdFilter, TrueTypeEngineType, Orientation, StrokerLineJoin, StrokerLineCap, StrokerBorder, SfntTag, PropertyType, PaintFormat, PaintExtend, CompositeMode, ColorRootTransform, CurveTag, Gasp, Hinting, CffHinting, TTInterpreterVersion, AutohinterScript, WinFNTID, DebugHook, ParamTag, Version, Angles, Error, ModuleError };
+    const enum_types = .{ PixelMode, GlyphFormat, Encoding, SizeRequestType, RenderMode, KerningMode, GlyphBBoxMode, LcdFilter, TrueTypeEngineType, Orientation, StrokerLineJoin, StrokerLineCap, StrokerBorder, SfntTag, PropertyType, PaintFormat, PaintExtend, CompositeMode, ColorRootTransform, CurveTag, Gasp, Hinting, CffHinting, TTInterpreterVersion, AutohinterScript, WinFNTID, DebugHook, ParamTag, Error };
     inline for (enum_types) |E| {
         inline for (@typeInfo(E).@"enum".field_names) |field_name| {
             _ = @backingInt(@field(E, field_name));
@@ -3290,9 +3262,9 @@ test "FreeType flag values" {
 
 test "FreeType wrappers" {
     var library: ?*Library = null;
-    try std.testing.expectEqual(@as(ErrorInt, @backingInt(Error.OK)), init_free_type(&library));
+    try std.testing.expectEqual(@as(ErrorInt, @backingInt(Error.OK)), Library.init(&library));
     const lib = library orelse return error.TestUnexpectedResult;
-    defer _ = lib.done_free_type();
+    defer _ = lib.done();
 
     var major: Int = 0;
     var minor: Int = 0;

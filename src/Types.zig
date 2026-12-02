@@ -939,6 +939,27 @@ pub inline fn type_is_bool(comptime T: type) bool {
 pub inline fn type_is_enum(comptime T: type) bool {
     return @typeInfo(T) == .@"enum";
 }
+pub inline fn type_is_enum_with_backing_integer(comptime T: type, comptime INT: type) bool {
+    return @typeInfo(T) == .@"enum" and @typeInfo(T).@"enum".tag_type == INT;
+}
+pub inline fn type_is_exhaustive_enum(comptime T: type) bool {
+    return @typeInfo(T) == .@"enum" and @typeInfo(T).@"enum".mode == .exhaustive;
+}
+pub inline fn type_is_non_exhaustive_enum(comptime T: type) bool {
+    return @typeInfo(T) == .@"enum" and @typeInfo(T).@"enum".mode == .nonexhaustive;
+}
+pub inline fn type_is_exhaustive_enum_with_backing_integer(comptime T: type, comptime INT: type) bool {
+    const INFO = @typeInfo(T);
+    if (INFO != .@"enum") return false;
+    const EINFO = INFO.@"enum";
+    return EINFO.tag_type == INT and EINFO.mode == .exhaustive;
+}
+pub inline fn type_is_non_exhaustive_enum_with_backing_integer(comptime T: type, comptime INT: type) bool {
+    const INFO = @typeInfo(T);
+    if (INFO != .@"enum") return false;
+    const EINFO = INFO.@"enum";
+    return EINFO.tag_type == INT and EINFO.mode == .nonexhaustive;
+}
 pub inline fn type_is_union(comptime T: type) bool {
     return @typeInfo(T) == .@"union";
 }

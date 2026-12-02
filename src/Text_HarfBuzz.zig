@@ -54,67 +54,18 @@ const Flags = Root.Flags.Flags;
 
 pub const C = @import("harfbuzz_c");
 
-fn c_non_opaque_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type {
-    assert_with_reason(@sizeOf(ZIG_TYPE) == @sizeOf(C_TYPE), @src(), "C/Zig struct layout size mismatch", .{});
-    assert_with_reason(@alignOf(ZIG_TYPE) == @alignOf(C_TYPE), @src(), "C/Zig struct layout alignment mismatch", .{});
-
-    return struct {
-        pub fn to_c(self: ZIG_TYPE) C_TYPE {
-            var out: C_TYPE = undefined;
-            @memcpy(std.mem.asBytes(&out), std.mem.asBytes(&self));
-            return out;
-        }
-        pub fn to_c_ptr(self: *ZIG_TYPE) *C_TYPE {
-            return @ptrCast(@alignCast(self));
-        }
-        pub fn to_c_ptr_const(self: *const ZIG_TYPE) *const C_TYPE {
-            return @ptrCast(@alignCast(self));
-        }
-        pub fn from_c(c_struct: C_TYPE) ZIG_TYPE {
-            var out: ZIG_TYPE = undefined;
-            @memcpy(std.mem.asBytes(&out), std.mem.asBytes(&c_struct));
-            return out;
-        }
-        pub fn from_c_ptr(c_ptr: *C_TYPE) *ZIG_TYPE {
-            return @ptrCast(@alignCast(c_ptr));
-        }
-        pub fn from_c_ptr_const(c_ptr: *const C_TYPE) *const ZIG_TYPE {
-            return @ptrCast(@alignCast(c_ptr));
-        }
-    };
-}
+const c_non_opaque_conversions = Cast.c_non_opaque_conversions;
+const c_enum_conversions = Cast.c_enum_conversions;
 
 fn c_opaque_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type {
+    const Opaque = Cast.c_opaque_conversions(ZIG_TYPE, C_TYPE);
     return struct {
-        pub fn to_c_ptr(self: *ZIG_TYPE) *C_TYPE {
-            return @ptrCast(@alignCast(self));
-        }
-        pub fn to_c_ptr_const(self: *const ZIG_TYPE) *const C_TYPE {
-            return @ptrCast(@alignCast(self));
-        }
-        pub fn from_c_ptr(c_ptr: *C_TYPE) *ZIG_TYPE {
-            return @ptrCast(@alignCast(c_ptr));
-        }
-        pub fn from_c_ptr_const(c_ptr: *const C_TYPE) *const ZIG_TYPE {
-            return @ptrCast(@alignCast(c_ptr));
-        }
-        pub fn to_c(self: *ZIG_TYPE) *C_TYPE {
-            return @ptrCast(@alignCast(self));
-        }
-        pub fn from_c(c_ptr: *C_TYPE) *ZIG_TYPE {
-            return @ptrCast(@alignCast(c_ptr));
-        }
-    };
-}
-
-fn c_enum_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type {
-    return struct {
-        pub fn to_c(self: ZIG_TYPE) C_TYPE {
-            return @backingInt(self);
-        }
-        pub fn from_c(c_integer: C_TYPE) ZIG_TYPE {
-            return @fromBackingInt(@intCast(c_integer));
-        }
+        pub const to_c = Opaque.to_c_ptr;
+        pub const from_c = Opaque.from_c_ptr;
+        pub const to_c_ptr = Opaque.to_c_ptr;
+        pub const to_c_ptr_const = Opaque.to_c_ptr_const;
+        pub const from_c_ptr = Opaque.from_c_ptr;
+        pub const from_c_ptr_const = Opaque.from_c_ptr_const;
     };
 }
 
@@ -122,7 +73,8 @@ fn c_enum_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type {
 // Primitive types
 // -----------------------------------------------------------------------------
 
-pub const Bool = c_int;
+/// C ABI representation of `hb_bool_t`. Public APIs use Zig `bool` instead.
+pub const CBool = c_int;
 
 pub const Codepoint = u32;
 
@@ -130,23 +82,47 @@ pub const Position = i32;
 
 pub const Mask = u32;
 
-pub const Tag = struct {
+pub const Tag = extern struct {
     val: u32,
+
+    pub const to_c = c_non_opaque_conversions(Tag, C.hb_tag_t).to_c;
+    pub const from_c = c_non_opaque_conversions(Tag, C.hb_tag_t).from_c;
 
     pub fn new(val: u32) Tag {
         return Tag{ .val = val };
     }
 
     pub fn from_string(str: ?*const u8, len: c_int) Tag {
-        return Tag{ .val = C.hb_tag_from_string(@ptrCast(str), len) };
+        return Tag.from_c(C.hb_tag_from_string(@ptrCast(str), len));
     }
 
     pub fn to_string(tag: Tag, buf: ?*u8) void {
-        C.hb_tag_to_string(tag.val, @ptrCast(buf));
+        C.hb_tag_to_string(tag.to_c(), @ptrCast(buf));
     }
 };
 
-pub const Color = u32;
+pub const Color = extern struct {
+    val: u32,
+
+    pub const to_c = c_non_opaque_conversions(Color, C.hb_color_t).to_c;
+    pub const from_c = c_non_opaque_conversions(Color, C.hb_color_t).from_c;
+
+    pub fn get_alpha(self: Color) u8 {
+        return C.hb_color_get_alpha(self.to_c());
+    }
+
+    pub fn get_red(self: Color) u8 {
+        return C.hb_color_get_red(self.to_c());
+    }
+
+    pub fn get_green(self: Color) u8 {
+        return C.hb_color_get_green(self.to_c());
+    }
+
+    pub fn get_blue(self: Color) u8 {
+        return C.hb_color_get_blue(self.to_c());
+    }
+};
 
 pub const OtNameId = c_uint;
 
@@ -356,7 +332,7 @@ pub const Script = enum(c_uint) {
     pub const CANADIAN_ABORIGINAL = Script.CANADIAN_SYLLABICS;
 
     pub fn from_iso15924_tag(tag: Tag) Script {
-        return Script.from_c(C.hb_script_from_iso15924_tag(tag));
+        return Script.from_c(C.hb_script_from_iso15924_tag(tag.to_c()));
     }
 
     pub fn from_string(str: ?*const u8, len: c_int) Script {
@@ -364,7 +340,7 @@ pub const Script = enum(c_uint) {
     }
 
     pub fn to_iso15924_tag(script: Script) Tag {
-        return C.hb_script_to_iso15924_tag(script.to_c());
+        return Tag.from_c(C.hb_script_to_iso15924_tag(script.to_c()));
     }
 
     pub fn get_horizontal_direction(script: Script) Direction {
@@ -851,15 +827,13 @@ pub const OtVarAxisFlags = Flags(enum(c_uint) {
     HIDDEN = 1,
 }, enum(c_uint) { NONE = 0 });
 
-pub const LanguageImpl = Language;
-
 // -----------------------------------------------------------------------------
 // Grouped standalone constants
 // -----------------------------------------------------------------------------
 pub const Tags = struct {
-    pub const NONE: Tag = C.HB_TAG_NONE;
-    pub const MAX: Tag = C.HB_TAG_MAX;
-    pub const MAX_SIGNED: Tag = C.HB_TAG_MAX_SIGNED;
+    pub const NONE: Tag = Tag.from_c(C.HB_TAG_NONE);
+    pub const MAX: Tag = Tag.from_c(C.HB_TAG_MAX);
+    pub const MAX_SIGNED: Tag = Tag.from_c(C.HB_TAG_MAX_SIGNED);
 };
 
 pub const Version = struct {
@@ -875,26 +849,26 @@ pub const Unicode = struct {
 };
 
 pub const PaintImageFormat = struct {
-    pub const PNG: Tag = C.HB_PAINT_IMAGE_FORMAT_PNG;
-    pub const SVG: Tag = C.HB_PAINT_IMAGE_FORMAT_SVG;
-    pub const BGRA: Tag = C.HB_PAINT_IMAGE_FORMAT_BGRA;
+    pub const PNG: Tag = Tag.from_c(C.HB_PAINT_IMAGE_FORMAT_PNG);
+    pub const SVG: Tag = Tag.from_c(C.HB_PAINT_IMAGE_FORMAT_SVG);
+    pub const BGRA: Tag = Tag.from_c(C.HB_PAINT_IMAGE_FORMAT_BGRA);
 };
 
 pub const OtTags = struct {
-    pub const BASE: Tag = C.HB_OT_TAG_BASE;
-    pub const GDEF: Tag = C.HB_OT_TAG_GDEF;
-    pub const GSUB: Tag = C.HB_OT_TAG_GSUB;
-    pub const GPOS: Tag = C.HB_OT_TAG_GPOS;
-    pub const JSTF: Tag = C.HB_OT_TAG_JSTF;
-    pub const DEFAULT_SCRIPT: Tag = C.HB_OT_TAG_DEFAULT_SCRIPT;
-    pub const DEFAULT_LANGUAGE: Tag = C.HB_OT_TAG_DEFAULT_LANGUAGE;
-    pub const MATH: Tag = C.HB_OT_TAG_MATH;
-    pub const MATH_SCRIPT: Tag = C.HB_OT_TAG_MATH_SCRIPT;
-    pub const VAR_AXIS_ITALIC: Tag = C.HB_OT_TAG_VAR_AXIS_ITALIC;
-    pub const VAR_AXIS_OPTICAL_SIZE: Tag = C.HB_OT_TAG_VAR_AXIS_OPTICAL_SIZE;
-    pub const VAR_AXIS_SLANT: Tag = C.HB_OT_TAG_VAR_AXIS_SLANT;
-    pub const VAR_AXIS_WIDTH: Tag = C.HB_OT_TAG_VAR_AXIS_WIDTH;
-    pub const VAR_AXIS_WEIGHT: Tag = C.HB_OT_TAG_VAR_AXIS_WEIGHT;
+    pub const BASE: Tag = Tag.from_c(C.HB_OT_TAG_BASE);
+    pub const GDEF: Tag = Tag.from_c(C.HB_OT_TAG_GDEF);
+    pub const GSUB: Tag = Tag.from_c(C.HB_OT_TAG_GSUB);
+    pub const GPOS: Tag = Tag.from_c(C.HB_OT_TAG_GPOS);
+    pub const JSTF: Tag = Tag.from_c(C.HB_OT_TAG_JSTF);
+    pub const DEFAULT_SCRIPT: Tag = Tag.from_c(C.HB_OT_TAG_DEFAULT_SCRIPT);
+    pub const DEFAULT_LANGUAGE: Tag = Tag.from_c(C.HB_OT_TAG_DEFAULT_LANGUAGE);
+    pub const MATH: Tag = Tag.from_c(C.HB_OT_TAG_MATH);
+    pub const MATH_SCRIPT: Tag = Tag.from_c(C.HB_OT_TAG_MATH_SCRIPT);
+    pub const VAR_AXIS_ITALIC: Tag = Tag.from_c(C.HB_OT_TAG_VAR_AXIS_ITALIC);
+    pub const VAR_AXIS_OPTICAL_SIZE: Tag = Tag.from_c(C.HB_OT_TAG_VAR_AXIS_OPTICAL_SIZE);
+    pub const VAR_AXIS_SLANT: Tag = Tag.from_c(C.HB_OT_TAG_VAR_AXIS_SLANT);
+    pub const VAR_AXIS_WIDTH: Tag = Tag.from_c(C.HB_OT_TAG_VAR_AXIS_WIDTH);
+    pub const VAR_AXIS_WEIGHT: Tag = Tag.from_c(C.HB_OT_TAG_VAR_AXIS_WEIGHT);
 };
 
 pub const OtLayout = struct {
@@ -920,7 +894,7 @@ pub const Constants = struct {
     pub const BUFFER_FLAGS_DEFAULT: BufferFlags = BufferFlags.from_raw(C.HB_BUFFER_FLAGS_DEFAULT);
     pub const BUFFER_SERIALIZE_FLAGS_DEFAULT: BufferSerializeFlags = BufferSerializeFlags.from_raw(C.HB_BUFFER_SERIALIZE_FLAGS_DEFAULT);
     pub const MATH_GLYPH_PART_FLAG_EXTENDER: OtMathGlyphPartFlags = OtMathGlyphPartFlags.from_raw(C.HB_MATH_GLYPH_PART_FLAG_EXTENDER);
-    pub const OT_MATH_SCRIPT: Tag = C.HB_OT_MATH_SCRIPT;
+    pub const OT_MATH_SCRIPT: Tag = Tag.from_c(C.HB_OT_MATH_SCRIPT);
 };
 
 // -----------------------------------------------------------------------------
@@ -937,9 +911,9 @@ pub const UnicodeMirroringFunc = ?*const fn (ufuncs: ?*UnicodeFuncs, unicode: Co
 
 pub const UnicodeScriptFunc = ?*const fn (ufuncs: ?*UnicodeFuncs, unicode: Codepoint, user_data: ?*anyopaque) callconv(.c) Script;
 
-pub const UnicodeComposeFunc = ?*const fn (ufuncs: ?*UnicodeFuncs, a: Codepoint, b: Codepoint, ab: ?*Codepoint, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const UnicodeComposeFunc = ?*const fn (ufuncs: ?*UnicodeFuncs, a: Codepoint, b: Codepoint, ab: ?*Codepoint, user_data: ?*anyopaque) callconv(.c) CBool;
 
-pub const UnicodeDecomposeFunc = ?*const fn (ufuncs: ?*UnicodeFuncs, ab: Codepoint, a: ?*Codepoint, b: ?*Codepoint, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const UnicodeDecomposeFunc = ?*const fn (ufuncs: ?*UnicodeFuncs, ab: Codepoint, a: ?*Codepoint, b: ?*Codepoint, user_data: ?*anyopaque) callconv(.c) CBool;
 
 pub const ReferenceTableFunc = ?*const fn (face: ?*Face, tag: Tag, user_data: ?*anyopaque) callconv(.c) ?*Blob;
 
@@ -959,9 +933,9 @@ pub const PaintPushTransformFunc = ?*const fn (funcs: ?*PaintFuncs, paint_data: 
 
 pub const PaintPopTransformFunc = ?*const fn (funcs: ?*PaintFuncs, paint_data: ?*anyopaque, user_data: ?*anyopaque) callconv(.c) void;
 
-pub const PaintColorGlyphFunc = ?*const fn (funcs: ?*PaintFuncs, paint_data: ?*anyopaque, glyph: Codepoint, font: ?*Font, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const PaintColorGlyphFunc = ?*const fn (funcs: ?*PaintFuncs, paint_data: ?*anyopaque, glyph: Codepoint, font: ?*Font, user_data: ?*anyopaque) callconv(.c) CBool;
 
-pub const PaintFillGlyphFunc = ?*const fn (funcs: ?*PaintFuncs, paint_data: ?*anyopaque, glyph: Codepoint, font: ?*Font, is_foreground: Bool, color: Color, user_data: ?*anyopaque) callconv(.c) void;
+pub const PaintFillGlyphFunc = ?*const fn (funcs: ?*PaintFuncs, paint_data: ?*anyopaque, glyph: Codepoint, font: ?*Font, is_foreground: CBool, color: Color, user_data: ?*anyopaque) callconv(.c) void;
 
 pub const PaintPushClipGlyphFunc = ?*const fn (funcs: ?*PaintFuncs, paint_data: ?*anyopaque, glyph: Codepoint, font: ?*Font, user_data: ?*anyopaque) callconv(.c) void;
 
@@ -973,9 +947,9 @@ pub const PaintPushClipPathEndFunc = ?*const fn (funcs: ?*PaintFuncs, paint_data
 
 pub const PaintPopClipFunc = ?*const fn (funcs: ?*PaintFuncs, paint_data: ?*anyopaque, user_data: ?*anyopaque) callconv(.c) void;
 
-pub const PaintColorFunc = ?*const fn (funcs: ?*PaintFuncs, paint_data: ?*anyopaque, is_foreground: Bool, color: Color, user_data: ?*anyopaque) callconv(.c) void;
+pub const PaintColorFunc = ?*const fn (funcs: ?*PaintFuncs, paint_data: ?*anyopaque, is_foreground: CBool, color: Color, user_data: ?*anyopaque) callconv(.c) void;
 
-pub const PaintImageFunc = ?*const fn (funcs: ?*PaintFuncs, paint_data: ?*anyopaque, image: ?*Blob, width: c_uint, height: c_uint, format: Tag, slant: f32, extents: ?*GlyphExtents, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const PaintImageFunc = ?*const fn (funcs: ?*PaintFuncs, paint_data: ?*anyopaque, image: ?*Blob, width: c_uint, height: c_uint, format: Tag, slant: f32, extents: ?*GlyphExtents, user_data: ?*anyopaque) callconv(.c) CBool;
 
 pub const ColorLineGetColorStopsFunc = ?*const fn (color_line: ?*ColorLine, color_line_data: ?*anyopaque, start: c_uint, count: ?*c_uint, color_stops: ?*ColorStop, user_data: ?*anyopaque) callconv(.c) c_uint;
 
@@ -993,19 +967,19 @@ pub const PaintPushGroupForFunc = ?*const fn (funcs: ?*PaintFuncs, paint_data: ?
 
 pub const PaintPopGroupFunc = ?*const fn (funcs: ?*PaintFuncs, paint_data: ?*anyopaque, mode: PaintCompositeMode, user_data: ?*anyopaque) callconv(.c) void;
 
-pub const PaintCustomPaletteColorFunc = ?*const fn (funcs: ?*PaintFuncs, paint_data: ?*anyopaque, color_index: c_uint, color: ?*Color, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const PaintCustomPaletteColorFunc = ?*const fn (funcs: ?*PaintFuncs, paint_data: ?*anyopaque, color_index: c_uint, color: ?*Color, user_data: ?*anyopaque) callconv(.c) CBool;
 
 pub const PaintSweepGradientTileFunc = ?*const fn (a0: f32, c0: Color, a1: f32, c1: Color, user_data: ?*anyopaque) callconv(.c) void;
 
-pub const FontGetFontExtentsFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, extents: ?*FontExtents, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const FontGetFontExtentsFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, extents: ?*FontExtents, user_data: ?*anyopaque) callconv(.c) CBool;
 
 pub const FontGetFontHExtentsFunc = FontGetFontExtentsFunc;
 
 pub const FontGetFontVExtentsFunc = FontGetFontExtentsFunc;
 
-pub const FontGetNominalGlyphFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, unicode: Codepoint, glyph: ?*Codepoint, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const FontGetNominalGlyphFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, unicode: Codepoint, glyph: ?*Codepoint, user_data: ?*anyopaque) callconv(.c) CBool;
 
-pub const FontGetVariationGlyphFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, unicode: Codepoint, variation_selector: Codepoint, glyph: ?*Codepoint, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const FontGetVariationGlyphFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, unicode: Codepoint, variation_selector: Codepoint, glyph: ?*Codepoint, user_data: ?*anyopaque) callconv(.c) CBool;
 
 pub const FontGetNominalGlyphsFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, count: c_uint, first_unicode: ?*const Codepoint, unicode_stride: c_uint, first_glyph: ?*Codepoint, glyph_stride: c_uint, user_data: ?*anyopaque) callconv(.c) c_uint;
 
@@ -1021,13 +995,13 @@ pub const FontGetGlyphHAdvancesFunc = FontGetGlyphAdvancesFunc;
 
 pub const FontGetGlyphVAdvancesFunc = FontGetGlyphAdvancesFunc;
 
-pub const FontGetGlyphOriginFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, glyph: Codepoint, x: ?*Position, y: ?*Position, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const FontGetGlyphOriginFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, glyph: Codepoint, x: ?*Position, y: ?*Position, user_data: ?*anyopaque) callconv(.c) CBool;
 
 pub const FontGetGlyphHOriginFunc = FontGetGlyphOriginFunc;
 
 pub const FontGetGlyphVOriginFunc = FontGetGlyphOriginFunc;
 
-pub const FontGetGlyphOriginsFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, count: c_uint, first_glyph: ?*const Codepoint, glyph_stride: c_uint, first_x: ?*Position, x_stride: c_uint, first_y: ?*Position, y_stride: c_uint, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const FontGetGlyphOriginsFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, count: c_uint, first_glyph: ?*const Codepoint, glyph_stride: c_uint, first_x: ?*Position, x_stride: c_uint, first_y: ?*Position, y_stride: c_uint, user_data: ?*anyopaque) callconv(.c) CBool;
 
 pub const FontGetGlyphHOriginsFunc = FontGetGlyphOriginsFunc;
 
@@ -1037,21 +1011,21 @@ pub const FontGetGlyphKerningFunc = ?*const fn (font: ?*Font, font_data: ?*anyop
 
 pub const FontGetGlyphHKerningFunc = FontGetGlyphKerningFunc;
 
-pub const FontGetGlyphExtentsFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, glyph: Codepoint, extents: ?*GlyphExtents, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const FontGetGlyphExtentsFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, glyph: Codepoint, extents: ?*GlyphExtents, user_data: ?*anyopaque) callconv(.c) CBool;
 
-pub const FontGetGlyphContourPointFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, glyph: Codepoint, point_index: c_uint, x: ?*Position, y: ?*Position, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const FontGetGlyphContourPointFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, glyph: Codepoint, point_index: c_uint, x: ?*Position, y: ?*Position, user_data: ?*anyopaque) callconv(.c) CBool;
 
-pub const FontGetGlyphNameFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, glyph: Codepoint, name: ?*u8, size: c_uint, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const FontGetGlyphNameFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, glyph: Codepoint, name: ?*u8, size: c_uint, user_data: ?*anyopaque) callconv(.c) CBool;
 
-pub const FontGetGlyphFromNameFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, name: ?*const u8, len: c_int, glyph: ?*Codepoint, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const FontGetGlyphFromNameFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, name: ?*const u8, len: c_int, glyph: ?*Codepoint, user_data: ?*anyopaque) callconv(.c) CBool;
 
-pub const FontDrawGlyphOrFailFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, glyph: Codepoint, draw_funcs: ?*DrawFuncs, draw_data: ?*anyopaque, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const FontDrawGlyphOrFailFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, glyph: Codepoint, draw_funcs: ?*DrawFuncs, draw_data: ?*anyopaque, user_data: ?*anyopaque) callconv(.c) CBool;
 
-pub const FontPaintGlyphOrFailFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, glyph: Codepoint, paint_funcs: ?*PaintFuncs, paint_data: ?*anyopaque, palette_index: c_uint, foreground: Color, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const FontPaintGlyphOrFailFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, glyph: Codepoint, paint_funcs: ?*PaintFuncs, paint_data: ?*anyopaque, palette_index: c_uint, foreground: Color, user_data: ?*anyopaque) callconv(.c) CBool;
 
-pub const BufferMessageFunc = ?*const fn (buffer: ?*Buffer, font: ?*Font, message: ?*const u8, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const BufferMessageFunc = ?*const fn (buffer: ?*Buffer, font: ?*Font, message: ?*const u8, user_data: ?*anyopaque) callconv(.c) CBool;
 
-pub const FontGetGlyphFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, unicode: Codepoint, variation_selector: Codepoint, glyph: ?*Codepoint, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const FontGetGlyphFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, unicode: Codepoint, variation_selector: Codepoint, glyph: ?*Codepoint, user_data: ?*anyopaque) callconv(.c) CBool;
 
 pub const UnicodeEastasianWidthFunc = ?*const fn (ufuncs: ?*UnicodeFuncs, unicode: Codepoint, user_data: ?*anyopaque) callconv(.c) c_uint;
 
@@ -1063,7 +1037,7 @@ pub const FontGetGlyphShapeFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaq
 
 pub const FontDrawGlyphFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, glyph: Codepoint, draw_funcs: ?*DrawFuncs, draw_data: ?*anyopaque, user_data: ?*anyopaque) callconv(.c) void;
 
-pub const FontPaintGlyphFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, glyph: Codepoint, paint_funcs: ?*PaintFuncs, paint_data: ?*anyopaque, palette_index: c_uint, foreground: Color, user_data: ?*anyopaque) callconv(.c) Bool;
+pub const FontPaintGlyphFunc = ?*const fn (font: ?*Font, font_data: ?*anyopaque, glyph: Codepoint, paint_funcs: ?*PaintFuncs, paint_data: ?*anyopaque, palette_index: c_uint, foreground: Color, user_data: ?*anyopaque) callconv(.c) CBool;
 
 // -----------------------------------------------------------------------------
 // Structs, unions, and opaque types
@@ -1092,8 +1066,8 @@ pub const Feature = extern struct {
     pub const from_c_ptr = c_non_opaque_conversions(Feature, C.struct_hb_feature_t).from_c_ptr;
     pub const to_c_ptr_const = c_non_opaque_conversions(Feature, C.struct_hb_feature_t).to_c_ptr_const;
     pub const from_c_ptr_const = c_non_opaque_conversions(Feature, C.struct_hb_feature_t).from_c_ptr_const;
-    pub fn from_string(str: ?*const u8, len: c_int, feature: ?*Feature) Bool {
-        return C.hb_feature_from_string(@ptrCast(str), len, @ptrCast(feature));
+    pub fn from_string(str: ?*const u8, len: c_int, feature: ?*Feature) bool {
+        return C.hb_feature_from_string(@ptrCast(str), len, @ptrCast(feature)) != 0;
     }
 
     pub fn to_string(self: *Feature, buf: ?*u8, size: c_uint) void {
@@ -1110,8 +1084,8 @@ pub const Variation = extern struct {
     pub const from_c_ptr = c_non_opaque_conversions(Variation, C.struct_hb_variation_t).from_c_ptr;
     pub const to_c_ptr_const = c_non_opaque_conversions(Variation, C.struct_hb_variation_t).to_c_ptr_const;
     pub const from_c_ptr_const = c_non_opaque_conversions(Variation, C.struct_hb_variation_t).from_c_ptr_const;
-    pub fn from_string(str: ?*const u8, len: c_int, variation: ?*Variation) Bool {
-        return C.hb_variation_from_string(@ptrCast(str), len, @ptrCast(variation));
+    pub fn from_string(str: ?*const u8, len: c_int, variation: ?*Variation) bool {
+        return C.hb_variation_from_string(@ptrCast(str), len, @ptrCast(variation)) != 0;
     }
 
     pub fn to_string(self: *Variation, buf: ?*u8, size: c_uint) void {
@@ -1133,7 +1107,7 @@ pub const GlyphExtents = extern struct {
 };
 
 pub const DrawState = extern struct {
-    path_open: Bool,
+    path_open: CBool,
     path_start_x: f32,
     path_start_y: f32,
     current_x: f32,
@@ -1246,8 +1220,8 @@ pub const SegmentProperties = extern struct {
     pub const from_c_ptr = c_non_opaque_conversions(SegmentProperties, C.struct_hb_segment_properties_t).from_c_ptr;
     pub const to_c_ptr_const = c_non_opaque_conversions(SegmentProperties, C.struct_hb_segment_properties_t).to_c_ptr_const;
     pub const from_c_ptr_const = c_non_opaque_conversions(SegmentProperties, C.struct_hb_segment_properties_t).from_c_ptr_const;
-    pub fn equal(self: *const SegmentProperties, b: ?*const SegmentProperties) Bool {
-        return C.hb_segment_properties_equal(@ptrCast(@alignCast(self)), @ptrCast(b));
+    pub fn equal(self: *const SegmentProperties, b: ?*const SegmentProperties) bool {
+        return C.hb_segment_properties_equal(@ptrCast(@alignCast(self)), @ptrCast(b)) != 0;
     }
 
     pub fn hash(self: *const SegmentProperties) c_uint {
@@ -1356,12 +1330,12 @@ pub const Language = opaque {
         return @ptrCast(C.hb_language_get_default());
     }
 
-    pub fn matches(self: *Language, specific: ?*const Language) Bool {
-        return C.hb_language_matches(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(specific)));
+    pub fn matches(self: *Language, specific: ?*const Language) bool {
+        return C.hb_language_matches(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(specific))) != 0;
     }
 
     pub fn ot_tag_from_language(self: *Language) Tag {
-        return C.hb_ot_tag_from_language(@ptrCast(@alignCast(self)));
+        return Tag.from_c(C.hb_ot_tag_from_language(@ptrCast(@alignCast(self))));
     }
 };
 
@@ -1371,20 +1345,20 @@ pub const Font = opaque {
     pub const to_c_ptr = c_opaque_conversions(Font, C.struct_hb_font_t).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(Font, C.struct_hb_font_t).from_c_ptr;
     pub const NO_VAR_NAMED_INSTANCE: c_uint = 0xFFFFFFFF;
-    pub fn get_h_extents(self: *Font, extents: ?*FontExtents) Bool {
-        return C.hb_font_get_h_extents(@ptrCast(@alignCast(self)), @ptrCast(extents));
+    pub fn get_h_extents(self: *Font, extents: ?*FontExtents) bool {
+        return C.hb_font_get_h_extents(@ptrCast(@alignCast(self)), @ptrCast(extents)) != 0;
     }
 
-    pub fn get_v_extents(self: *Font, extents: ?*FontExtents) Bool {
-        return C.hb_font_get_v_extents(@ptrCast(@alignCast(self)), @ptrCast(extents));
+    pub fn get_v_extents(self: *Font, extents: ?*FontExtents) bool {
+        return C.hb_font_get_v_extents(@ptrCast(@alignCast(self)), @ptrCast(extents)) != 0;
     }
 
-    pub fn get_nominal_glyph(self: *Font, unicode: Codepoint, glyph: ?*Codepoint) Bool {
-        return C.hb_font_get_nominal_glyph(@ptrCast(@alignCast(self)), unicode, @ptrCast(glyph));
+    pub fn get_nominal_glyph(self: *Font, unicode: Codepoint, glyph: ?*Codepoint) bool {
+        return C.hb_font_get_nominal_glyph(@ptrCast(@alignCast(self)), unicode, @ptrCast(glyph)) != 0;
     }
 
-    pub fn get_variation_glyph(self: *Font, unicode: Codepoint, variation_selector: Codepoint, glyph: ?*Codepoint) Bool {
-        return C.hb_font_get_variation_glyph(@ptrCast(@alignCast(self)), unicode, variation_selector, @ptrCast(glyph));
+    pub fn get_variation_glyph(self: *Font, unicode: Codepoint, variation_selector: Codepoint, glyph: ?*Codepoint) bool {
+        return C.hb_font_get_variation_glyph(@ptrCast(@alignCast(self)), unicode, variation_selector, @ptrCast(glyph)) != 0;
     }
 
     pub fn get_nominal_glyphs(self: *Font, count: c_uint, first_unicode: ?*const Codepoint, unicode_stride: c_uint, first_glyph: ?*Codepoint, glyph_stride: c_uint) c_uint {
@@ -1407,52 +1381,52 @@ pub const Font = opaque {
         C.hb_font_get_glyph_v_advances(@ptrCast(@alignCast(self)), count, @ptrCast(first_glyph), glyph_stride, @ptrCast(first_advance), advance_stride);
     }
 
-    pub fn get_glyph_h_origin(self: *Font, glyph: Codepoint, x: ?*Position, y: ?*Position) Bool {
-        return C.hb_font_get_glyph_h_origin(@ptrCast(@alignCast(self)), glyph, @ptrCast(x), @ptrCast(y));
+    pub fn get_glyph_h_origin(self: *Font, glyph: Codepoint, x: ?*Position, y: ?*Position) bool {
+        return C.hb_font_get_glyph_h_origin(@ptrCast(@alignCast(self)), glyph, @ptrCast(x), @ptrCast(y)) != 0;
     }
 
-    pub fn get_glyph_v_origin(self: *Font, glyph: Codepoint, x: ?*Position, y: ?*Position) Bool {
-        return C.hb_font_get_glyph_v_origin(@ptrCast(@alignCast(self)), glyph, @ptrCast(x), @ptrCast(y));
+    pub fn get_glyph_v_origin(self: *Font, glyph: Codepoint, x: ?*Position, y: ?*Position) bool {
+        return C.hb_font_get_glyph_v_origin(@ptrCast(@alignCast(self)), glyph, @ptrCast(x), @ptrCast(y)) != 0;
     }
 
-    pub fn get_glyph_h_origins(self: *Font, count: c_uint, first_glyph: ?*const Codepoint, glyph_stride: c_uint, first_x: ?*Position, x_stride: c_uint, first_y: ?*Position, y_stride: c_uint) Bool {
-        return C.hb_font_get_glyph_h_origins(@ptrCast(@alignCast(self)), count, @ptrCast(first_glyph), glyph_stride, @ptrCast(first_x), x_stride, @ptrCast(first_y), y_stride);
+    pub fn get_glyph_h_origins(self: *Font, count: c_uint, first_glyph: ?*const Codepoint, glyph_stride: c_uint, first_x: ?*Position, x_stride: c_uint, first_y: ?*Position, y_stride: c_uint) bool {
+        return C.hb_font_get_glyph_h_origins(@ptrCast(@alignCast(self)), count, @ptrCast(first_glyph), glyph_stride, @ptrCast(first_x), x_stride, @ptrCast(first_y), y_stride) != 0;
     }
 
-    pub fn get_glyph_v_origins(self: *Font, count: c_uint, first_glyph: ?*const Codepoint, glyph_stride: c_uint, first_x: ?*Position, x_stride: c_uint, first_y: ?*Position, y_stride: c_uint) Bool {
-        return C.hb_font_get_glyph_v_origins(@ptrCast(@alignCast(self)), count, @ptrCast(first_glyph), glyph_stride, @ptrCast(first_x), x_stride, @ptrCast(first_y), y_stride);
+    pub fn get_glyph_v_origins(self: *Font, count: c_uint, first_glyph: ?*const Codepoint, glyph_stride: c_uint, first_x: ?*Position, x_stride: c_uint, first_y: ?*Position, y_stride: c_uint) bool {
+        return C.hb_font_get_glyph_v_origins(@ptrCast(@alignCast(self)), count, @ptrCast(first_glyph), glyph_stride, @ptrCast(first_x), x_stride, @ptrCast(first_y), y_stride) != 0;
     }
 
     pub fn get_glyph_h_kerning(self: *Font, left_glyph: Codepoint, right_glyph: Codepoint) Position {
         return C.hb_font_get_glyph_h_kerning(@ptrCast(@alignCast(self)), left_glyph, right_glyph);
     }
 
-    pub fn get_glyph_extents(self: *Font, glyph: Codepoint, extents: ?*GlyphExtents) Bool {
-        return C.hb_font_get_glyph_extents(@ptrCast(@alignCast(self)), glyph, @ptrCast(extents));
+    pub fn get_glyph_extents(self: *Font, glyph: Codepoint, extents: ?*GlyphExtents) bool {
+        return C.hb_font_get_glyph_extents(@ptrCast(@alignCast(self)), glyph, @ptrCast(extents)) != 0;
     }
 
-    pub fn get_glyph_contour_point(self: *Font, glyph: Codepoint, point_index: c_uint, x: ?*Position, y: ?*Position) Bool {
-        return C.hb_font_get_glyph_contour_point(@ptrCast(@alignCast(self)), glyph, point_index, @ptrCast(x), @ptrCast(y));
+    pub fn get_glyph_contour_point(self: *Font, glyph: Codepoint, point_index: c_uint, x: ?*Position, y: ?*Position) bool {
+        return C.hb_font_get_glyph_contour_point(@ptrCast(@alignCast(self)), glyph, point_index, @ptrCast(x), @ptrCast(y)) != 0;
     }
 
-    pub fn get_glyph_name(self: *Font, glyph: Codepoint, name: ?*u8, size: c_uint) Bool {
-        return C.hb_font_get_glyph_name(@ptrCast(@alignCast(self)), glyph, @ptrCast(name), size);
+    pub fn get_glyph_name(self: *Font, glyph: Codepoint, name: ?*u8, size: c_uint) bool {
+        return C.hb_font_get_glyph_name(@ptrCast(@alignCast(self)), glyph, @ptrCast(name), size) != 0;
     }
 
-    pub fn get_glyph_from_name(self: *Font, name: ?*const u8, len: c_int, glyph: ?*Codepoint) Bool {
-        return C.hb_font_get_glyph_from_name(@ptrCast(@alignCast(self)), @ptrCast(name), len, @ptrCast(glyph));
+    pub fn get_glyph_from_name(self: *Font, name: ?*const u8, len: c_int, glyph: ?*Codepoint) bool {
+        return C.hb_font_get_glyph_from_name(@ptrCast(@alignCast(self)), @ptrCast(name), len, @ptrCast(glyph)) != 0;
     }
 
-    pub fn draw_glyph_or_fail(self: *Font, glyph: Codepoint, dfuncs: ?*DrawFuncs, draw_data: ?*anyopaque) Bool {
-        return C.hb_font_draw_glyph_or_fail(@ptrCast(@alignCast(self)), glyph, @ptrCast(dfuncs), draw_data);
+    pub fn draw_glyph_or_fail(self: *Font, glyph: Codepoint, dfuncs: ?*DrawFuncs, draw_data: ?*anyopaque) bool {
+        return C.hb_font_draw_glyph_or_fail(@ptrCast(@alignCast(self)), glyph, @ptrCast(dfuncs), draw_data) != 0;
     }
 
-    pub fn paint_glyph_or_fail(self: *Font, glyph: Codepoint, pfuncs: ?*PaintFuncs, paint_data: ?*anyopaque, palette_index: c_uint, foreground: Color) Bool {
-        return C.hb_font_paint_glyph_or_fail(@ptrCast(@alignCast(self)), glyph, @ptrCast(pfuncs), paint_data, palette_index, foreground);
+    pub fn paint_glyph_or_fail(self: *Font, glyph: Codepoint, pfuncs: ?*PaintFuncs, paint_data: ?*anyopaque, palette_index: c_uint, foreground: Color) bool {
+        return C.hb_font_paint_glyph_or_fail(@ptrCast(@alignCast(self)), glyph, @ptrCast(pfuncs), paint_data, palette_index, foreground.to_c()) != 0;
     }
 
-    pub fn get_glyph(self: *Font, unicode: Codepoint, variation_selector: Codepoint, glyph: ?*Codepoint) Bool {
-        return C.hb_font_get_glyph(@ptrCast(@alignCast(self)), unicode, variation_selector, @ptrCast(glyph));
+    pub fn get_glyph(self: *Font, unicode: Codepoint, variation_selector: Codepoint, glyph: ?*Codepoint) bool {
+        return C.hb_font_get_glyph(@ptrCast(@alignCast(self)), unicode, variation_selector, @ptrCast(glyph)) != 0;
     }
 
     pub fn get_extents_for_direction(self: *Font, direction: Direction, extents: ?*FontExtents) void {
@@ -1483,20 +1457,20 @@ pub const Font = opaque {
         C.hb_font_get_glyph_kerning_for_direction(@ptrCast(@alignCast(self)), first_glyph, second_glyph, direction.to_c(), @ptrCast(x), @ptrCast(y));
     }
 
-    pub fn get_glyph_extents_for_origin(self: *Font, glyph: Codepoint, direction: Direction, extents: ?*GlyphExtents) Bool {
-        return C.hb_font_get_glyph_extents_for_origin(@ptrCast(@alignCast(self)), glyph, direction.to_c(), @ptrCast(extents));
+    pub fn get_glyph_extents_for_origin(self: *Font, glyph: Codepoint, direction: Direction, extents: ?*GlyphExtents) bool {
+        return C.hb_font_get_glyph_extents_for_origin(@ptrCast(@alignCast(self)), glyph, direction.to_c(), @ptrCast(extents)) != 0;
     }
 
-    pub fn get_glyph_contour_point_for_origin(self: *Font, glyph: Codepoint, point_index: c_uint, direction: Direction, x: ?*Position, y: ?*Position) Bool {
-        return C.hb_font_get_glyph_contour_point_for_origin(@ptrCast(@alignCast(self)), glyph, point_index, direction.to_c(), @ptrCast(x), @ptrCast(y));
+    pub fn get_glyph_contour_point_for_origin(self: *Font, glyph: Codepoint, point_index: c_uint, direction: Direction, x: ?*Position, y: ?*Position) bool {
+        return C.hb_font_get_glyph_contour_point_for_origin(@ptrCast(@alignCast(self)), glyph, point_index, direction.to_c(), @ptrCast(x), @ptrCast(y)) != 0;
     }
 
     pub fn glyph_to_string(self: *Font, glyph: Codepoint, s: ?*u8, size: c_uint) void {
         C.hb_font_glyph_to_string(@ptrCast(@alignCast(self)), glyph, @ptrCast(s), size);
     }
 
-    pub fn glyph_from_string(self: *Font, s: ?*const u8, len: c_int, glyph: ?*Codepoint) Bool {
-        return C.hb_font_glyph_from_string(@ptrCast(@alignCast(self)), @ptrCast(s), len, @ptrCast(glyph));
+    pub fn glyph_from_string(self: *Font, s: ?*const u8, len: c_int, glyph: ?*Codepoint) bool {
+        return C.hb_font_glyph_from_string(@ptrCast(@alignCast(self)), @ptrCast(s), len, @ptrCast(glyph)) != 0;
     }
 
     pub fn draw_glyph(self: *Font, glyph: Codepoint, dfuncs: ?*DrawFuncs, draw_data: ?*anyopaque) void {
@@ -1504,7 +1478,7 @@ pub const Font = opaque {
     }
 
     pub fn paint_glyph(self: *Font, glyph: Codepoint, pfuncs: ?*PaintFuncs, paint_data: ?*anyopaque, palette_index: c_uint, foreground: Color) void {
-        C.hb_font_paint_glyph(@ptrCast(@alignCast(self)), glyph, @ptrCast(pfuncs), paint_data, palette_index, foreground);
+        C.hb_font_paint_glyph(@ptrCast(@alignCast(self)), glyph, @ptrCast(pfuncs), paint_data, palette_index, foreground.to_c());
     }
 
     pub fn create(face: ?*Face) ?*Font {
@@ -1527,8 +1501,8 @@ pub const Font = opaque {
         C.hb_font_destroy(@ptrCast(@alignCast(self)));
     }
 
-    pub fn set_user_data(self: *Font, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: Bool) Bool {
-        return C.hb_font_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), replace);
+    pub fn set_user_data(self: *Font, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: bool) bool {
+        return C.hb_font_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), @intFromBool(replace)) != 0;
     }
 
     pub fn get_user_data(self: *const Font, key: ?*UserDataKey) ?*anyopaque {
@@ -1539,8 +1513,8 @@ pub const Font = opaque {
         C.hb_font_make_immutable(@ptrCast(@alignCast(self)));
     }
 
-    pub fn is_immutable(self: *Font) Bool {
-        return C.hb_font_is_immutable(@ptrCast(@alignCast(self)));
+    pub fn is_immutable(self: *Font) bool {
+        return C.hb_font_is_immutable(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn get_serial(self: *Font) c_uint {
@@ -1575,8 +1549,8 @@ pub const Font = opaque {
         C.hb_font_set_funcs_data(@ptrCast(@alignCast(self)), font_data, @ptrCast(destroy_func));
     }
 
-    pub fn set_funcs_using(self: *Font, name: ?*const u8) Bool {
-        return C.hb_font_set_funcs_using(@ptrCast(@alignCast(self)), @ptrCast(name));
+    pub fn set_funcs_using(self: *Font, name: ?*const u8) bool {
+        return C.hb_font_set_funcs_using(@ptrCast(@alignCast(self)), @ptrCast(name)) != 0;
     }
 
     pub fn list_funcs() ?[*]?[*:0]const u8 {
@@ -1607,16 +1581,18 @@ pub const Font = opaque {
         return C.hb_font_get_ptem(@ptrCast(@alignCast(self)));
     }
 
-    pub fn is_synthetic(self: *Font) Bool {
-        return C.hb_font_is_synthetic(@ptrCast(@alignCast(self)));
+    pub fn is_synthetic(self: *Font) bool {
+        return C.hb_font_is_synthetic(@ptrCast(@alignCast(self))) != 0;
     }
 
-    pub fn set_synthetic_bold(self: *Font, x_embolden: f32, y_embolden: f32, in_place: Bool) void {
-        C.hb_font_set_synthetic_bold(@ptrCast(@alignCast(self)), x_embolden, y_embolden, in_place);
+    pub fn set_synthetic_bold(self: *Font, x_embolden: f32, y_embolden: f32, in_place: bool) void {
+        C.hb_font_set_synthetic_bold(@ptrCast(@alignCast(self)), x_embolden, y_embolden, @intFromBool(in_place));
     }
 
-    pub fn get_synthetic_bold(self: *Font, x_embolden: ?*f32, y_embolden: ?*f32, in_place: ?*Bool) void {
-        C.hb_font_get_synthetic_bold(@ptrCast(@alignCast(self)), @ptrCast(x_embolden), @ptrCast(y_embolden), @ptrCast(in_place));
+    pub fn get_synthetic_bold(self: *Font, x_embolden: ?*f32, y_embolden: ?*f32, in_place: ?*bool) void {
+        var c_in_place: CBool = 0;
+        C.hb_font_get_synthetic_bold(@ptrCast(@alignCast(self)), @ptrCast(x_embolden), @ptrCast(y_embolden), &c_in_place);
+        if (in_place) |out| out.* = c_in_place != 0;
     }
 
     pub fn set_synthetic_slant(self: *Font, slant: f32) void {
@@ -1632,7 +1608,7 @@ pub const Font = opaque {
     }
 
     pub fn set_variation(self: *Font, tag: Tag, value: f32) void {
-        C.hb_font_set_variation(@ptrCast(@alignCast(self)), tag, value);
+        C.hb_font_set_variation(@ptrCast(@alignCast(self)), tag.to_c(), value);
     }
 
     pub fn set_var_coords_design(self: *Font, coords: ?*const f32, coords_length: c_uint) void {
@@ -1671,8 +1647,8 @@ pub const Font = opaque {
         C.hb_shape(@ptrCast(@alignCast(self)), @ptrCast(buffer), @ptrCast(features), num_features);
     }
 
-    pub fn shape_full(self: *Font, buffer: ?*Buffer, features: ?*const Feature, num_features: c_uint, shaper_list: ?*const ?*const u8) Bool {
-        return C.hb_shape_full(@ptrCast(@alignCast(self)), @ptrCast(buffer), @ptrCast(features), num_features, @ptrCast(shaper_list));
+    pub fn shape_full(self: *Font, buffer: ?*Buffer, features: ?*const Feature, num_features: c_uint, shaper_list: ?*const ?*const u8) bool {
+        return C.hb_shape_full(@ptrCast(@alignCast(self)), @ptrCast(buffer), @ptrCast(features), num_features, @ptrCast(shaper_list)) != 0;
     }
 
     pub fn style_get_value(self: *Font, style_tag: StyleTag) f32 {
@@ -1695,24 +1671,24 @@ pub const Font = opaque {
         return C.hb_ot_layout_lookup_get_optical_bound(@ptrCast(@alignCast(self)), lookup_index, direction.to_c(), glyph);
     }
 
-    pub fn ot_layout_get_font_extents(self: *Font, direction: Direction, script_tag: Tag, language_tag: Tag, extents: ?*FontExtents) Bool {
-        return C.hb_ot_layout_get_font_extents(@ptrCast(@alignCast(self)), direction.to_c(), script_tag, language_tag, @ptrCast(extents));
+    pub fn ot_layout_get_font_extents(self: *Font, direction: Direction, script_tag: Tag, language_tag: Tag, extents: ?*FontExtents) bool {
+        return C.hb_ot_layout_get_font_extents(@ptrCast(@alignCast(self)), direction.to_c(), script_tag.to_c(), language_tag.to_c(), @ptrCast(extents)) != 0;
     }
 
-    pub fn ot_layout_get_font_extents2(self: *Font, direction: Direction, script: Script, language: ?*const Language, extents: ?*FontExtents) Bool {
-        return C.hb_ot_layout_get_font_extents2(@ptrCast(@alignCast(self)), direction.to_c(), script.to_c(), @ptrCast(@alignCast(language)), @ptrCast(extents));
+    pub fn ot_layout_get_font_extents2(self: *Font, direction: Direction, script: Script, language: ?*const Language, extents: ?*FontExtents) bool {
+        return C.hb_ot_layout_get_font_extents2(@ptrCast(@alignCast(self)), direction.to_c(), script.to_c(), @ptrCast(@alignCast(language)), @ptrCast(extents)) != 0;
     }
 
-    pub fn ot_layout_get_baseline(self: *Font, baseline_tag: OtLayoutBaselineTag, direction: Direction, script_tag: Tag, language_tag: Tag, coord: ?*Position) Bool {
-        return C.hb_ot_layout_get_baseline(@ptrCast(@alignCast(self)), baseline_tag.to_c(), direction.to_c(), script_tag, language_tag, @ptrCast(coord));
+    pub fn ot_layout_get_baseline(self: *Font, baseline_tag: OtLayoutBaselineTag, direction: Direction, script_tag: Tag, language_tag: Tag, coord: ?*Position) bool {
+        return C.hb_ot_layout_get_baseline(@ptrCast(@alignCast(self)), baseline_tag.to_c(), direction.to_c(), script_tag.to_c(), language_tag.to_c(), @ptrCast(coord)) != 0;
     }
 
-    pub fn ot_layout_get_baseline2(self: *Font, baseline_tag: OtLayoutBaselineTag, direction: Direction, script: Script, language: ?*const Language, coord: ?*Position) Bool {
-        return C.hb_ot_layout_get_baseline2(@ptrCast(@alignCast(self)), baseline_tag.to_c(), direction.to_c(), script.to_c(), @ptrCast(@alignCast(language)), @ptrCast(coord));
+    pub fn ot_layout_get_baseline2(self: *Font, baseline_tag: OtLayoutBaselineTag, direction: Direction, script: Script, language: ?*const Language, coord: ?*Position) bool {
+        return C.hb_ot_layout_get_baseline2(@ptrCast(@alignCast(self)), baseline_tag.to_c(), direction.to_c(), script.to_c(), @ptrCast(@alignCast(language)), @ptrCast(coord)) != 0;
     }
 
     pub fn ot_layout_get_baseline_with_fallback(self: *Font, baseline_tag: OtLayoutBaselineTag, direction: Direction, script_tag: Tag, language_tag: Tag, coord: ?*Position) void {
-        C.hb_ot_layout_get_baseline_with_fallback(@ptrCast(@alignCast(self)), baseline_tag.to_c(), direction.to_c(), script_tag, language_tag, @ptrCast(coord));
+        C.hb_ot_layout_get_baseline_with_fallback(@ptrCast(@alignCast(self)), baseline_tag.to_c(), direction.to_c(), script_tag.to_c(), language_tag.to_c(), @ptrCast(coord));
     }
 
     pub fn ot_layout_get_baseline_with_fallback2(self: *Font, baseline_tag: OtLayoutBaselineTag, direction: Direction, script: Script, language: ?*const Language, coord: ?*Position) void {
@@ -1751,8 +1727,8 @@ pub const Font = opaque {
         return C.hb_ot_math_get_glyph_assembly(@ptrCast(@alignCast(self)), glyph, direction.to_c(), start_offset, @ptrCast(parts_count), @ptrCast(parts), @ptrCast(italics_correction));
     }
 
-    pub fn ot_metrics_get_position(self: *Font, metrics_tag: OtMetricsTag, position: ?*Position) Bool {
-        return C.hb_ot_metrics_get_position(@ptrCast(@alignCast(self)), metrics_tag.to_c(), @ptrCast(position));
+    pub fn ot_metrics_get_position(self: *Font, metrics_tag: OtMetricsTag, position: ?*Position) bool {
+        return C.hb_ot_metrics_get_position(@ptrCast(@alignCast(self)), metrics_tag.to_c(), @ptrCast(position)) != 0;
     }
 
     pub fn ot_metrics_get_position_with_fallback(self: *Font, metrics_tag: OtMetricsTag, position: ?*Position) void {
@@ -1817,8 +1793,8 @@ pub const Blob = opaque {
         C.hb_blob_destroy(@ptrCast(@alignCast(self)));
     }
 
-    pub fn set_user_data(self: *Blob, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: Bool) Bool {
-        return C.hb_blob_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), replace);
+    pub fn set_user_data(self: *Blob, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: bool) bool {
+        return C.hb_blob_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), @intFromBool(replace)) != 0;
     }
 
     pub fn get_user_data(self: *const Blob, key: ?*UserDataKey) ?*anyopaque {
@@ -1829,8 +1805,8 @@ pub const Blob = opaque {
         C.hb_blob_make_immutable(@ptrCast(@alignCast(self)));
     }
 
-    pub fn is_immutable(self: *Blob) Bool {
-        return C.hb_blob_is_immutable(@ptrCast(@alignCast(self)));
+    pub fn is_immutable(self: *Blob) bool {
+        return C.hb_blob_is_immutable(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn get_length(self: *Blob) c_uint {
@@ -1875,8 +1851,8 @@ pub const UnicodeFuncs = opaque {
         C.hb_unicode_funcs_destroy(@ptrCast(@alignCast(self)));
     }
 
-    pub fn set_user_data(self: *UnicodeFuncs, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: Bool) Bool {
-        return C.hb_unicode_funcs_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), replace);
+    pub fn set_user_data(self: *UnicodeFuncs, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: bool) bool {
+        return C.hb_unicode_funcs_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), @intFromBool(replace)) != 0;
     }
 
     pub fn get_user_data(self: *const UnicodeFuncs, key: ?*UserDataKey) ?*anyopaque {
@@ -1887,8 +1863,8 @@ pub const UnicodeFuncs = opaque {
         C.hb_unicode_funcs_make_immutable(@ptrCast(@alignCast(self)));
     }
 
-    pub fn is_immutable(self: *UnicodeFuncs) Bool {
-        return C.hb_unicode_funcs_is_immutable(@ptrCast(@alignCast(self)));
+    pub fn is_immutable(self: *UnicodeFuncs) bool {
+        return C.hb_unicode_funcs_is_immutable(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn get_parent(self: *UnicodeFuncs) ?*UnicodeFuncs {
@@ -1935,12 +1911,12 @@ pub const UnicodeFuncs = opaque {
         return Script.from_c(C.hb_unicode_script(@ptrCast(@alignCast(self)), unicode));
     }
 
-    pub fn compose(self: *UnicodeFuncs, a: Codepoint, b: Codepoint, ab: ?*Codepoint) Bool {
-        return C.hb_unicode_compose(@ptrCast(@alignCast(self)), a, b, @ptrCast(ab));
+    pub fn compose(self: *UnicodeFuncs, a: Codepoint, b: Codepoint, ab: ?*Codepoint) bool {
+        return C.hb_unicode_compose(@ptrCast(@alignCast(self)), a, b, @ptrCast(ab)) != 0;
     }
 
-    pub fn decompose(self: *UnicodeFuncs, ab: Codepoint, a: ?*Codepoint, b: ?*Codepoint) Bool {
-        return C.hb_unicode_decompose(@ptrCast(@alignCast(self)), ab, @ptrCast(a), @ptrCast(b));
+    pub fn decompose(self: *UnicodeFuncs, ab: Codepoint, a: ?*Codepoint, b: ?*Codepoint) bool {
+        return C.hb_unicode_decompose(@ptrCast(@alignCast(self)), ab, @ptrCast(a), @ptrCast(b)) != 0;
     }
 
     pub fn set_eastasian_width_func(self: *UnicodeFuncs, func: UnicodeEastasianWidthFunc, user_data: ?*anyopaque, destroy_func: DestroyFunc) void {
@@ -1982,16 +1958,16 @@ pub const Set = opaque {
         C.hb_set_destroy(@ptrCast(@alignCast(self)));
     }
 
-    pub fn set_user_data(self: *Set, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: Bool) Bool {
-        return C.hb_set_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), replace);
+    pub fn set_user_data(self: *Set, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: bool) bool {
+        return C.hb_set_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), @intFromBool(replace)) != 0;
     }
 
     pub fn get_user_data(self: *const Set, key: ?*UserDataKey) ?*anyopaque {
         return @ptrCast(C.hb_set_get_user_data(@ptrCast(@alignCast(self)), @ptrCast(key)));
     }
 
-    pub fn allocation_successful(self: *const Set) Bool {
-        return C.hb_set_allocation_successful(@ptrCast(@alignCast(self)));
+    pub fn allocation_successful(self: *const Set) bool {
+        return C.hb_set_allocation_successful(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn copy(self: *const Set) ?*Set {
@@ -2002,20 +1978,20 @@ pub const Set = opaque {
         C.hb_set_clear(@ptrCast(@alignCast(self)));
     }
 
-    pub fn is_empty(self: *const Set) Bool {
-        return C.hb_set_is_empty(@ptrCast(@alignCast(self)));
+    pub fn is_empty(self: *const Set) bool {
+        return C.hb_set_is_empty(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn invert(self: *Set) void {
         C.hb_set_invert(@ptrCast(@alignCast(self)));
     }
 
-    pub fn is_inverted(self: *const Set) Bool {
-        return C.hb_set_is_inverted(@ptrCast(@alignCast(self)));
+    pub fn is_inverted(self: *const Set) bool {
+        return C.hb_set_is_inverted(@ptrCast(@alignCast(self))) != 0;
     }
 
-    pub fn has(self: *const Set, codepoint: Codepoint) Bool {
-        return C.hb_set_has(@ptrCast(@alignCast(self)), codepoint);
+    pub fn has(self: *const Set, codepoint: Codepoint) bool {
+        return C.hb_set_has(@ptrCast(@alignCast(self)), codepoint) != 0;
     }
 
     pub fn add(self: *Set, codepoint: Codepoint) void {
@@ -2038,20 +2014,20 @@ pub const Set = opaque {
         C.hb_set_del_range(@ptrCast(@alignCast(self)), first, last);
     }
 
-    pub fn is_equal(self: *const Set, other: ?*const Set) Bool {
-        return C.hb_set_is_equal(@ptrCast(@alignCast(self)), @ptrCast(other));
+    pub fn is_equal(self: *const Set, other: ?*const Set) bool {
+        return C.hb_set_is_equal(@ptrCast(@alignCast(self)), @ptrCast(other)) != 0;
     }
 
-    pub fn intersects(self: *const Set, other: ?*const Set) Bool {
-        return C.hb_set_intersects(@ptrCast(@alignCast(self)), @ptrCast(other));
+    pub fn intersects(self: *const Set, other: ?*const Set) bool {
+        return C.hb_set_intersects(@ptrCast(@alignCast(self)), @ptrCast(other)) != 0;
     }
 
     pub fn hash(self: *const Set) c_uint {
         return C.hb_set_hash(@ptrCast(@alignCast(self)));
     }
 
-    pub fn is_subset(self: *const Set, larger_set: ?*const Set) Bool {
-        return C.hb_set_is_subset(@ptrCast(@alignCast(self)), @ptrCast(larger_set));
+    pub fn is_subset(self: *const Set, larger_set: ?*const Set) bool {
+        return C.hb_set_is_subset(@ptrCast(@alignCast(self)), @ptrCast(larger_set)) != 0;
     }
 
     pub fn set(self: *Set, other: ?*const Set) void {
@@ -2086,20 +2062,20 @@ pub const Set = opaque {
         return C.hb_set_get_max(@ptrCast(@alignCast(self)));
     }
 
-    pub fn next(self: *const Set, codepoint: ?*Codepoint) Bool {
-        return C.hb_set_next(@ptrCast(@alignCast(self)), @ptrCast(codepoint));
+    pub fn next(self: *const Set, codepoint: ?*Codepoint) bool {
+        return C.hb_set_next(@ptrCast(@alignCast(self)), @ptrCast(codepoint)) != 0;
     }
 
-    pub fn previous(self: *const Set, codepoint: ?*Codepoint) Bool {
-        return C.hb_set_previous(@ptrCast(@alignCast(self)), @ptrCast(codepoint));
+    pub fn previous(self: *const Set, codepoint: ?*Codepoint) bool {
+        return C.hb_set_previous(@ptrCast(@alignCast(self)), @ptrCast(codepoint)) != 0;
     }
 
-    pub fn next_range(self: *const Set, first: ?*Codepoint, last: ?*Codepoint) Bool {
-        return C.hb_set_next_range(@ptrCast(@alignCast(self)), @ptrCast(first), @ptrCast(last));
+    pub fn next_range(self: *const Set, first: ?*Codepoint, last: ?*Codepoint) bool {
+        return C.hb_set_next_range(@ptrCast(@alignCast(self)), @ptrCast(first), @ptrCast(last)) != 0;
     }
 
-    pub fn previous_range(self: *const Set, first: ?*Codepoint, last: ?*Codepoint) Bool {
-        return C.hb_set_previous_range(@ptrCast(@alignCast(self)), @ptrCast(first), @ptrCast(last));
+    pub fn previous_range(self: *const Set, first: ?*Codepoint, last: ?*Codepoint) bool {
+        return C.hb_set_previous_range(@ptrCast(@alignCast(self)), @ptrCast(first), @ptrCast(last)) != 0;
     }
 
     pub fn next_many(self: *const Set, codepoint: Codepoint, out: ?*Codepoint, size: c_uint) c_uint {
@@ -2129,16 +2105,16 @@ pub const Map = opaque {
         C.hb_map_destroy(@ptrCast(@alignCast(self)));
     }
 
-    pub fn set_user_data(self: *Map, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: Bool) Bool {
-        return C.hb_map_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), replace);
+    pub fn set_user_data(self: *Map, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: bool) bool {
+        return C.hb_map_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), @intFromBool(replace)) != 0;
     }
 
     pub fn get_user_data(self: *const Map, key: ?*UserDataKey) ?*anyopaque {
         return @ptrCast(C.hb_map_get_user_data(@ptrCast(@alignCast(self)), @ptrCast(key)));
     }
 
-    pub fn allocation_successful(self: *const Map) Bool {
-        return C.hb_map_allocation_successful(@ptrCast(@alignCast(self)));
+    pub fn allocation_successful(self: *const Map) bool {
+        return C.hb_map_allocation_successful(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn copy(self: *const Map) ?*Map {
@@ -2149,16 +2125,16 @@ pub const Map = opaque {
         C.hb_map_clear(@ptrCast(@alignCast(self)));
     }
 
-    pub fn is_empty(self: *const Map) Bool {
-        return C.hb_map_is_empty(@ptrCast(@alignCast(self)));
+    pub fn is_empty(self: *const Map) bool {
+        return C.hb_map_is_empty(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn get_population(self: *const Map) c_uint {
         return C.hb_map_get_population(@ptrCast(@alignCast(self)));
     }
 
-    pub fn is_equal(self: *const Map, other: ?*const Map) Bool {
-        return C.hb_map_is_equal(@ptrCast(@alignCast(self)), @ptrCast(other));
+    pub fn is_equal(self: *const Map, other: ?*const Map) bool {
+        return C.hb_map_is_equal(@ptrCast(@alignCast(self)), @ptrCast(other)) != 0;
     }
 
     pub fn hash(self: *const Map) c_uint {
@@ -2177,16 +2153,16 @@ pub const Map = opaque {
         C.hb_map_del(@ptrCast(@alignCast(self)), key);
     }
 
-    pub fn has(self: *const Map, key: Codepoint) Bool {
-        return C.hb_map_has(@ptrCast(@alignCast(self)), key);
+    pub fn has(self: *const Map, key: Codepoint) bool {
+        return C.hb_map_has(@ptrCast(@alignCast(self)), key) != 0;
     }
 
     pub fn update(self: *Map, other: ?*const Map) void {
         C.hb_map_update(@ptrCast(@alignCast(self)), @ptrCast(other));
     }
 
-    pub fn next(self: *const Map, idx: ?*c_int, key: ?*Codepoint, value: ?*Codepoint) Bool {
-        return C.hb_map_next(@ptrCast(@alignCast(self)), @ptrCast(idx), @ptrCast(key), @ptrCast(value));
+    pub fn next(self: *const Map, idx: ?*c_int, key: ?*Codepoint, value: ?*Codepoint) bool {
+        return C.hb_map_next(@ptrCast(@alignCast(self)), @ptrCast(idx), @ptrCast(key), @ptrCast(value)) != 0;
     }
 
     pub fn keys(self: *const Map, keys_out: ?*Set) void {
@@ -2243,8 +2219,8 @@ pub const Face = opaque {
         C.hb_face_destroy(@ptrCast(@alignCast(self)));
     }
 
-    pub fn set_user_data(self: *Face, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: Bool) Bool {
-        return C.hb_face_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), replace);
+    pub fn set_user_data(self: *Face, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: bool) bool {
+        return C.hb_face_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), @intFromBool(replace)) != 0;
     }
 
     pub fn get_user_data(self: *const Face, key: ?*UserDataKey) ?*anyopaque {
@@ -2255,12 +2231,12 @@ pub const Face = opaque {
         C.hb_face_make_immutable(@ptrCast(@alignCast(self)));
     }
 
-    pub fn is_immutable(self: *Face) Bool {
-        return C.hb_face_is_immutable(@ptrCast(@alignCast(self)));
+    pub fn is_immutable(self: *Face) bool {
+        return C.hb_face_is_immutable(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn reference_table(self: *const Face, tag: Tag) ?*Blob {
-        return @ptrCast(C.hb_face_reference_table(@ptrCast(@alignCast(self)), tag));
+        return @ptrCast(C.hb_face_reference_table(@ptrCast(@alignCast(self)), tag.to_c()));
     }
 
     pub fn reference_blob(self: *Face) ?*Blob {
@@ -2319,8 +2295,8 @@ pub const Face = opaque {
         return @ptrCast(C.hb_face_builder_create());
     }
 
-    pub fn builder_add_table(self: *Face, tag: Tag, blob: ?*Blob) Bool {
-        return C.hb_face_builder_add_table(@ptrCast(@alignCast(self)), tag, @ptrCast(blob));
+    pub fn builder_add_table(self: *Face, tag: Tag, blob: ?*Blob) bool {
+        return C.hb_face_builder_add_table(@ptrCast(@alignCast(self)), tag.to_c(), @ptrCast(blob)) != 0;
     }
 
     pub fn builder_sort_tables(self: *Face, tags: ?*const Tag) void {
@@ -2351,8 +2327,8 @@ pub const Face = opaque {
         return C.hb_ot_name_get_utf32(@ptrCast(@alignCast(self)), name_id, @ptrCast(@alignCast(language)), @ptrCast(text_size), @ptrCast(text));
     }
 
-    pub fn ot_color_has_palettes(self: *Face) Bool {
-        return C.hb_ot_color_has_palettes(@ptrCast(@alignCast(self)));
+    pub fn ot_color_has_palettes(self: *Face) bool {
+        return C.hb_ot_color_has_palettes(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn ot_color_palette_get_count(self: *Face) c_uint {
@@ -2375,64 +2351,64 @@ pub const Face = opaque {
         return C.hb_ot_color_palette_get_colors(@ptrCast(@alignCast(self)), palette_index, start_offset, @ptrCast(color_count), @ptrCast(colors));
     }
 
-    pub fn ot_color_has_layers(self: *Face) Bool {
-        return C.hb_ot_color_has_layers(@ptrCast(@alignCast(self)));
+    pub fn ot_color_has_layers(self: *Face) bool {
+        return C.hb_ot_color_has_layers(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn ot_color_glyph_get_layers(self: *Face, glyph: Codepoint, start_offset: c_uint, layer_count: ?*c_uint, layers: ?*OtColorLayer) c_uint {
         return C.hb_ot_color_glyph_get_layers(@ptrCast(@alignCast(self)), glyph, start_offset, @ptrCast(layer_count), @ptrCast(layers));
     }
 
-    pub fn ot_color_has_paint(self: *Face) Bool {
-        return C.hb_ot_color_has_paint(@ptrCast(@alignCast(self)));
+    pub fn ot_color_has_paint(self: *Face) bool {
+        return C.hb_ot_color_has_paint(@ptrCast(@alignCast(self))) != 0;
     }
 
-    pub fn ot_color_glyph_has_paint(self: *Face, glyph: Codepoint) Bool {
-        return C.hb_ot_color_glyph_has_paint(@ptrCast(@alignCast(self)), glyph);
+    pub fn ot_color_glyph_has_paint(self: *Face, glyph: Codepoint) bool {
+        return C.hb_ot_color_glyph_has_paint(@ptrCast(@alignCast(self)), glyph) != 0;
     }
 
-    pub fn ot_color_has_svg(self: *Face) Bool {
-        return C.hb_ot_color_has_svg(@ptrCast(@alignCast(self)));
+    pub fn ot_color_has_svg(self: *Face) bool {
+        return C.hb_ot_color_has_svg(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn ot_color_get_svg_document_count(self: *Face) c_uint {
         return C.hb_ot_color_get_svg_document_count(@ptrCast(@alignCast(self)));
     }
 
-    pub fn ot_color_glyph_get_svg_document_index(self: *Face, glyph: Codepoint, svg_document_index: ?*c_uint) Bool {
-        return C.hb_ot_color_glyph_get_svg_document_index(@ptrCast(@alignCast(self)), glyph, @ptrCast(svg_document_index));
+    pub fn ot_color_glyph_get_svg_document_index(self: *Face, glyph: Codepoint, svg_document_index: ?*c_uint) bool {
+        return C.hb_ot_color_glyph_get_svg_document_index(@ptrCast(@alignCast(self)), glyph, @ptrCast(svg_document_index)) != 0;
     }
 
-    pub fn ot_color_get_svg_document_glyph_range(self: *Face, svg_document_index: c_uint, start_glyph_id: ?*Codepoint, end_glyph_id: ?*Codepoint) Bool {
-        return C.hb_ot_color_get_svg_document_glyph_range(@ptrCast(@alignCast(self)), svg_document_index, @ptrCast(start_glyph_id), @ptrCast(end_glyph_id));
+    pub fn ot_color_get_svg_document_glyph_range(self: *Face, svg_document_index: c_uint, start_glyph_id: ?*Codepoint, end_glyph_id: ?*Codepoint) bool {
+        return C.hb_ot_color_get_svg_document_glyph_range(@ptrCast(@alignCast(self)), svg_document_index, @ptrCast(start_glyph_id), @ptrCast(end_glyph_id)) != 0;
     }
 
     pub fn ot_color_glyph_reference_svg(self: *Face, glyph: Codepoint) ?*Blob {
         return @ptrCast(C.hb_ot_color_glyph_reference_svg(@ptrCast(@alignCast(self)), glyph));
     }
 
-    pub fn ot_color_has_png(self: *Face) Bool {
-        return C.hb_ot_color_has_png(@ptrCast(@alignCast(self)));
+    pub fn ot_color_has_png(self: *Face) bool {
+        return C.hb_ot_color_has_png(@ptrCast(@alignCast(self))) != 0;
     }
 
-    pub fn ot_layout_table_choose_script(self: *Face, table_tag: Tag, script_tags: ?*const Tag, script_index: ?*c_uint, chosen_script: ?*Tag) Bool {
-        return C.hb_ot_layout_table_choose_script(@ptrCast(@alignCast(self)), table_tag, @ptrCast(script_tags), @ptrCast(script_index), @ptrCast(chosen_script));
+    pub fn ot_layout_table_choose_script(self: *Face, table_tag: Tag, script_tags: ?*const Tag, script_index: ?*c_uint, chosen_script: ?*Tag) bool {
+        return C.hb_ot_layout_table_choose_script(@ptrCast(@alignCast(self)), table_tag.to_c(), @ptrCast(script_tags), @ptrCast(script_index), @ptrCast(chosen_script)) != 0;
     }
 
-    pub fn ot_layout_script_find_language(self: *Face, table_tag: Tag, script_index: c_uint, language_tag: Tag, language_index: ?*c_uint) Bool {
-        return C.hb_ot_layout_script_find_language(@ptrCast(@alignCast(self)), table_tag, script_index, language_tag, @ptrCast(language_index));
+    pub fn ot_layout_script_find_language(self: *Face, table_tag: Tag, script_index: c_uint, language_tag: Tag, language_index: ?*c_uint) bool {
+        return C.hb_ot_layout_script_find_language(@ptrCast(@alignCast(self)), table_tag.to_c(), script_index, language_tag.to_c(), @ptrCast(language_index)) != 0;
     }
 
     pub fn ot_var_get_axes(self: *Face, start_offset: c_uint, axes_count: ?*c_uint, axes_array: ?*OtVarAxis) c_uint {
         return C.hb_ot_var_get_axes(@ptrCast(@alignCast(self)), start_offset, @ptrCast(axes_count), @ptrCast(axes_array));
     }
 
-    pub fn ot_var_find_axis(self: *Face, axis_tag: Tag, axis_index: ?*c_uint, axis_info: ?*OtVarAxis) Bool {
-        return C.hb_ot_var_find_axis(@ptrCast(@alignCast(self)), axis_tag, @ptrCast(axis_index), @ptrCast(axis_info));
+    pub fn ot_var_find_axis(self: *Face, axis_tag: Tag, axis_index: ?*c_uint, axis_info: ?*OtVarAxis) bool {
+        return C.hb_ot_var_find_axis(@ptrCast(@alignCast(self)), axis_tag.to_c(), @ptrCast(axis_index), @ptrCast(axis_info)) != 0;
     }
 
-    pub fn ot_layout_has_glyph_classes(self: *Face) Bool {
-        return C.hb_ot_layout_has_glyph_classes(@ptrCast(@alignCast(self)));
+    pub fn ot_layout_has_glyph_classes(self: *Face) bool {
+        return C.hb_ot_layout_has_glyph_classes(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn ot_layout_get_glyph_class(self: *Face, glyph: Codepoint) OtLayoutGlyphClass {
@@ -2448,99 +2424,99 @@ pub const Face = opaque {
     }
 
     pub fn ot_layout_table_get_script_tags(self: *Face, table_tag: Tag, start_offset: c_uint, script_count: ?*c_uint, script_tags: ?*Tag) c_uint {
-        return C.hb_ot_layout_table_get_script_tags(@ptrCast(@alignCast(self)), table_tag, start_offset, @ptrCast(script_count), @ptrCast(script_tags));
+        return C.hb_ot_layout_table_get_script_tags(@ptrCast(@alignCast(self)), table_tag.to_c(), start_offset, @ptrCast(script_count), @ptrCast(script_tags));
     }
 
-    pub fn ot_layout_table_find_script(self: *Face, table_tag: Tag, script_tag: Tag, script_index: ?*c_uint) Bool {
-        return C.hb_ot_layout_table_find_script(@ptrCast(@alignCast(self)), table_tag, script_tag, @ptrCast(script_index));
+    pub fn ot_layout_table_find_script(self: *Face, table_tag: Tag, script_tag: Tag, script_index: ?*c_uint) bool {
+        return C.hb_ot_layout_table_find_script(@ptrCast(@alignCast(self)), table_tag.to_c(), script_tag.to_c(), @ptrCast(script_index)) != 0;
     }
 
-    pub fn ot_layout_table_select_script(self: *Face, table_tag: Tag, script_count: c_uint, script_tags: ?*const Tag, script_index: ?*c_uint, chosen_script: ?*Tag) Bool {
-        return C.hb_ot_layout_table_select_script(@ptrCast(@alignCast(self)), table_tag, script_count, @ptrCast(script_tags), @ptrCast(script_index), @ptrCast(chosen_script));
+    pub fn ot_layout_table_select_script(self: *Face, table_tag: Tag, script_count: c_uint, script_tags: ?*const Tag, script_index: ?*c_uint, chosen_script: ?*Tag) bool {
+        return C.hb_ot_layout_table_select_script(@ptrCast(@alignCast(self)), table_tag.to_c(), script_count, @ptrCast(script_tags), @ptrCast(script_index), @ptrCast(chosen_script)) != 0;
     }
 
     pub fn ot_layout_table_get_feature_tags(self: *Face, table_tag: Tag, start_offset: c_uint, feature_count: ?*c_uint, feature_tags: ?*Tag) c_uint {
-        return C.hb_ot_layout_table_get_feature_tags(@ptrCast(@alignCast(self)), table_tag, start_offset, @ptrCast(feature_count), @ptrCast(feature_tags));
+        return C.hb_ot_layout_table_get_feature_tags(@ptrCast(@alignCast(self)), table_tag.to_c(), start_offset, @ptrCast(feature_count), @ptrCast(feature_tags));
     }
 
     pub fn ot_layout_script_get_language_tags(self: *Face, table_tag: Tag, script_index: c_uint, start_offset: c_uint, language_count: ?*c_uint, language_tags: ?*Tag) c_uint {
-        return C.hb_ot_layout_script_get_language_tags(@ptrCast(@alignCast(self)), table_tag, script_index, start_offset, @ptrCast(language_count), @ptrCast(language_tags));
+        return C.hb_ot_layout_script_get_language_tags(@ptrCast(@alignCast(self)), table_tag.to_c(), script_index, start_offset, @ptrCast(language_count), @ptrCast(language_tags));
     }
 
-    pub fn ot_layout_script_select_language(self: *Face, table_tag: Tag, script_index: c_uint, language_count: c_uint, language_tags: ?*const Tag, language_index: ?*c_uint) Bool {
-        return C.hb_ot_layout_script_select_language(@ptrCast(@alignCast(self)), table_tag, script_index, language_count, @ptrCast(language_tags), @ptrCast(language_index));
+    pub fn ot_layout_script_select_language(self: *Face, table_tag: Tag, script_index: c_uint, language_count: c_uint, language_tags: ?*const Tag, language_index: ?*c_uint) bool {
+        return C.hb_ot_layout_script_select_language(@ptrCast(@alignCast(self)), table_tag.to_c(), script_index, language_count, @ptrCast(language_tags), @ptrCast(language_index)) != 0;
     }
 
-    pub fn ot_layout_script_select_language2(self: *Face, table_tag: Tag, script_index: c_uint, language_count: c_uint, language_tags: ?*const Tag, language_index: ?*c_uint, chosen_language: ?*Tag) Bool {
-        return C.hb_ot_layout_script_select_language2(@ptrCast(@alignCast(self)), table_tag, script_index, language_count, @ptrCast(language_tags), @ptrCast(language_index), @ptrCast(chosen_language));
+    pub fn ot_layout_script_select_language2(self: *Face, table_tag: Tag, script_index: c_uint, language_count: c_uint, language_tags: ?*const Tag, language_index: ?*c_uint, chosen_language: ?*Tag) bool {
+        return C.hb_ot_layout_script_select_language2(@ptrCast(@alignCast(self)), table_tag.to_c(), script_index, language_count, @ptrCast(language_tags), @ptrCast(language_index), @ptrCast(chosen_language)) != 0;
     }
 
-    pub fn ot_layout_language_get_required_feature_index(self: *Face, table_tag: Tag, script_index: c_uint, language_index: c_uint, feature_index: ?*c_uint) Bool {
-        return C.hb_ot_layout_language_get_required_feature_index(@ptrCast(@alignCast(self)), table_tag, script_index, language_index, @ptrCast(feature_index));
+    pub fn ot_layout_language_get_required_feature_index(self: *Face, table_tag: Tag, script_index: c_uint, language_index: c_uint, feature_index: ?*c_uint) bool {
+        return C.hb_ot_layout_language_get_required_feature_index(@ptrCast(@alignCast(self)), table_tag.to_c(), script_index, language_index, @ptrCast(feature_index)) != 0;
     }
 
-    pub fn ot_layout_language_get_required_feature(self: *Face, table_tag: Tag, script_index: c_uint, language_index: c_uint, feature_index: ?*c_uint, feature_tag: ?*Tag) Bool {
-        return C.hb_ot_layout_language_get_required_feature(@ptrCast(@alignCast(self)), table_tag, script_index, language_index, @ptrCast(feature_index), @ptrCast(feature_tag));
+    pub fn ot_layout_language_get_required_feature(self: *Face, table_tag: Tag, script_index: c_uint, language_index: c_uint, feature_index: ?*c_uint, feature_tag: ?*Tag) bool {
+        return C.hb_ot_layout_language_get_required_feature(@ptrCast(@alignCast(self)), table_tag.to_c(), script_index, language_index, @ptrCast(feature_index), @ptrCast(feature_tag)) != 0;
     }
 
     pub fn ot_layout_language_get_feature_indexes(self: *Face, table_tag: Tag, script_index: c_uint, language_index: c_uint, start_offset: c_uint, feature_count: ?*c_uint, feature_indexes: ?*c_uint) c_uint {
-        return C.hb_ot_layout_language_get_feature_indexes(@ptrCast(@alignCast(self)), table_tag, script_index, language_index, start_offset, @ptrCast(feature_count), @ptrCast(feature_indexes));
+        return C.hb_ot_layout_language_get_feature_indexes(@ptrCast(@alignCast(self)), table_tag.to_c(), script_index, language_index, start_offset, @ptrCast(feature_count), @ptrCast(feature_indexes));
     }
 
     pub fn ot_layout_language_get_feature_tags(self: *Face, table_tag: Tag, script_index: c_uint, language_index: c_uint, start_offset: c_uint, feature_count: ?*c_uint, feature_tags: ?*Tag) c_uint {
-        return C.hb_ot_layout_language_get_feature_tags(@ptrCast(@alignCast(self)), table_tag, script_index, language_index, start_offset, @ptrCast(feature_count), @ptrCast(feature_tags));
+        return C.hb_ot_layout_language_get_feature_tags(@ptrCast(@alignCast(self)), table_tag.to_c(), script_index, language_index, start_offset, @ptrCast(feature_count), @ptrCast(feature_tags));
     }
 
-    pub fn ot_layout_language_find_feature(self: *Face, table_tag: Tag, script_index: c_uint, language_index: c_uint, feature_tag: Tag, feature_index: ?*c_uint) Bool {
-        return C.hb_ot_layout_language_find_feature(@ptrCast(@alignCast(self)), table_tag, script_index, language_index, feature_tag, @ptrCast(feature_index));
+    pub fn ot_layout_language_find_feature(self: *Face, table_tag: Tag, script_index: c_uint, language_index: c_uint, feature_tag: Tag, feature_index: ?*c_uint) bool {
+        return C.hb_ot_layout_language_find_feature(@ptrCast(@alignCast(self)), table_tag.to_c(), script_index, language_index, feature_tag.to_c(), @ptrCast(feature_index)) != 0;
     }
 
     pub fn ot_layout_feature_get_lookups(self: *Face, table_tag: Tag, feature_index: c_uint, start_offset: c_uint, lookup_count: ?*c_uint, lookup_indexes: ?*c_uint) c_uint {
-        return C.hb_ot_layout_feature_get_lookups(@ptrCast(@alignCast(self)), table_tag, feature_index, start_offset, @ptrCast(lookup_count), @ptrCast(lookup_indexes));
+        return C.hb_ot_layout_feature_get_lookups(@ptrCast(@alignCast(self)), table_tag.to_c(), feature_index, start_offset, @ptrCast(lookup_count), @ptrCast(lookup_indexes));
     }
 
     pub fn ot_layout_table_get_lookup_count(self: *Face, table_tag: Tag) c_uint {
-        return C.hb_ot_layout_table_get_lookup_count(@ptrCast(@alignCast(self)), table_tag);
+        return C.hb_ot_layout_table_get_lookup_count(@ptrCast(@alignCast(self)), table_tag.to_c());
     }
 
     pub fn ot_layout_collect_features(self: *Face, table_tag: Tag, scripts: ?*const Tag, languages: ?*const Tag, features: ?*const Tag, feature_indexes: ?*Set) void {
-        C.hb_ot_layout_collect_features(@ptrCast(@alignCast(self)), table_tag, @ptrCast(scripts), @ptrCast(languages), @ptrCast(features), @ptrCast(feature_indexes));
+        C.hb_ot_layout_collect_features(@ptrCast(@alignCast(self)), table_tag.to_c(), @ptrCast(scripts), @ptrCast(languages), @ptrCast(features), @ptrCast(feature_indexes));
     }
 
     pub fn ot_layout_collect_features_map(self: *Face, table_tag: Tag, script_index: c_uint, language_index: c_uint, feature_map: ?*Map) void {
-        C.hb_ot_layout_collect_features_map(@ptrCast(@alignCast(self)), table_tag, script_index, language_index, @ptrCast(feature_map));
+        C.hb_ot_layout_collect_features_map(@ptrCast(@alignCast(self)), table_tag.to_c(), script_index, language_index, @ptrCast(feature_map));
     }
 
     pub fn ot_layout_collect_lookups(self: *Face, table_tag: Tag, scripts: ?*const Tag, languages: ?*const Tag, features: ?*const Tag, lookup_indexes: ?*Set) void {
-        C.hb_ot_layout_collect_lookups(@ptrCast(@alignCast(self)), table_tag, @ptrCast(scripts), @ptrCast(languages), @ptrCast(features), @ptrCast(lookup_indexes));
+        C.hb_ot_layout_collect_lookups(@ptrCast(@alignCast(self)), table_tag.to_c(), @ptrCast(scripts), @ptrCast(languages), @ptrCast(features), @ptrCast(lookup_indexes));
     }
 
     pub fn ot_layout_lookup_collect_glyphs(self: *Face, table_tag: Tag, lookup_index: c_uint, glyphs_before: ?*Set, glyphs_input: ?*Set, glyphs_after: ?*Set, glyphs_output: ?*Set) void {
-        C.hb_ot_layout_lookup_collect_glyphs(@ptrCast(@alignCast(self)), table_tag, lookup_index, @ptrCast(glyphs_before), @ptrCast(glyphs_input), @ptrCast(glyphs_after), @ptrCast(glyphs_output));
+        C.hb_ot_layout_lookup_collect_glyphs(@ptrCast(@alignCast(self)), table_tag.to_c(), lookup_index, @ptrCast(glyphs_before), @ptrCast(glyphs_input), @ptrCast(glyphs_after), @ptrCast(glyphs_output));
     }
 
-    pub fn ot_layout_table_find_feature_variations(self: *Face, table_tag: Tag, coords: ?*const c_int, num_coords: c_uint, variations_index: ?*c_uint) Bool {
-        return C.hb_ot_layout_table_find_feature_variations(@ptrCast(@alignCast(self)), table_tag, @ptrCast(coords), num_coords, @ptrCast(variations_index));
+    pub fn ot_layout_table_find_feature_variations(self: *Face, table_tag: Tag, coords: ?*const c_int, num_coords: c_uint, variations_index: ?*c_uint) bool {
+        return C.hb_ot_layout_table_find_feature_variations(@ptrCast(@alignCast(self)), table_tag.to_c(), @ptrCast(coords), num_coords, @ptrCast(variations_index)) != 0;
     }
 
     pub fn ot_layout_feature_with_variations_get_lookups(self: *Face, table_tag: Tag, feature_index: c_uint, variations_index: c_uint, start_offset: c_uint, lookup_count: ?*c_uint, lookup_indexes: ?*c_uint) c_uint {
-        return C.hb_ot_layout_feature_with_variations_get_lookups(@ptrCast(@alignCast(self)), table_tag, feature_index, variations_index, start_offset, @ptrCast(lookup_count), @ptrCast(lookup_indexes));
+        return C.hb_ot_layout_feature_with_variations_get_lookups(@ptrCast(@alignCast(self)), table_tag.to_c(), feature_index, variations_index, start_offset, @ptrCast(lookup_count), @ptrCast(lookup_indexes));
     }
 
-    pub fn ot_layout_has_substitution(self: *Face) Bool {
-        return C.hb_ot_layout_has_substitution(@ptrCast(@alignCast(self)));
+    pub fn ot_layout_has_substitution(self: *Face) bool {
+        return C.hb_ot_layout_has_substitution(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn ot_layout_lookup_get_glyph_alternates(self: *Face, lookup_index: c_uint, glyph: Codepoint, start_offset: c_uint, alternate_count: ?*c_uint, alternate_glyphs: ?*Codepoint) c_uint {
         return C.hb_ot_layout_lookup_get_glyph_alternates(@ptrCast(@alignCast(self)), lookup_index, glyph, start_offset, @ptrCast(alternate_count), @ptrCast(alternate_glyphs));
     }
 
-    pub fn ot_layout_lookup_collect_glyph_alternates(self: *Face, lookup_index: c_uint, alternate_count: ?*Map, alternate_glyphs: ?*Map) Bool {
-        return C.hb_ot_layout_lookup_collect_glyph_alternates(@ptrCast(@alignCast(self)), lookup_index, @ptrCast(alternate_count), @ptrCast(alternate_glyphs));
+    pub fn ot_layout_lookup_collect_glyph_alternates(self: *Face, lookup_index: c_uint, alternate_count: ?*Map, alternate_glyphs: ?*Map) bool {
+        return C.hb_ot_layout_lookup_collect_glyph_alternates(@ptrCast(@alignCast(self)), lookup_index, @ptrCast(alternate_count), @ptrCast(alternate_glyphs)) != 0;
     }
 
-    pub fn ot_layout_lookup_would_substitute(self: *Face, lookup_index: c_uint, glyphs: ?*const Codepoint, glyphs_length: c_uint, zero_context: Bool) Bool {
-        return C.hb_ot_layout_lookup_would_substitute(@ptrCast(@alignCast(self)), lookup_index, @ptrCast(glyphs), glyphs_length, zero_context);
+    pub fn ot_layout_lookup_would_substitute(self: *Face, lookup_index: c_uint, glyphs: ?*const Codepoint, glyphs_length: c_uint, zero_context: bool) bool {
+        return C.hb_ot_layout_lookup_would_substitute(@ptrCast(@alignCast(self)), lookup_index, @ptrCast(glyphs), glyphs_length, @intFromBool(zero_context)) != 0;
     }
 
     pub fn ot_layout_lookup_substitute_closure(self: *Face, lookup_index: c_uint, glyphs: ?*Set) void {
@@ -2551,28 +2527,28 @@ pub const Face = opaque {
         C.hb_ot_layout_lookups_substitute_closure(@ptrCast(@alignCast(self)), @ptrCast(lookups), @ptrCast(glyphs));
     }
 
-    pub fn ot_layout_has_positioning(self: *Face) Bool {
-        return C.hb_ot_layout_has_positioning(@ptrCast(@alignCast(self)));
+    pub fn ot_layout_has_positioning(self: *Face) bool {
+        return C.hb_ot_layout_has_positioning(@ptrCast(@alignCast(self))) != 0;
     }
 
-    pub fn ot_layout_get_size_params(self: *Face, design_size: ?*c_uint, subfamily_id: ?*c_uint, subfamily_name_id: ?*OtNameId, range_start: ?*c_uint, range_end: ?*c_uint) Bool {
-        return C.hb_ot_layout_get_size_params(@ptrCast(@alignCast(self)), @ptrCast(design_size), @ptrCast(subfamily_id), @ptrCast(subfamily_name_id), @ptrCast(range_start), @ptrCast(range_end));
+    pub fn ot_layout_get_size_params(self: *Face, design_size: ?*c_uint, subfamily_id: ?*c_uint, subfamily_name_id: ?*OtNameId, range_start: ?*c_uint, range_end: ?*c_uint) bool {
+        return C.hb_ot_layout_get_size_params(@ptrCast(@alignCast(self)), @ptrCast(design_size), @ptrCast(subfamily_id), @ptrCast(subfamily_name_id), @ptrCast(range_start), @ptrCast(range_end)) != 0;
     }
 
-    pub fn ot_layout_feature_get_name_ids(self: *Face, table_tag: Tag, feature_index: c_uint, label_id: ?*OtNameId, tooltip_id: ?*OtNameId, sample_id: ?*OtNameId, num_named_parameters: ?*c_uint, first_param_id: ?*OtNameId) Bool {
-        return C.hb_ot_layout_feature_get_name_ids(@ptrCast(@alignCast(self)), table_tag, feature_index, @ptrCast(label_id), @ptrCast(tooltip_id), @ptrCast(sample_id), @ptrCast(num_named_parameters), @ptrCast(first_param_id));
+    pub fn ot_layout_feature_get_name_ids(self: *Face, table_tag: Tag, feature_index: c_uint, label_id: ?*OtNameId, tooltip_id: ?*OtNameId, sample_id: ?*OtNameId, num_named_parameters: ?*c_uint, first_param_id: ?*OtNameId) bool {
+        return C.hb_ot_layout_feature_get_name_ids(@ptrCast(@alignCast(self)), table_tag.to_c(), feature_index, @ptrCast(label_id), @ptrCast(tooltip_id), @ptrCast(sample_id), @ptrCast(num_named_parameters), @ptrCast(first_param_id)) != 0;
     }
 
     pub fn ot_layout_feature_get_characters(self: *Face, table_tag: Tag, feature_index: c_uint, start_offset: c_uint, char_count: ?*c_uint, characters: ?*Codepoint) c_uint {
-        return C.hb_ot_layout_feature_get_characters(@ptrCast(@alignCast(self)), table_tag, feature_index, start_offset, @ptrCast(char_count), @ptrCast(characters));
+        return C.hb_ot_layout_feature_get_characters(@ptrCast(@alignCast(self)), table_tag.to_c(), feature_index, start_offset, @ptrCast(char_count), @ptrCast(characters));
     }
 
-    pub fn ot_math_has_data(self: *Face) Bool {
-        return C.hb_ot_math_has_data(@ptrCast(@alignCast(self)));
+    pub fn ot_math_has_data(self: *Face) bool {
+        return C.hb_ot_math_has_data(@ptrCast(@alignCast(self))) != 0;
     }
 
-    pub fn ot_math_is_glyph_extended_shape(self: *Face, glyph: Codepoint) Bool {
-        return C.hb_ot_math_is_glyph_extended_shape(@ptrCast(@alignCast(self)), glyph);
+    pub fn ot_math_is_glyph_extended_shape(self: *Face, glyph: Codepoint) bool {
+        return C.hb_ot_math_is_glyph_extended_shape(@ptrCast(@alignCast(self)), glyph) != 0;
     }
 
     pub fn ot_meta_get_entry_tags(self: *Face, start_offset: c_uint, entries_count: ?*c_uint, entries: ?*OtMetaTag) c_uint {
@@ -2583,8 +2559,8 @@ pub const Face = opaque {
         return @ptrCast(C.hb_ot_meta_reference_entry(@ptrCast(@alignCast(self)), meta_tag.to_c()));
     }
 
-    pub fn ot_var_has_data(self: *Face) Bool {
-        return C.hb_ot_var_has_data(@ptrCast(@alignCast(self)));
+    pub fn ot_var_has_data(self: *Face) bool {
+        return C.hb_ot_var_has_data(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn ot_var_get_axis_count(self: *Face) c_uint {
@@ -2595,8 +2571,8 @@ pub const Face = opaque {
         return C.hb_ot_var_get_axis_infos(@ptrCast(@alignCast(self)), start_offset, @ptrCast(axes_count), @ptrCast(axes_array));
     }
 
-    pub fn ot_var_find_axis_info(self: *Face, axis_tag: Tag, axis_info: ?*OtVarAxisInfo) Bool {
-        return C.hb_ot_var_find_axis_info(@ptrCast(@alignCast(self)), axis_tag, @ptrCast(axis_info));
+    pub fn ot_var_find_axis_info(self: *Face, axis_tag: Tag, axis_info: ?*OtVarAxisInfo) bool {
+        return C.hb_ot_var_find_axis_info(@ptrCast(@alignCast(self)), axis_tag.to_c(), @ptrCast(axis_info)) != 0;
     }
 
     pub fn ot_var_get_named_instance_count(self: *Face) c_uint {
@@ -2665,8 +2641,8 @@ pub const DrawFuncs = opaque {
         C.hb_draw_funcs_destroy(@ptrCast(@alignCast(self)));
     }
 
-    pub fn set_user_data(self: *DrawFuncs, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: Bool) Bool {
-        return C.hb_draw_funcs_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), replace);
+    pub fn set_user_data(self: *DrawFuncs, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: bool) bool {
+        return C.hb_draw_funcs_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), @intFromBool(replace)) != 0;
     }
 
     pub fn get_user_data(self: *const DrawFuncs, key: ?*UserDataKey) ?*anyopaque {
@@ -2677,8 +2653,8 @@ pub const DrawFuncs = opaque {
         C.hb_draw_funcs_make_immutable(@ptrCast(@alignCast(self)));
     }
 
-    pub fn is_immutable(self: *DrawFuncs) Bool {
-        return C.hb_draw_funcs_is_immutable(@ptrCast(@alignCast(self)));
+    pub fn is_immutable(self: *DrawFuncs) bool {
+        return C.hb_draw_funcs_is_immutable(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn draw_move_to(self: *DrawFuncs, draw_data: ?*anyopaque, st: ?*DrawState, to_x: f32, to_y: f32) void {
@@ -2735,8 +2711,8 @@ pub const PaintFuncs = opaque {
         C.hb_paint_funcs_destroy(@ptrCast(@alignCast(self)));
     }
 
-    pub fn set_user_data(self: *PaintFuncs, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: Bool) Bool {
-        return C.hb_paint_funcs_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), replace);
+    pub fn set_user_data(self: *PaintFuncs, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: bool) bool {
+        return C.hb_paint_funcs_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), @intFromBool(replace)) != 0;
     }
 
     pub fn get_user_data(self: *const PaintFuncs, key: ?*UserDataKey) ?*anyopaque {
@@ -2747,8 +2723,8 @@ pub const PaintFuncs = opaque {
         C.hb_paint_funcs_make_immutable(@ptrCast(@alignCast(self)));
     }
 
-    pub fn is_immutable(self: *PaintFuncs) Bool {
-        return C.hb_paint_funcs_is_immutable(@ptrCast(@alignCast(self)));
+    pub fn is_immutable(self: *PaintFuncs) bool {
+        return C.hb_paint_funcs_is_immutable(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn set_push_transform_func(self: *PaintFuncs, func: PaintPushTransformFunc, user_data: ?*anyopaque, destroy_func: DestroyFunc) void {
@@ -2839,12 +2815,12 @@ pub const PaintFuncs = opaque {
         C.hb_paint_pop_transform(@ptrCast(@alignCast(self)), paint_data);
     }
 
-    pub fn paint_color_glyph(self: *PaintFuncs, paint_data: ?*anyopaque, glyph: Codepoint, font: ?*Font) Bool {
-        return C.hb_paint_color_glyph(@ptrCast(@alignCast(self)), paint_data, glyph, @ptrCast(font));
+    pub fn paint_color_glyph(self: *PaintFuncs, paint_data: ?*anyopaque, glyph: Codepoint, font: ?*Font) bool {
+        return C.hb_paint_color_glyph(@ptrCast(@alignCast(self)), paint_data, glyph, @ptrCast(font)) != 0;
     }
 
-    pub fn paint_fill_glyph(self: *PaintFuncs, paint_data: ?*anyopaque, glyph: Codepoint, font: ?*Font, is_foreground: Bool, color: Color) void {
-        C.hb_paint_fill_glyph(@ptrCast(@alignCast(self)), paint_data, glyph, @ptrCast(font), is_foreground, color);
+    pub fn paint_fill_glyph(self: *PaintFuncs, paint_data: ?*anyopaque, glyph: Codepoint, font: ?*Font, is_foreground: bool, color: Color) void {
+        C.hb_paint_fill_glyph(@ptrCast(@alignCast(self)), paint_data, glyph, @ptrCast(font), @intFromBool(is_foreground), color.to_c());
     }
 
     pub fn paint_push_clip_glyph(self: *PaintFuncs, paint_data: ?*anyopaque, glyph: Codepoint, font: ?*Font) void {
@@ -2867,12 +2843,12 @@ pub const PaintFuncs = opaque {
         C.hb_paint_pop_clip(@ptrCast(@alignCast(self)), paint_data);
     }
 
-    pub fn paint_color(self: *PaintFuncs, paint_data: ?*anyopaque, is_foreground: Bool, color: Color) void {
-        C.hb_paint_color(@ptrCast(@alignCast(self)), paint_data, is_foreground, color);
+    pub fn paint_color(self: *PaintFuncs, paint_data: ?*anyopaque, is_foreground: bool, color: Color) void {
+        C.hb_paint_color(@ptrCast(@alignCast(self)), paint_data, @intFromBool(is_foreground), color.to_c());
     }
 
     pub fn paint_image(self: *PaintFuncs, paint_data: ?*anyopaque, image: ?*Blob, width: c_uint, height: c_uint, format: Tag, slant: f32, extents: ?*GlyphExtents) void {
-        C.hb_paint_image(@ptrCast(@alignCast(self)), paint_data, @ptrCast(image), width, height, format, slant, @ptrCast(extents));
+        C.hb_paint_image(@ptrCast(@alignCast(self)), paint_data, @ptrCast(image), width, height, format.to_c(), slant, @ptrCast(extents));
     }
 
     pub fn paint_linear_gradient(self: *PaintFuncs, paint_data: ?*anyopaque, color_line: ?*ColorLine, x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32) void {
@@ -2899,8 +2875,8 @@ pub const PaintFuncs = opaque {
         C.hb_paint_pop_group(@ptrCast(@alignCast(self)), paint_data, mode.to_c());
     }
 
-    pub fn paint_custom_palette_color(self: *PaintFuncs, paint_data: ?*anyopaque, color_index: c_uint, color: ?*Color) Bool {
-        return C.hb_paint_custom_palette_color(@ptrCast(@alignCast(self)), paint_data, color_index, @ptrCast(color));
+    pub fn paint_custom_palette_color(self: *PaintFuncs, paint_data: ?*anyopaque, color_index: c_uint, color: ?*Color) bool {
+        return C.hb_paint_custom_palette_color(@ptrCast(@alignCast(self)), paint_data, color_index, @ptrCast(color)) != 0;
     }
 };
 
@@ -2925,8 +2901,8 @@ pub const FontFuncs = opaque {
         C.hb_font_funcs_destroy(@ptrCast(@alignCast(self)));
     }
 
-    pub fn set_user_data(self: *FontFuncs, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: Bool) Bool {
-        return C.hb_font_funcs_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), replace);
+    pub fn set_user_data(self: *FontFuncs, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: bool) bool {
+        return C.hb_font_funcs_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), @intFromBool(replace)) != 0;
     }
 
     pub fn get_user_data(self: *const FontFuncs, key: ?*UserDataKey) ?*anyopaque {
@@ -2937,8 +2913,8 @@ pub const FontFuncs = opaque {
         C.hb_font_funcs_make_immutable(@ptrCast(@alignCast(self)));
     }
 
-    pub fn is_immutable(self: *FontFuncs) Bool {
-        return C.hb_font_funcs_is_immutable(@ptrCast(@alignCast(self)));
+    pub fn is_immutable(self: *FontFuncs) bool {
+        return C.hb_font_funcs_is_immutable(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn set_font_h_extents_func(self: *FontFuncs, func: FontGetFontHExtentsFunc, user_data: ?*anyopaque, destroy_func: DestroyFunc) void {
@@ -3072,8 +3048,8 @@ pub const Buffer = opaque {
         C.hb_buffer_destroy(@ptrCast(@alignCast(self)));
     }
 
-    pub fn set_user_data(self: *Buffer, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: Bool) Bool {
-        return C.hb_buffer_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), replace);
+    pub fn set_user_data(self: *Buffer, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: bool) bool {
+        return C.hb_buffer_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), @intFromBool(replace)) != 0;
     }
 
     pub fn get_user_data(self: *const Buffer, key: ?*UserDataKey) ?*anyopaque {
@@ -3192,12 +3168,12 @@ pub const Buffer = opaque {
         C.hb_buffer_clear_contents(@ptrCast(@alignCast(self)));
     }
 
-    pub fn pre_allocate(self: *Buffer, size: c_uint) Bool {
-        return C.hb_buffer_pre_allocate(@ptrCast(@alignCast(self)), size);
+    pub fn pre_allocate(self: *Buffer, size: c_uint) bool {
+        return C.hb_buffer_pre_allocate(@ptrCast(@alignCast(self)), size) != 0;
     }
 
-    pub fn allocation_successful(self: *Buffer) Bool {
-        return C.hb_buffer_allocation_successful(@ptrCast(@alignCast(self)));
+    pub fn allocation_successful(self: *Buffer) bool {
+        return C.hb_buffer_allocation_successful(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn reverse(self: *Buffer) void {
@@ -3240,8 +3216,8 @@ pub const Buffer = opaque {
         C.hb_buffer_append(@ptrCast(@alignCast(self)), @ptrCast(source), start, end);
     }
 
-    pub fn set_length(self: *Buffer, length: c_uint) Bool {
-        return C.hb_buffer_set_length(@ptrCast(@alignCast(self)), length);
+    pub fn set_length(self: *Buffer, length: c_uint) bool {
+        return C.hb_buffer_set_length(@ptrCast(@alignCast(self)), length) != 0;
     }
 
     pub fn get_length(self: *const Buffer) c_uint {
@@ -3256,8 +3232,8 @@ pub const Buffer = opaque {
         return @ptrCast(C.hb_buffer_get_glyph_positions(@ptrCast(@alignCast(self)), @ptrCast(length)));
     }
 
-    pub fn has_positions(self: *Buffer) Bool {
-        return C.hb_buffer_has_positions(@ptrCast(@alignCast(self)));
+    pub fn has_positions(self: *Buffer) bool {
+        return C.hb_buffer_has_positions(@ptrCast(@alignCast(self))) != 0;
     }
 
     pub fn normalize_glyphs(self: *Buffer) void {
@@ -3288,12 +3264,12 @@ pub const Buffer = opaque {
         return C.hb_buffer_serialize(@ptrCast(@alignCast(self)), start, end, @ptrCast(buf), buf_size, @ptrCast(buf_consumed), @ptrCast(font), format.to_c(), flags.raw);
     }
 
-    pub fn deserialize_glyphs(self: *Buffer, buf: ?*const u8, buf_len: c_int, end_ptr: ?*?[*:0]const u8, font: ?*Font, format: BufferSerializeFormat) Bool {
-        return C.hb_buffer_deserialize_glyphs(@ptrCast(@alignCast(self)), @ptrCast(buf), buf_len, @ptrCast(end_ptr), @ptrCast(font), format.to_c());
+    pub fn deserialize_glyphs(self: *Buffer, buf: ?*const u8, buf_len: c_int, end_ptr: ?*?[*:0]const u8, font: ?*Font, format: BufferSerializeFormat) bool {
+        return C.hb_buffer_deserialize_glyphs(@ptrCast(@alignCast(self)), @ptrCast(buf), buf_len, @ptrCast(end_ptr), @ptrCast(font), format.to_c()) != 0;
     }
 
-    pub fn deserialize_unicode(self: *Buffer, buf: ?*const u8, buf_len: c_int, end_ptr: ?*?[*:0]const u8, format: BufferSerializeFormat) Bool {
-        return C.hb_buffer_deserialize_unicode(@ptrCast(@alignCast(self)), @ptrCast(buf), buf_len, @ptrCast(end_ptr), format.to_c());
+    pub fn deserialize_unicode(self: *Buffer, buf: ?*const u8, buf_len: c_int, end_ptr: ?*?[*:0]const u8, format: BufferSerializeFormat) bool {
+        return C.hb_buffer_deserialize_unicode(@ptrCast(@alignCast(self)), @ptrCast(buf), buf_len, @ptrCast(end_ptr), format.to_c()) != 0;
     }
 
     pub fn diff(self: *Buffer, reference_buffer: ?*Buffer, dottedcircle_glyph: Codepoint, position_fuzz: c_uint) BufferDiffFlags {
@@ -3342,16 +3318,16 @@ pub const ShapePlan = opaque {
         C.hb_shape_plan_destroy(@ptrCast(@alignCast(self)));
     }
 
-    pub fn set_user_data(self: *ShapePlan, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: Bool) Bool {
-        return C.hb_shape_plan_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), replace);
+    pub fn set_user_data(self: *ShapePlan, key: ?*UserDataKey, data: ?*anyopaque, destroy_func: DestroyFunc, replace: bool) bool {
+        return C.hb_shape_plan_set_user_data(@ptrCast(@alignCast(self)), @ptrCast(key), data, @ptrCast(destroy_func), @intFromBool(replace)) != 0;
     }
 
     pub fn get_user_data(self: *const ShapePlan, key: ?*UserDataKey) ?*anyopaque {
         return @ptrCast(C.hb_shape_plan_get_user_data(@ptrCast(@alignCast(self)), @ptrCast(key)));
     }
 
-    pub fn execute(self: *ShapePlan, font: ?*Font, buffer: ?*Buffer, features: ?*const Feature, num_features: c_uint) Bool {
-        return C.hb_shape_plan_execute(@ptrCast(@alignCast(self)), @ptrCast(font), @ptrCast(buffer), @ptrCast(features), num_features);
+    pub fn execute(self: *ShapePlan, font: ?*Font, buffer: ?*Buffer, features: ?*const Feature, num_features: c_uint) bool {
+        return C.hb_shape_plan_execute(@ptrCast(@alignCast(self)), @ptrCast(font), @ptrCast(buffer), @ptrCast(features), num_features) != 0;
     }
 
     pub fn get_shaper(self: *ShapePlan) ?[*:0]const u8 {
@@ -3359,7 +3335,7 @@ pub const ShapePlan = opaque {
     }
 
     pub fn ot_shape_plan_collect_lookups(self: *ShapePlan, table_tag: Tag, lookup_indexes: ?*Set) void {
-        C.hb_ot_shape_plan_collect_lookups(@ptrCast(@alignCast(self)), table_tag, @ptrCast(lookup_indexes));
+        C.hb_ot_shape_plan_collect_lookups(@ptrCast(@alignCast(self)), table_tag.to_c(), @ptrCast(lookup_indexes));
     }
 
     pub fn ot_shape_plan_get_feature_tags(self: *ShapePlan, start_offset: c_uint, tag_count: ?*c_uint, tags: ?*Tag) c_uint {
@@ -3369,7 +3345,7 @@ pub const ShapePlan = opaque {
 
 pub const ColorStop = extern struct {
     offset: f32,
-    is_foreground: Bool,
+    is_foreground: CBool,
     color: Color,
     pub const to_c = c_non_opaque_conversions(ColorStop, C.hb_color_stop_t).to_c;
     pub const from_c = c_non_opaque_conversions(ColorStop, C.hb_color_stop_t).from_c;
@@ -3425,22 +3401,6 @@ pub const VarNum = extern union {
 // Free functions
 // -----------------------------------------------------------------------------
 
-pub fn color_get_alpha(color: Color) u8 {
-    return C.hb_color_get_alpha(color);
-}
-
-pub fn color_get_red(color: Color) u8 {
-    return C.hb_color_get_red(color);
-}
-
-pub fn color_get_green(color: Color) u8 {
-    return C.hb_color_get_green(color);
-}
-
-pub fn color_get_blue(color: Color) u8 {
-    return C.hb_color_get_blue(color);
-}
-
 pub fn malloc(size: usize) ?*anyopaque {
     return @ptrCast(C.hb_malloc(size));
 }
@@ -3483,8 +3443,8 @@ pub fn version_string() ?[*:0]const u8 {
     return @ptrCast(C.hb_version_string());
 }
 
-pub fn version_atleast(major: c_uint, minor: c_uint, micro: c_uint) Bool {
-    return C.hb_version_atleast(major, minor, micro);
+pub fn version_atleast(major: c_uint, minor: c_uint, micro: c_uint) bool {
+    return C.hb_version_atleast(major, minor, micro) != 0;
 }
 
 pub fn ot_tags_from_script(script: Script, script_tag_1: ?*Tag, script_tag_2: ?*Tag) void {
@@ -3496,15 +3456,15 @@ pub fn ot_tags_from_script_and_language(script: Script, language: ?*const Langua
 }
 
 pub fn ot_tag_to_script(tag: Tag) Script {
-    return Script.from_c(C.hb_ot_tag_to_script(tag));
+    return Script.from_c(C.hb_ot_tag_to_script(tag.to_c()));
 }
 
 pub fn ot_tag_to_language(tag: Tag) ?*const Language {
-    return @ptrCast(C.hb_ot_tag_to_language(tag));
+    return @ptrCast(C.hb_ot_tag_to_language(tag.to_c()));
 }
 
 pub fn ot_tags_to_script_and_language(script_tag: Tag, language_tag: Tag, script: ?*Script, language: ?*?*const Language) void {
-    C.hb_ot_tags_to_script_and_language(script_tag, language_tag, @ptrCast(script), @ptrCast(language));
+    C.hb_ot_tags_to_script_and_language(script_tag.to_c(), language_tag.to_c(), @ptrCast(script), @ptrCast(language));
 }
 
 pub fn ot_layout_get_horizontal_baseline_tag_for_script(script: Script) OtLayoutBaselineTag {
@@ -3539,3 +3499,4 @@ test "HarfBuzz -> Sanity check" {
     version(&major, &minor, &micro);
     try std.testing.expect(major == 14);
 }
+
