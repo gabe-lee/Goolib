@@ -4,7 +4,7 @@
 //! - FreeType: (FTL / GPLv2) https://gitlab.freedesktop.org/freetype/freetype/-/blob/master/docs/FTL.TXT
 
 // THE FOLLOWING LICENSE APPLIES TO _THIS_ SOURCE FILE ONLY
-// zlib license
+// Zlib license
 //
 // Copyright (c) 2025-2026, Gabriel Lee Anderson <gla.ander@gmail.com>
 //
@@ -45,7 +45,7 @@ const Common = Root.CommonTypes;
 const Test = Root.Testing;
 const AllocatorModule = Root.Allocator;
 const ListSlice = Root.ListSlice;
-const Flags = Root.Flags.Flags;
+const SimpleFlags = Root.Flags.SimpleFlags;
 
 const dummy_alloc = AllocatorModule.Dummy.allocator_panic_free_noop;
 const assert_with_reason = Assert.assert_with_reason;
@@ -255,7 +255,7 @@ pub const UintFast = c_uint;
 pub const Int64 = c_long;
 pub const UInt64 = c_ulong;
 pub const IntPos = c_long;
-pub const IntBool = u8;
+pub const IntBool = Common.BoolInt(u8);
 pub const IntFWord = c_short;
 pub const UintFWord = c_ushort;
 pub const Int8 = i8;
@@ -266,9 +266,21 @@ pub const Tag = extern struct {
 
     pub const to_c = c_non_opaque_conversions(Tag, UInt32).to_c;
     pub const from_c = c_non_opaque_conversions(Tag, UInt32).from_c;
+    pub const to_c_ptr = c_non_opaque_conversions(Tag, UInt32).to_c_ptr;
+    pub const from_c_ptr = c_non_opaque_conversions(Tag, UInt32).from_c_ptr;
+    pub const to_c_ptr_const = c_non_opaque_conversions(Tag, UInt32).to_c_ptr_const;
+    pub const from_c_ptr_const = c_non_opaque_conversions(Tag, UInt32).from_c_ptr_const;
 
     pub fn new(val: UInt32) Tag {
         return Tag{ .val = val };
+    }
+
+    pub fn raw_from_bytes(a: u8, b: u8, c: u8, d: u8) UInt32 {
+        return (@as(UInt32, a) << 24) | (@as(UInt32, b) << 16) | (@as(UInt32, c) << 8) | @as(UInt32, d);
+    }
+
+    pub fn from_bytes(a: u8, b: u8, c: u8, d: u8) Tag {
+        return Tag.new(raw_from_bytes(a, b, c, d));
     }
 };
 pub const Uint8 = u8;
@@ -303,6 +315,7 @@ pub const PixelMode = enum(u8) {
     LCD_V = C.FT_PIXEL_MODE_LCD_V,
     BGRA = C.FT_PIXEL_MODE_BGRA,
     MAX = C.FT_PIXEL_MODE_MAX,
+    _,
 
     pub const to_c = c_enum_conversions(PixelMode, C.FT_Pixel_Mode).to_c;
     pub const from_c = c_enum_conversions(PixelMode, C.FT_Pixel_Mode).from_c;
@@ -315,6 +328,7 @@ pub const GlyphFormat = enum(c_uint) {
     OUTLINE = C.FT_GLYPH_FORMAT_OUTLINE,
     PLOTTER = C.FT_GLYPH_FORMAT_PLOTTER,
     SVG = C.FT_GLYPH_FORMAT_SVG,
+    _,
 
     pub const to_c = c_enum_conversions(GlyphFormat, C.FT_Glyph_Format).to_c;
     pub const from_c = c_enum_conversions(GlyphFormat, C.FT_Glyph_Format).from_c;
@@ -335,6 +349,7 @@ pub const Encoding = enum(c_uint) {
     ADOBE_LATIN_1 = C.FT_ENCODING_ADOBE_LATIN_1,
     OLD_LATIN_2 = C.FT_ENCODING_OLD_LATIN_2,
     APPLE_ROMAN = C.FT_ENCODING_APPLE_ROMAN,
+    _,
 
     pub const GB2312 = C.FT_ENCODING_GB2312;
     pub const MS_SJIS = C.FT_ENCODING_MS_SJIS;
@@ -354,6 +369,7 @@ pub const SizeRequestType = enum(c_uint) {
     CELL = C.FT_SIZE_REQUEST_TYPE_CELL,
     SCALES = C.FT_SIZE_REQUEST_TYPE_SCALES,
     MAX = C.FT_SIZE_REQUEST_TYPE_MAX,
+    _,
 
     pub const to_c = c_enum_conversions(SizeRequestType, C.FT_Size_Request_Type).to_c;
     pub const from_c = c_enum_conversions(SizeRequestType, C.FT_Size_Request_Type).from_c;
@@ -367,6 +383,7 @@ pub const RenderMode = enum(c_uint) {
     LCD_V = C.FT_RENDER_MODE_LCD_V,
     SDF = C.FT_RENDER_MODE_SDF,
     MAX = C.FT_RENDER_MODE_MAX,
+    _,
 
     pub const to_c = c_enum_conversions(RenderMode, C.FT_Render_Mode).to_c;
     pub const from_c = c_enum_conversions(RenderMode, C.FT_Render_Mode).from_c;
@@ -376,6 +393,7 @@ pub const KerningMode = enum(c_uint) {
     DEFAULT = C.FT_KERNING_DEFAULT,
     UNFITTED = C.FT_KERNING_UNFITTED,
     UNSCALED = C.FT_KERNING_UNSCALED,
+    _,
 
     pub const to_c = c_enum_conversions(KerningMode, C.FT_Kerning_Mode).to_c;
     pub const from_c = c_enum_conversions(KerningMode, C.FT_Kerning_Mode).from_c;
@@ -386,6 +404,7 @@ pub const GlyphBBoxMode = enum(c_uint) {
     GRIDFIT = C.FT_GLYPH_BBOX_GRIDFIT,
     TRUNCATE = C.FT_GLYPH_BBOX_TRUNCATE,
     PIXELS = C.FT_GLYPH_BBOX_PIXELS,
+    _,
 
     pub const SUBPIXELS = GlyphBBoxMode.UNSCALED;
 
@@ -400,6 +419,7 @@ pub const LcdFilter = enum(c_uint) {
     LEGACY1 = C.FT_LCD_FILTER_LEGACY1,
     LEGACY = C.FT_LCD_FILTER_LEGACY,
     MAX = C.FT_LCD_FILTER_MAX,
+    _,
 
     pub const FIVE_TAPS = 5;
 
@@ -411,6 +431,7 @@ pub const TrueTypeEngineType = enum(c_uint) {
     NONE = C.FT_TRUETYPE_ENGINE_TYPE_NONE,
     UNPATENTED = C.FT_TRUETYPE_ENGINE_TYPE_UNPATENTED,
     PATENTED = C.FT_TRUETYPE_ENGINE_TYPE_PATENTED,
+    _,
 
     pub const to_c = c_enum_conversions(TrueTypeEngineType, C.FT_TrueTypeEngineType).to_c;
     pub const from_c = c_enum_conversions(TrueTypeEngineType, C.FT_TrueTypeEngineType).from_c;
@@ -420,6 +441,7 @@ pub const Orientation = enum(c_uint) {
     TRUETYPE = C.FT_ORIENTATION_TRUETYPE,
     POSTSCRIPT = C.FT_ORIENTATION_POSTSCRIPT,
     NONE = C.FT_ORIENTATION_NONE,
+    _,
 
     pub const FILL_RIGHT = Orientation.TRUETYPE;
     pub const FILL_LEFT = Orientation.POSTSCRIPT;
@@ -433,6 +455,7 @@ pub const StrokerLineJoin = enum(c_uint) {
     BEVEL = C.FT_STROKER_LINEJOIN_BEVEL,
     MITER_VARIABLE = C.FT_STROKER_LINEJOIN_MITER_VARIABLE,
     MITER_FIXED = C.FT_STROKER_LINEJOIN_MITER_FIXED,
+    _,
 
     pub const MITER = StrokerLineJoin.MITER_VARIABLE;
 
@@ -444,6 +467,7 @@ pub const StrokerLineCap = enum(c_uint) {
     BUTT = C.FT_STROKER_LINECAP_BUTT,
     ROUND = C.FT_STROKER_LINECAP_ROUND,
     SQUARE = C.FT_STROKER_LINECAP_SQUARE,
+    _,
 
     pub const to_c = c_enum_conversions(StrokerLineCap, C.FT_Stroker_LineCap).to_c;
     pub const from_c = c_enum_conversions(StrokerLineCap, C.FT_Stroker_LineCap).from_c;
@@ -452,6 +476,7 @@ pub const StrokerLineCap = enum(c_uint) {
 pub const StrokerBorder = enum(c_uint) {
     LEFT = C.FT_STROKER_BORDER_LEFT,
     RIGHT = C.FT_STROKER_BORDER_RIGHT,
+    _,
 
     pub const to_c = c_enum_conversions(StrokerBorder, C.FT_StrokerBorder).to_c;
     pub const from_c = c_enum_conversions(StrokerBorder, C.FT_StrokerBorder).from_c;
@@ -466,6 +491,7 @@ pub const SfntTag = enum(c_uint) {
     POST = C.FT_SFNT_POST,
     PCLT = C.FT_SFNT_PCLT,
     MAX = C.FT_SFNT_MAX,
+    _,
 
     pub const to_c = c_enum_conversions(SfntTag, C.FT_Sfnt_Tag).to_c;
     pub const from_c = c_enum_conversions(SfntTag, C.FT_Sfnt_Tag).from_c;
@@ -476,6 +502,7 @@ pub const PropertyType = enum(c_uint) {
     ATOM = C.BDF_PROPERTY_TYPE_ATOM,
     INTEGER = C.BDF_PROPERTY_TYPE_INTEGER,
     CARDINAL = C.BDF_PROPERTY_TYPE_CARDINAL,
+    _,
 
     pub const to_c = c_enum_conversions(PropertyType, C.BDF_PropertyType).to_c;
     pub const from_c = c_enum_conversions(PropertyType, C.BDF_PropertyType).from_c;
@@ -497,6 +524,7 @@ pub const PaintFormat = enum(c_uint) {
     COMPOSITE = C.FT_COLR_PAINTFORMAT_COMPOSITE,
     MAX = C.FT_COLR_PAINT_FORMAT_MAX,
     UNSUPPORTED = C.FT_COLR_PAINTFORMAT_UNSUPPORTED,
+    _,
 
     pub const to_c = c_enum_conversions(PaintFormat, C.FT_PaintFormat).to_c;
     pub const from_c = c_enum_conversions(PaintFormat, C.FT_PaintFormat).from_c;
@@ -506,6 +534,7 @@ pub const PaintExtend = enum(c_uint) {
     PAD = C.FT_COLR_PAINT_EXTEND_PAD,
     REPEAT = C.FT_COLR_PAINT_EXTEND_REPEAT,
     REFLECT = C.FT_COLR_PAINT_EXTEND_REFLECT,
+    _,
 
     pub const to_c = c_enum_conversions(PaintExtend, C.FT_PaintExtend).to_c;
     pub const from_c = c_enum_conversions(PaintExtend, C.FT_PaintExtend).from_c;
@@ -541,6 +570,7 @@ pub const CompositeMode = enum(c_uint) {
     HSL_COLOR = C.FT_COLR_COMPOSITE_HSL_COLOR,
     HSL_LUMINOSITY = C.FT_COLR_COMPOSITE_HSL_LUMINOSITY,
     MAX = C.FT_COLR_COMPOSITE_MAX,
+    _,
 
     pub const to_c = c_enum_conversions(CompositeMode, C.FT_Composite_Mode).to_c;
     pub const from_c = c_enum_conversions(CompositeMode, C.FT_Composite_Mode).from_c;
@@ -550,6 +580,7 @@ pub const ColorRootTransform = enum(c_uint) {
     INCLUDE_ROOT_TRANSFORM = C.FT_COLOR_INCLUDE_ROOT_TRANSFORM,
     NO_ROOT_TRANSFORM = C.FT_COLOR_NO_ROOT_TRANSFORM,
     ROOT_TRANSFORM_MAX = C.FT_COLOR_ROOT_TRANSFORM_MAX,
+    _,
 
     pub const to_c = c_enum_conversions(ColorRootTransform, C.FT_Color_Root_Transform).to_c;
     pub const from_c = c_enum_conversions(ColorRootTransform, C.FT_Color_Root_Transform).from_c;
@@ -564,9 +595,13 @@ pub const CurveTag = enum(u8) {
     TOUCH_Y = C.FT_CURVE_TAG_TOUCH_Y,
     TOUCH_BOTH = C.FT_CURVE_TAG_TOUCH_BOTH,
     _,
+
+    pub fn from_flags(flag: u8) CurveTag {
+        return @fromBackingInt(@intCast(if (flag & 1 != 0) 1 else flag & 3));
+    }
 };
 
-pub const OutlineFlags = Flags(enum(c_uint) {
+pub const OutlineFlags = SimpleFlags(c_int, enum(c_int) {
     NONE = C.FT_OUTLINE_NONE,
     OWNER = C.FT_OUTLINE_OWNER,
     EVEN_ODD_FILL = C.FT_OUTLINE_EVEN_ODD_FILL,
@@ -577,17 +612,19 @@ pub const OutlineFlags = Flags(enum(c_uint) {
     OVERLAP = C.FT_OUTLINE_OVERLAP,
     HIGH_PRECISION = C.FT_OUTLINE_HIGH_PRECISION,
     SINGLE_PASS = C.FT_OUTLINE_SINGLE_PASS,
-}, enum(c_uint) { NONE = 0 });
+    _,
+});
 
-pub const RasterFlags = Flags(enum(c_uint) {
+pub const RasterFlags = SimpleFlags(c_int, enum(c_int) {
     DEFAULT = C.FT_RASTER_FLAG_DEFAULT,
     AA = C.FT_RASTER_FLAG_AA,
     DIRECT = C.FT_RASTER_FLAG_DIRECT,
     CLIP = C.FT_RASTER_FLAG_CLIP,
     SDF = C.FT_RASTER_FLAG_SDF,
-}, enum(c_uint) { NONE = 0 });
+    _,
+});
 
-pub const FaceFlags = Flags(enum(c_ulong) {
+pub const FaceFlags = SimpleFlags(c_ulong, enum(c_ulong) {
     SCALABLE = C.FT_FACE_FLAG_SCALABLE,
     FIXED_SIZES = C.FT_FACE_FLAG_FIXED_SIZES,
     FIXED_WIDTH = C.FT_FACE_FLAG_FIXED_WIDTH,
@@ -607,22 +644,25 @@ pub const FaceFlags = Flags(enum(c_ulong) {
     SVG = C.FT_FACE_FLAG_SVG,
     SBIX = C.FT_FACE_FLAG_SBIX,
     SBIX_OVERLAY = C.FT_FACE_FLAG_SBIX_OVERLAY,
-}, enum(c_ulong) { NONE = 0 });
+    _,
+});
 
-pub const StyleFlags = Flags(enum(c_ulong) {
+pub const StyleFlags = SimpleFlags(c_ulong, enum(c_ulong) {
     ITALIC = C.FT_STYLE_FLAG_ITALIC,
     BOLD = C.FT_STYLE_FLAG_BOLD,
-}, enum(c_ulong) { NONE = 0 });
+    _,
+});
 
-pub const OpenFlags = Flags(enum(c_uint) {
+pub const OpenFlags = SimpleFlags(c_uint, enum(c_uint) {
     MEMORY = C.FT_OPEN_MEMORY,
     STREAM = C.FT_OPEN_STREAM,
     PATHNAME = C.FT_OPEN_PATHNAME,
     DRIVER = C.FT_OPEN_DRIVER,
     PARAMS = C.FT_OPEN_PARAMS,
-}, enum(c_uint) { NONE = 0 });
+    _,
+});
 
-pub const LoadFlags = Flags(enum(c_uint) {
+pub const LoadFlags = SimpleFlags(c_int, enum(c_int) {
     DEFAULT = C.FT_LOAD_DEFAULT,
     NO_SCALE = C.FT_LOAD_NO_SCALE,
     NO_HINTING = C.FT_LOAD_NO_HINTING,
@@ -649,11 +689,12 @@ pub const LoadFlags = Flags(enum(c_uint) {
     TARGET_MONO = C.FT_LOAD_TARGET_MONO,
     TARGET_LCD = C.FT_LOAD_TARGET_LCD,
     TARGET_LCD_V = C.FT_LOAD_TARGET_LCD_V,
+    _,
 
     pub const TARGET_NORMAL = @This().DEFAULT;
-}, enum(c_uint) { NONE = 0 });
+});
 
-pub const SubGlyphFlags = Flags(enum(c_uint) {
+pub const SubGlyphFlags = SimpleFlags(c_uint, enum(c_uint) {
     ARGS_ARE_WORDS = C.FT_SUBGLYPH_FLAG_ARGS_ARE_WORDS,
     ARGS_ARE_XY_VALUES = C.FT_SUBGLYPH_FLAG_ARGS_ARE_XY_VALUES,
     ROUND_XY_TO_GRID = C.FT_SUBGLYPH_FLAG_ROUND_XY_TO_GRID,
@@ -661,23 +702,26 @@ pub const SubGlyphFlags = Flags(enum(c_uint) {
     XY_SCALE = C.FT_SUBGLYPH_FLAG_XY_SCALE,
     MATRIX_2X2 = C.FT_SUBGLYPH_FLAG_2X2,
     USE_MY_METRICS = C.FT_SUBGLYPH_FLAG_USE_MY_METRICS,
-}, enum(c_uint) { NONE = 0 });
+    _,
+});
 
-pub const FSTypeFlags = Flags(enum(c_ushort) {
+pub const FSTypeFlags = SimpleFlags(c_ushort, enum(c_ushort) {
     INSTALLABLE_EMBEDDING = C.FT_FSTYPE_INSTALLABLE_EMBEDDING,
     RESTRICTED_LICENSE_EMBEDDING = C.FT_FSTYPE_RESTRICTED_LICENSE_EMBEDDING,
     PREVIEW_AND_PRINT_EMBEDDING = C.FT_FSTYPE_PREVIEW_AND_PRINT_EMBEDDING,
     EDITABLE_EMBEDDING = C.FT_FSTYPE_EDITABLE_EMBEDDING,
     NO_SUBSETTING = C.FT_FSTYPE_NO_SUBSETTING,
     BITMAP_EMBEDDING_ONLY = C.FT_FSTYPE_BITMAP_EMBEDDING_ONLY,
-}, enum(c_ushort) { NONE = 0 });
+    _,
+});
 
-pub const PaletteFlags = Flags(enum(c_ushort) {
+pub const PaletteFlags = SimpleFlags(c_ushort, enum(c_ushort) {
     FOR_LIGHT_BACKGROUND = C.FT_PALETTE_FOR_LIGHT_BACKGROUND,
     FOR_DARK_BACKGROUND = C.FT_PALETTE_FOR_DARK_BACKGROUND,
-}, enum(c_ushort) { NONE = 0 });
+    _,
+});
 
-pub const ModuleFlags = Flags(enum(c_ulong) {
+pub const ModuleFlags = SimpleFlags(c_ulong, enum(c_ulong) {
     FONT_DRIVER = C.FT_MODULE_FONT_DRIVER,
     RENDERER = C.FT_MODULE_RENDERER,
     HINTER = C.FT_MODULE_HINTER,
@@ -686,9 +730,10 @@ pub const ModuleFlags = Flags(enum(c_ulong) {
     DRIVER_NO_OUTLINES = C.FT_MODULE_DRIVER_NO_OUTLINES,
     DRIVER_HAS_HINTER = C.FT_MODULE_DRIVER_HAS_HINTER,
     DRIVER_HINTS_LIGHTLY = C.FT_MODULE_DRIVER_HINTS_LIGHTLY,
-}, enum(c_ulong) { NONE = 0 });
+    _,
+});
 
-pub const ValidationFlags = Flags(enum(c_uint) {
+pub const ValidationFlags = SimpleFlags(c_uint, enum(c_uint) {
     BASE = C.FT_VALIDATE_BASE,
     GDEF = C.FT_VALIDATE_GDEF,
     GPOS = C.FT_VALIDATE_GPOS,
@@ -696,35 +741,41 @@ pub const ValidationFlags = Flags(enum(c_uint) {
     JSTF = C.FT_VALIDATE_JSTF,
     MATH = C.FT_VALIDATE_MATH,
     OT = C.FT_VALIDATE_OT,
-}, enum(c_uint) { NONE = 0 });
+    _,
+});
 
-pub const VarAxisFlags = Flags(enum(c_uint) {
+pub const VarAxisFlags = SimpleFlags(c_uint, enum(c_uint) {
     HIDDEN = C.FT_VAR_AXIS_FLAG_HIDDEN,
-}, enum(c_uint) { NONE = 0 });
+    _,
+});
 
-pub const Gasp = enum(c_int) {
-    NO_TABLE = C.FT_GASP_NO_TABLE,
+pub const GaspFlags = SimpleFlags(c_int, enum(c_int) {
     DO_GRIDFIT = C.FT_GASP_DO_GRIDFIT,
     DO_GRAY = C.FT_GASP_DO_GRAY,
     SYMMETRIC_GRIDFIT = C.FT_GASP_SYMMETRIC_GRIDFIT,
     SYMMETRIC_SMOOTHING = C.FT_GASP_SYMMETRIC_SMOOTHING,
     _,
-};
+
+    pub const NO_TABLE: c_int = C.FT_GASP_NO_TABLE;
+});
 
 pub const Hinting = enum(c_int) {
     FREETYPE = C.FT_HINTING_FREETYPE,
     ADOBE = C.FT_HINTING_ADOBE,
+    _,
 };
 
 pub const CffHinting = enum(c_int) {
     FREETYPE = C.FT_CFF_HINTING_FREETYPE,
     ADOBE = C.FT_CFF_HINTING_ADOBE,
+    _,
 };
 
 pub const TTInterpreterVersion = enum(c_int) {
     VERSION_35 = C.TT_INTERPRETER_VERSION_35,
     VERSION_38 = C.TT_INTERPRETER_VERSION_38,
     VERSION_40 = C.TT_INTERPRETER_VERSION_40,
+    _,
 };
 
 pub const AutohinterScript = enum(c_int) {
@@ -732,6 +783,7 @@ pub const AutohinterScript = enum(c_int) {
     LATIN = C.FT_AUTOHINTER_SCRIPT_LATIN,
     CJK = C.FT_AUTOHINTER_SCRIPT_CJK,
     INDIC = C.FT_AUTOHINTER_SCRIPT_INDIC,
+    _,
 };
 
 pub const WinFNTID = enum(u8) {
@@ -754,21 +806,24 @@ pub const WinFNTID = enum(u8) {
     CP874 = C.FT_WinFNT_ID_CP874,
     CP1250 = C.FT_WinFNT_ID_CP1250,
     OEM = C.FT_WinFNT_ID_OEM,
+    _,
 };
 
 pub const DebugHook = enum(c_uint) {
     TRUETYPE = C.FT_DEBUG_HOOK_TRUETYPE,
+    _,
 };
 
-pub const ParamTag = enum(UInt32) {
-    IGNORE_TYPOGRAPHIC_FAMILY = make_tag_raw('i', 'g', 'p', 'f'),
-    IGNORE_TYPOGRAPHIC_SUBFAMILY = make_tag_raw('i', 'g', 'p', 's'),
-    INCREMENTAL = make_tag_raw('i', 'n', 'c', 'r'),
-    IGNORE_SBIX = make_tag_raw('i', 's', 'b', 'x'),
-    LCD_FILTER_WEIGHTS = make_tag_raw('l', 'c', 'd', 'f'),
-    RANDOM_SEED = make_tag_raw('s', 'e', 'e', 'd'),
-    STEM_DARKENING = make_tag_raw('d', 'a', 'r', 'k'),
-    UNPATENTED_HINTING = make_tag_raw('u', 'n', 'p', 'a'),
+pub const ParamTag = enum(UintLong) {
+    IGNORE_TYPOGRAPHIC_FAMILY = Tag.raw_from_bytes('i', 'g', 'p', 'f'),
+    IGNORE_TYPOGRAPHIC_SUBFAMILY = Tag.raw_from_bytes('i', 'g', 'p', 's'),
+    INCREMENTAL = Tag.raw_from_bytes('i', 'n', 'c', 'r'),
+    IGNORE_SBIX = Tag.raw_from_bytes('i', 's', 'b', 'x'),
+    LCD_FILTER_WEIGHTS = Tag.raw_from_bytes('l', 'c', 'd', 'f'),
+    RANDOM_SEED = Tag.raw_from_bytes('s', 'e', 'e', 'd'),
+    STEM_DARKENING = Tag.raw_from_bytes('d', 'a', 'r', 'k'),
+    UNPATENTED_HINTING = Tag.raw_from_bytes('u', 'n', 'p', 'a'),
+    _,
 
     pub const IGNORE_PREFERRED_FAMILY = ParamTag.IGNORE_TYPOGRAPHIC_FAMILY;
     pub const IGNORE_PREFERRED_SUBFAMILY = ParamTag.IGNORE_TYPOGRAPHIC_SUBFAMILY;
@@ -888,6 +943,10 @@ pub const Error = enum(c_int) {
 
     pub const to_c = c_enum_conversions(Error, C.FT_Error).to_c;
     pub const from_c = c_enum_conversions(Error, C.FT_Error).from_c;
+
+    pub fn string(self: Error) ?[*:0]const u8 {
+        return @ptrCast(C.FT_Error_String(self.to_c()));
+    }
 };
 
 pub const ModuleError = struct {
@@ -947,6 +1006,8 @@ pub const StreamDesc = extern union {
     pub const from_c = c_non_opaque_conversions(StreamDesc, C.union_FT_StreamDesc_).from_c;
     pub const to_c_ptr = c_non_opaque_conversions(StreamDesc, C.union_FT_StreamDesc_).to_c_ptr;
     pub const from_c_ptr = c_non_opaque_conversions(StreamDesc, C.union_FT_StreamDesc_).from_c_ptr;
+    pub const to_c_ptr_const = c_non_opaque_conversions(StreamDesc, C.union_FT_StreamDesc_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_non_opaque_conversions(StreamDesc, C.union_FT_StreamDesc_).from_c_ptr_const;
 };
 
 pub const Stream = extern struct {
@@ -969,10 +1030,9 @@ pub const Stream = extern struct {
     pub const from_c_ptr_const = c_non_opaque_conversions(Stream, C.struct_FT_StreamRec_).from_c_ptr_const;
 };
 
-pub const Vector = extern struct {
-    x: IntPos,
-    y: IntPos,
+pub const Vector = Root.Vec2.define_vec2_type(IntPos);
 
+pub const VectorUtils = struct {
     pub const to_c = c_non_opaque_conversions(Vector, C.struct_FT_Vector_).to_c;
     pub const from_c = c_non_opaque_conversions(Vector, C.struct_FT_Vector_).from_c;
     pub const to_c_ptr = c_non_opaque_conversions(Vector, C.struct_FT_Vector_).to_c_ptr;
@@ -980,28 +1040,28 @@ pub const Vector = extern struct {
     pub const to_c_ptr_const = c_non_opaque_conversions(Vector, C.struct_FT_Vector_).to_c_ptr_const;
     pub const from_c_ptr_const = c_non_opaque_conversions(Vector, C.struct_FT_Vector_).from_c_ptr_const;
 
-    pub fn transform(self: *Vector, matrix: *const Matrix) void {
-        C.FT_Vector_Transform(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(matrix)));
+    pub fn transform(vec: *Vector, matrix: *const Matrix) void {
+        C.FT_Vector_Transform(@ptrCast(@alignCast(vec)), @ptrCast(@alignCast(matrix)));
     }
 
-    pub fn unit(self: *Vector, angle: Angle) void {
-        C.FT_Vector_Unit(@ptrCast(@alignCast(self)), angle);
+    pub fn unit(vec: *Vector, angle: Angle) void {
+        C.FT_Vector_Unit(@ptrCast(@alignCast(vec)), angle);
     }
 
-    pub fn rotate(self: *Vector, angle: Angle) void {
-        C.FT_Vector_Rotate(@ptrCast(@alignCast(self)), angle);
+    pub fn rotate(vec: *Vector, angle: Angle) void {
+        C.FT_Vector_Rotate(@ptrCast(@alignCast(vec)), angle);
     }
 
-    pub fn length(self: *Vector) IntFixed {
-        return C.FT_Vector_Length(@ptrCast(@alignCast(self)));
+    pub fn fixed_length(vec: *Vector) IntFixed {
+        return C.FT_Vector_Length(@ptrCast(@alignCast(vec)));
     }
 
-    pub fn polarize(self: *Vector, length_param: ?*IntFixed, angle: ?*Angle) void {
-        C.FT_Vector_Polarize(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(length_param)), @ptrCast(@alignCast(angle)));
+    pub fn polarize(vec: *Vector, length_param: ?*IntFixed, angle: ?*Angle) void {
+        C.FT_Vector_Polarize(@ptrCast(@alignCast(vec)), @ptrCast(@alignCast(length_param)), @ptrCast(@alignCast(angle)));
     }
 
-    pub fn from_polar(self: *Vector, length_param: IntFixed, angle: Angle) void {
-        C.FT_Vector_From_Polar(@ptrCast(@alignCast(self)), length_param, angle);
+    pub fn from_polar(vec: *Vector, length_param: IntFixed, angle: Angle) void {
+        C.FT_Vector_From_Polar(@ptrCast(@alignCast(vec)), length_param, angle);
     }
 };
 
@@ -1183,6 +1243,8 @@ pub const Raster = opaque {
     pub const from_c = c_opaque_conversions(Raster, C.struct_FT_RasterRec_).from_c_ptr;
     pub const to_c_ptr = c_opaque_conversions(Raster, C.struct_FT_RasterRec_).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(Raster, C.struct_FT_RasterRec_).from_c_ptr;
+    pub const to_c_ptr_const = c_opaque_conversions(Raster, C.struct_FT_RasterRec_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_opaque_conversions(Raster, C.struct_FT_RasterRec_).from_c_ptr_const;
 };
 
 pub const RasterFuncs = extern struct {
@@ -1201,10 +1263,9 @@ pub const RasterFuncs = extern struct {
     pub const from_c_ptr_const = c_non_opaque_conversions(RasterFuncs, C.struct_FT_Raster_Funcs_).from_c_ptr_const;
 };
 
-pub const UnitVector = extern struct {
-    x: F2Dot14,
-    y: F2Dot14,
+pub const UnitVector = Root.Vec2.define_vec2_type(F2Dot14);
 
+pub const UnitVectorUtils = struct {
     pub const to_c = c_non_opaque_conversions(UnitVector, C.struct_FT_UnitVector_).to_c;
     pub const from_c = c_non_opaque_conversions(UnitVector, C.struct_FT_UnitVector_).from_c;
     pub const to_c_ptr = c_non_opaque_conversions(UnitVector, C.struct_FT_UnitVector_).to_c_ptr;
@@ -1354,6 +1415,8 @@ pub const Library = opaque {
     pub const from_c = c_opaque_conversions(Library, C.struct_FT_LibraryRec_).from_c_ptr;
     pub const to_c_ptr = c_opaque_conversions(Library, C.struct_FT_LibraryRec_).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(Library, C.struct_FT_LibraryRec_).from_c_ptr;
+    pub const to_c_ptr_const = c_opaque_conversions(Library, C.struct_FT_LibraryRec_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_opaque_conversions(Library, C.struct_FT_LibraryRec_).from_c_ptr_const;
 
     pub fn init(alibrary: *?*Library) ErrorInt {
         return C.FT_Init_FreeType(@ptrCast(@alignCast(alibrary)));
@@ -1367,8 +1430,8 @@ pub const Library = opaque {
         return C.FT_New_Face(@ptrCast(@alignCast(self)), @ptrCast(filepathname), face_index, @ptrCast(@alignCast(aface)));
     }
 
-    pub fn new_memory_face(self: *Library, file_base: ?[*]const Byte, file_size: IntLong, face_index: IntLong, aface: *?*Face) ErrorInt {
-        return C.FT_New_Memory_Face(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(file_base)), file_size, face_index, @ptrCast(@alignCast(aface)));
+    pub fn new_memory_face(self: *Library, file_base: []const Byte, face_index: IntLong, aface: *?*Face) ErrorInt {
+        return C.FT_New_Memory_Face(@ptrCast(@alignCast(self)), file_base.ptr, @intCast(file_base.len), face_index, @ptrCast(@alignCast(aface)));
     }
 
     pub fn open_face(self: *Library, args: *const OpenArgs, face_index: IntLong, aface: *?*Face) ErrorInt {
@@ -1392,7 +1455,7 @@ pub const Library = opaque {
     }
 
     pub fn bitmap_blend(self: *Library, source: *const Bitmap, source_offset: Vector, target: *Bitmap, atarget_offset: *Vector, color: Color) ErrorInt {
-        return C.FT_Bitmap_Blend(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(source)), source_offset.to_c(), @ptrCast(@alignCast(target)), @ptrCast(@alignCast(atarget_offset)), ColorUtils.to_c(color));
+        return C.FT_Bitmap_Blend(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(source)), VectorUtils.to_c(source_offset), @ptrCast(@alignCast(target)), @ptrCast(@alignCast(atarget_offset)), ColorUtils.to_c(color));
     }
 
     pub fn bitmap_done(self: *Library, bitmap: *Bitmap) ErrorInt {
@@ -1411,11 +1474,11 @@ pub const Library = opaque {
         return C.FT_Library_SetLcdFilter(@ptrCast(@alignCast(self)), filter.to_c());
     }
 
-    pub fn set_lcd_filter_weights(self: *Library, weights: ?[*]u8) ErrorInt {
-        return C.FT_Library_SetLcdFilterWeights(@ptrCast(@alignCast(self)), @ptrCast(weights));
+    pub fn set_lcd_filter_weights(self: *Library, weights: *const LcdFiveTapFilter) ErrorInt {
+        return C.FT_Library_SetLcdFilterWeights(@ptrCast(@alignCast(self)), weights);
     }
 
-    pub fn set_lcd_geometry(self: *Library, sub: *Vector) ErrorInt {
+    pub fn set_lcd_geometry(self: *Library, sub: *const [3]Vector) ErrorInt {
         return C.FT_Library_SetLcdGeometry(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(sub)));
     }
 
@@ -1483,8 +1546,8 @@ pub const Library = opaque {
         return @ptrCast(C.FT_Get_Renderer(@ptrCast(@alignCast(self)), format.to_c()));
     }
 
-    pub fn set_renderer(self: *Library, renderer: ?*Renderer, num_params: Uint, parameters: *Parameter) ErrorInt {
-        return C.FT_Set_Renderer(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(renderer)), num_params, @ptrCast(@alignCast(parameters)));
+    pub fn set_renderer(self: *Library, renderer: ?*Renderer, parameters: []Parameter) ErrorInt {
+        return C.FT_Set_Renderer(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(renderer)), @intCast(parameters.len), parameters.ptr);
     }
 
     pub fn stroker_new(self: *Library, astroker: *?*Stroker) ErrorInt {
@@ -1497,6 +1560,8 @@ pub const Module = opaque {
     pub const from_c = c_opaque_conversions(Module, C.struct_FT_ModuleRec_).from_c_ptr;
     pub const to_c_ptr = c_opaque_conversions(Module, C.struct_FT_ModuleRec_).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(Module, C.struct_FT_ModuleRec_).from_c_ptr;
+    pub const to_c_ptr_const = c_opaque_conversions(Module, C.struct_FT_ModuleRec_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_opaque_conversions(Module, C.struct_FT_ModuleRec_).from_c_ptr_const;
 };
 
 pub const Driver = opaque {
@@ -1504,6 +1569,8 @@ pub const Driver = opaque {
     pub const from_c = c_opaque_conversions(Driver, C.struct_FT_DriverRec_).from_c_ptr;
     pub const to_c_ptr = c_opaque_conversions(Driver, C.struct_FT_DriverRec_).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(Driver, C.struct_FT_DriverRec_).from_c_ptr;
+    pub const to_c_ptr_const = c_opaque_conversions(Driver, C.struct_FT_DriverRec_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_opaque_conversions(Driver, C.struct_FT_DriverRec_).from_c_ptr_const;
 };
 
 pub const Renderer = opaque {
@@ -1511,6 +1578,8 @@ pub const Renderer = opaque {
     pub const from_c = c_opaque_conversions(Renderer, C.struct_FT_RendererRec_).from_c_ptr;
     pub const to_c_ptr = c_opaque_conversions(Renderer, C.struct_FT_RendererRec_).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(Renderer, C.struct_FT_RendererRec_).from_c_ptr;
+    pub const to_c_ptr_const = c_opaque_conversions(Renderer, C.struct_FT_RendererRec_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_opaque_conversions(Renderer, C.struct_FT_RendererRec_).from_c_ptr_const;
 };
 
 pub const CharMap = extern struct {
@@ -1544,6 +1613,8 @@ pub const SubGlyph = opaque {
     pub const from_c = c_opaque_conversions(SubGlyph, C.struct_FT_SubGlyphRec_).from_c_ptr;
     pub const to_c_ptr = c_opaque_conversions(SubGlyph, C.struct_FT_SubGlyphRec_).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(SubGlyph, C.struct_FT_SubGlyphRec_).from_c_ptr;
+    pub const to_c_ptr_const = c_opaque_conversions(SubGlyph, C.struct_FT_SubGlyphRec_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_opaque_conversions(SubGlyph, C.struct_FT_SubGlyphRec_).from_c_ptr_const;
 };
 
 pub const SlotInternal = opaque {
@@ -1551,6 +1622,8 @@ pub const SlotInternal = opaque {
     pub const from_c = c_opaque_conversions(SlotInternal, C.struct_FT_Slot_InternalRec_).from_c_ptr;
     pub const to_c_ptr = c_opaque_conversions(SlotInternal, C.struct_FT_Slot_InternalRec_).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(SlotInternal, C.struct_FT_Slot_InternalRec_).from_c_ptr;
+    pub const to_c_ptr_const = c_opaque_conversions(SlotInternal, C.struct_FT_Slot_InternalRec_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_opaque_conversions(SlotInternal, C.struct_FT_Slot_InternalRec_).from_c_ptr_const;
 };
 
 pub const GlyphSlot = extern struct {
@@ -1584,7 +1657,7 @@ pub const GlyphSlot = extern struct {
     pub const to_c_ptr_const = c_non_opaque_conversions(GlyphSlot, C.struct_FT_GlyphSlotRec_).to_c_ptr_const;
     pub const from_c_ptr_const = c_non_opaque_conversions(GlyphSlot, C.struct_FT_GlyphSlotRec_).from_c_ptr_const;
 
-    pub fn render_glyph(self: *GlyphSlot, render_mode: RenderMode) ErrorInt {
+    pub fn render(self: *GlyphSlot, render_mode: RenderMode) ErrorInt {
         return C.FT_Render_Glyph(@ptrCast(@alignCast(self)), render_mode.to_c());
     }
 
@@ -1640,6 +1713,8 @@ pub const SizeInternal = opaque {
     pub const from_c = c_opaque_conversions(SizeInternal, C.struct_FT_Size_InternalRec_).from_c_ptr;
     pub const to_c_ptr = c_opaque_conversions(SizeInternal, C.struct_FT_Size_InternalRec_).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(SizeInternal, C.struct_FT_Size_InternalRec_).from_c_ptr;
+    pub const to_c_ptr_const = c_opaque_conversions(SizeInternal, C.struct_FT_Size_InternalRec_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_opaque_conversions(SizeInternal, C.struct_FT_Size_InternalRec_).from_c_ptr_const;
 };
 
 pub const Size = extern struct {
@@ -1659,7 +1734,7 @@ pub const Size = extern struct {
         return C.FT_Done_Size(@ptrCast(@alignCast(self)));
     }
 
-    pub fn activate_size(self: *Size) ErrorInt {
+    pub fn activate(self: *Size) ErrorInt {
         return C.FT_Activate_Size(@ptrCast(@alignCast(self)));
     }
 };
@@ -1669,6 +1744,8 @@ pub const FaceInternal = opaque {
     pub const from_c = c_opaque_conversions(FaceInternal, C.struct_FT_Face_InternalRec_).from_c_ptr;
     pub const to_c_ptr = c_opaque_conversions(FaceInternal, C.struct_FT_Face_InternalRec_).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(FaceInternal, C.struct_FT_Face_InternalRec_).from_c_ptr;
+    pub const to_c_ptr_const = c_opaque_conversions(FaceInternal, C.struct_FT_Face_InternalRec_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_opaque_conversions(FaceInternal, C.struct_FT_Face_InternalRec_).from_c_ptr_const;
 };
 
 pub const Face = extern struct {
@@ -1719,7 +1796,7 @@ pub const Face = extern struct {
         return C.FT_Attach_Stream(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(parameters)));
     }
 
-    pub fn reference_face(self: *Face) ErrorInt {
+    pub fn reference(self: *Face) ErrorInt {
         return C.FT_Reference_Face(@ptrCast(@alignCast(self)));
     }
 
@@ -1744,11 +1821,11 @@ pub const Face = extern struct {
     }
 
     pub fn load_glyph(self: *Face, glyph_index: Uint, load_flags: LoadFlags) ErrorInt {
-        return C.FT_Load_Glyph(@ptrCast(@alignCast(self)), glyph_index, @bitCast(load_flags.raw));
+        return C.FT_Load_Glyph(@ptrCast(@alignCast(self)), glyph_index, load_flags.raw);
     }
 
     pub fn load_char(self: *Face, char_code: UintLong, load_flags: LoadFlags) ErrorInt {
-        return C.FT_Load_Char(@ptrCast(@alignCast(self)), char_code, @bitCast(load_flags.raw));
+        return C.FT_Load_Char(@ptrCast(@alignCast(self)), char_code, load_flags.raw);
     }
 
     pub fn set_transform(self: *Face, matrix: ?*Matrix, delta: ?*Vector) void {
@@ -1787,16 +1864,16 @@ pub const Face = extern struct {
         return C.FT_Get_Next_Char(@ptrCast(@alignCast(self)), char_code, @ptrCast(@alignCast(agindex)));
     }
 
-    pub fn properties(self: *Face, num_properties: Uint, properties_param: *Parameter) ErrorInt {
-        return C.FT_Face_Properties(@ptrCast(@alignCast(self)), num_properties, @ptrCast(@alignCast(properties_param)));
+    pub fn properties(self: *Face, properties_param: []Parameter) ErrorInt {
+        return C.FT_Face_Properties(@ptrCast(@alignCast(self)), @intCast(properties_param.len), properties_param.ptr);
     }
 
     pub fn get_name_index(self: *Face, glyph_name: ?[*:0]const Uint8) Uint {
         return C.FT_Get_Name_Index(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(glyph_name)));
     }
 
-    pub fn get_glyph_name(self: *Face, glyph_index: Uint, buffer: OpqPointer, buffer_max: Uint) ErrorInt {
-        return C.FT_Get_Glyph_Name(@ptrCast(@alignCast(self)), glyph_index, buffer, buffer_max);
+    pub fn get_glyph_name(self: *Face, glyph_index: Uint, buffer: []u8) ErrorInt {
+        return C.FT_Get_Glyph_Name(@ptrCast(@alignCast(self)), glyph_index, buffer.ptr, @intCast(buffer.len));
     }
 
     pub fn get_postscript_name(self: *Face) ?[*:0]const u8 {
@@ -1811,8 +1888,8 @@ pub const Face = extern struct {
         return C.FT_Face_GetCharVariantIndex(@ptrCast(@alignCast(self)), charcode, variant_selector);
     }
 
-    pub fn get_char_variant_is_default(self: *Face, charcode: UintLong, variant_selector: UintLong) Int {
-        return C.FT_Face_GetCharVariantIsDefault(@ptrCast(@alignCast(self)), charcode, variant_selector);
+    pub fn get_char_variant_is_default(self: *Face, charcode: UintLong, variant_selector: UintLong) bool {
+        return C.FT_Face_GetCharVariantIsDefault(@ptrCast(@alignCast(self)), charcode, variant_selector) != 0;
     }
 
     pub fn get_variant_selectors(self: *Face) ?[*]UInt32 {
@@ -1884,7 +1961,7 @@ pub const Face = extern struct {
     }
 
     pub fn get_cid_is_internally_cid_keyed(self: *Face, is_cid: ?*bool) ErrorInt {
-        var c_is_cid: IntBool = 0;
+        var c_is_cid: Byte = 0;
         const err = C.FT_Get_CID_Is_Internally_CID_Keyed(@ptrCast(@alignCast(self)), &c_is_cid);
         if (is_cid) |out| out.* = c_is_cid != 0;
         return err;
@@ -1902,8 +1979,8 @@ pub const Face = extern struct {
         return @ptrCast(C.FT_Get_X11_Font_Format(@ptrCast(@alignCast(self))));
     }
 
-    pub fn get_gasp(self: *Face, ppem: Uint) Gasp {
-        return @fromBackingInt(@intCast(C.FT_Get_Gasp(@ptrCast(@alignCast(self)), ppem)));
+    pub fn get_gasp(self: *Face, ppem: Uint) GaspFlags {
+        return GaspFlags.from_raw(C.FT_Get_Gasp(@ptrCast(@alignCast(self)), ppem));
     }
 
     pub fn get_multi_master(self: *Face, amaster: *MultiMaster) ErrorInt {
@@ -1914,36 +1991,36 @@ pub const Face = extern struct {
         return C.FT_Get_MM_Var(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(amaster)));
     }
 
-    pub fn set_mm_design_coordinates(self: *Face, num_coords: Uint, coords: ?[*]IntLong) ErrorInt {
-        return C.FT_Set_MM_Design_Coordinates(@ptrCast(@alignCast(self)), num_coords, @ptrCast(@alignCast(coords)));
+    pub fn set_mm_design_coordinates(self: *Face, coords: []const IntLong) ErrorInt {
+        return C.FT_Set_MM_Design_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr);
     }
 
-    pub fn set_var_design_coordinates(self: *Face, num_coords: Uint, coords: ?[*]IntFixed) ErrorInt {
-        return C.FT_Set_Var_Design_Coordinates(@ptrCast(@alignCast(self)), num_coords, @ptrCast(@alignCast(coords)));
+    pub fn set_var_design_coordinates(self: *Face, coords: []const IntFixed) ErrorInt {
+        return C.FT_Set_Var_Design_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr);
     }
 
-    pub fn get_var_design_coordinates(self: *Face, num_coords: Uint, coords: ?[*]IntFixed) ErrorInt {
-        return C.FT_Get_Var_Design_Coordinates(@ptrCast(@alignCast(self)), num_coords, @ptrCast(@alignCast(coords)));
+    pub fn get_var_design_coordinates(self: *Face, coords: []IntFixed) ErrorInt {
+        return C.FT_Get_Var_Design_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr);
     }
 
-    pub fn set_mm_blend_coordinates(self: *Face, num_coords: Uint, coords: ?[*]IntFixed) ErrorInt {
-        return C.FT_Set_MM_Blend_Coordinates(@ptrCast(@alignCast(self)), num_coords, @ptrCast(@alignCast(coords)));
+    pub fn set_mm_blend_coordinates(self: *Face, coords: []const IntFixed) ErrorInt {
+        return C.FT_Set_MM_Blend_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr);
     }
 
-    pub fn get_mm_blend_coordinates(self: *Face, num_coords: Uint, coords: ?[*]IntFixed) ErrorInt {
-        return C.FT_Get_MM_Blend_Coordinates(@ptrCast(@alignCast(self)), num_coords, @ptrCast(@alignCast(coords)));
+    pub fn get_mm_blend_coordinates(self: *Face, coords: []IntFixed) ErrorInt {
+        return C.FT_Get_MM_Blend_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr);
     }
 
-    pub fn set_var_blend_coordinates(self: *Face, num_coords: Uint, coords: ?[*]IntFixed) ErrorInt {
-        return C.FT_Set_Var_Blend_Coordinates(@ptrCast(@alignCast(self)), num_coords, @ptrCast(@alignCast(coords)));
+    pub fn set_var_blend_coordinates(self: *Face, coords: []const IntFixed) ErrorInt {
+        return C.FT_Set_Var_Blend_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr);
     }
 
-    pub fn get_var_blend_coordinates(self: *Face, num_coords: Uint, coords: ?[*]IntFixed) ErrorInt {
-        return C.FT_Get_Var_Blend_Coordinates(@ptrCast(@alignCast(self)), num_coords, @ptrCast(@alignCast(coords)));
+    pub fn get_var_blend_coordinates(self: *Face, coords: []IntFixed) ErrorInt {
+        return C.FT_Get_Var_Blend_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr);
     }
 
-    pub fn set_mm_weight_vector(self: *Face, len: Uint, weightvector: ?[*]IntFixed) ErrorInt {
-        return C.FT_Set_MM_WeightVector(@ptrCast(@alignCast(self)), len, @ptrCast(@alignCast(weightvector)));
+    pub fn set_mm_weight_vector(self: *Face, weightvector: []const IntFixed) ErrorInt {
+        return C.FT_Set_MM_WeightVector(@ptrCast(@alignCast(self)), @intCast(weightvector.len), weightvector.ptr);
     }
 
     pub fn get_mm_weight_vector(self: *Face, len: ?*Uint, weightvector: ?[*]IntFixed) ErrorInt {
@@ -2012,7 +2089,7 @@ pub const Face = extern struct {
 };
 
 pub const Parameter = extern struct {
-    tag: UintLong,
+    tag: ParamTag,
     data: OpqPointer,
 
     pub const to_c = c_non_opaque_conversions(Parameter, C.struct_FT_Parameter_).to_c;
@@ -2059,6 +2136,13 @@ pub const BDFPropertyUnion = extern union {
     atom: ?[*:0]const u8,
     integer: Int32,
     cardinal: UInt32,
+
+    pub const to_c = c_non_opaque_conversions(BDFPropertyUnion, C.union_unnamed_7).to_c;
+    pub const from_c = c_non_opaque_conversions(BDFPropertyUnion, C.union_unnamed_7).from_c;
+    pub const to_c_ptr = c_non_opaque_conversions(BDFPropertyUnion, C.union_unnamed_7).to_c_ptr;
+    pub const from_c_ptr = c_non_opaque_conversions(BDFPropertyUnion, C.union_unnamed_7).from_c_ptr;
+    pub const to_c_ptr_const = c_non_opaque_conversions(BDFPropertyUnion, C.union_unnamed_7).to_c_ptr_const;
+    pub const from_c_ptr_const = c_non_opaque_conversions(BDFPropertyUnion, C.union_unnamed_7).from_c_ptr_const;
 };
 
 pub const BDFProperty = extern struct {
@@ -2073,8 +2157,10 @@ pub const BDFProperty = extern struct {
     pub const from_c_ptr_const = c_non_opaque_conversions(BDFProperty, C.struct_BDF_PropertyRec_).from_c_ptr_const;
 };
 
-/// FreeType stores colors as BGRA bytes, which matches the library color layout.
-pub const Color = Root.Color.define_color_type(Byte, .BGRA);
+/// FreeType stores colors as blue, green, red, alpha bytes. That byte order is
+/// expressed as `.ARGB` here because `define_color_type` names layouts by their
+/// equivalent packed-integer order.
+pub const Color = Root.Color.define_color_type(Byte, .ARGB);
 
 pub const ColorUtils = struct {
     pub const to_c = c_non_opaque_conversions(Color, C.struct_FT_Color_).to_c;
@@ -2371,6 +2457,13 @@ pub const ColrPaintU = extern union {
     skew: PaintSkew,
     composite: PaintComposite,
     colr_glyph: PaintColrGlyph,
+
+    pub const to_c = c_non_opaque_conversions(ColrPaintU, C.union_unnamed_8).to_c;
+    pub const from_c = c_non_opaque_conversions(ColrPaintU, C.union_unnamed_8).from_c;
+    pub const to_c_ptr = c_non_opaque_conversions(ColrPaintU, C.union_unnamed_8).to_c_ptr;
+    pub const from_c_ptr = c_non_opaque_conversions(ColrPaintU, C.union_unnamed_8).from_c_ptr;
+    pub const to_c_ptr_const = c_non_opaque_conversions(ColrPaintU, C.union_unnamed_8).to_c_ptr_const;
+    pub const from_c_ptr_const = c_non_opaque_conversions(ColrPaintU, C.union_unnamed_8).from_c_ptr_const;
 };
 
 pub const ColrPaint = extern struct {
@@ -2510,6 +2603,8 @@ pub const Manager = opaque {
     pub const from_c = c_opaque_conversions(Manager, C.struct_FTC_ManagerRec_).from_c_ptr;
     pub const to_c_ptr = c_opaque_conversions(Manager, C.struct_FTC_ManagerRec_).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(Manager, C.struct_FTC_ManagerRec_).from_c_ptr;
+    pub const to_c_ptr_const = c_opaque_conversions(Manager, C.struct_FTC_ManagerRec_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_opaque_conversions(Manager, C.struct_FTC_ManagerRec_).from_c_ptr_const;
 
     pub fn reset(self: *Manager) void {
         C.FTC_Manager_Reset(@ptrCast(@alignCast(self)));
@@ -2549,6 +2644,8 @@ pub const Node = opaque {
     pub const from_c = c_opaque_conversions(Node, C.struct_FTC_NodeRec_).from_c_ptr;
     pub const to_c_ptr = c_opaque_conversions(Node, C.struct_FTC_NodeRec_).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(Node, C.struct_FTC_NodeRec_).from_c_ptr;
+    pub const to_c_ptr_const = c_opaque_conversions(Node, C.struct_FTC_NodeRec_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_opaque_conversions(Node, C.struct_FTC_NodeRec_).from_c_ptr_const;
 
     pub fn unref(self: *Node, manager: ?*Manager) void {
         C.FTC_Node_Unref(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(manager)));
@@ -2576,6 +2673,8 @@ pub const CMapCache = opaque {
     pub const from_c = c_opaque_conversions(CMapCache, C.struct_FTC_CMapCacheRec_).from_c_ptr;
     pub const to_c_ptr = c_opaque_conversions(CMapCache, C.struct_FTC_CMapCacheRec_).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(CMapCache, C.struct_FTC_CMapCacheRec_).from_c_ptr;
+    pub const to_c_ptr_const = c_opaque_conversions(CMapCache, C.struct_FTC_CMapCacheRec_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_opaque_conversions(CMapCache, C.struct_FTC_CMapCacheRec_).from_c_ptr_const;
 
     pub fn lookup(self: *CMapCache, face_id: FaceID, cmap_index: Int, char_code: UInt32) Uint {
         return C.FTC_CMapCache_Lookup(@ptrCast(@alignCast(self)), face_id, cmap_index, char_code);
@@ -2601,6 +2700,8 @@ pub const ImageCache = opaque {
     pub const from_c = c_opaque_conversions(ImageCache, C.struct_FTC_ImageCacheRec_).from_c_ptr;
     pub const to_c_ptr = c_opaque_conversions(ImageCache, C.struct_FTC_ImageCacheRec_).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(ImageCache, C.struct_FTC_ImageCacheRec_).from_c_ptr;
+    pub const to_c_ptr_const = c_opaque_conversions(ImageCache, C.struct_FTC_ImageCacheRec_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_opaque_conversions(ImageCache, C.struct_FTC_ImageCacheRec_).from_c_ptr_const;
 
     pub fn lookup(self: *ImageCache, image_type: *ImageType, gindex: Uint, aglyph: *?*Glyph, anode: *?*Node) ErrorInt {
         return C.FTC_ImageCache_Lookup(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(image_type)), gindex, @ptrCast(@alignCast(aglyph)), @ptrCast(@alignCast(anode)));
@@ -2636,6 +2737,8 @@ pub const SBitCache = opaque {
     pub const from_c = c_opaque_conversions(SBitCache, C.struct_FTC_SBitCacheRec_).from_c_ptr;
     pub const to_c_ptr = c_opaque_conversions(SBitCache, C.struct_FTC_SBitCacheRec_).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(SBitCache, C.struct_FTC_SBitCacheRec_).from_c_ptr;
+    pub const to_c_ptr_const = c_opaque_conversions(SBitCache, C.struct_FTC_SBitCacheRec_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_opaque_conversions(SBitCache, C.struct_FTC_SBitCacheRec_).from_c_ptr_const;
 
     pub fn lookup(self: *SBitCache, image_type: *ImageType, gindex: Uint, sbit: *?*SBit, anode: *?*Node) ErrorInt {
         return C.FTC_SBitCache_Lookup(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(image_type)), gindex, @ptrCast(@alignCast(sbit)), @ptrCast(@alignCast(anode)));
@@ -2813,6 +2916,8 @@ pub const Stroker = opaque {
     pub const from_c = c_opaque_conversions(Stroker, C.struct_FT_StrokerRec_).from_c_ptr;
     pub const to_c_ptr = c_opaque_conversions(Stroker, C.struct_FT_StrokerRec_).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(Stroker, C.struct_FT_StrokerRec_).from_c_ptr;
+    pub const to_c_ptr_const = c_opaque_conversions(Stroker, C.struct_FT_StrokerRec_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_opaque_conversions(Stroker, C.struct_FT_StrokerRec_).from_c_ptr_const;
 
     pub fn set(self: *Stroker, radius: IntFixed, line_cap: StrokerLineCap, line_join: StrokerLineJoin, miter_limit: IntFixed) void {
         C.FT_Stroker_Set(@ptrCast(@alignCast(self)), radius, line_cap.to_c(), line_join.to_c(), miter_limit);
@@ -3107,6 +3212,7 @@ pub const WinFNTHeader = extern struct {
 // -----------------------------------------------------------------------------
 // Type aliases and callbacks
 // -----------------------------------------------------------------------------
+
 pub const AllocFunc = ?*const fn (memory: *Memory, size: c_long) callconv(.c) ?*anyopaque;
 pub const FreeFunc = ?*const fn (memory: *Memory, block: ?*anyopaque) callconv(.c) void;
 pub const ReallocFunc = ?*const fn (memory: *Memory, cur_size: c_long, new_size: c_long, block: ?*anyopaque) callconv(.c) ?*anyopaque;
@@ -3145,29 +3251,15 @@ pub const RendererSetModeFunc = ?*const fn (renderer: ?*Renderer, mode_tag: Uint
 // -----------------------------------------------------------------------------
 // Helpers and numeric constants
 // -----------------------------------------------------------------------------
-pub inline fn make_tag_raw(a: u8, b: u8, c: u8, d: u8) UInt32 {
-    return (@as(UInt32, a) << 24) | (@as(UInt32, b) << 16) | (@as(UInt32, c) << 8) | @as(UInt32, d);
-}
+pub const Load = struct {
+    pub inline fn target(mode: RenderMode) LoadFlags {
+        return LoadFlags{ .raw = @as(c_int, @intCast(mode.to_c() & 15)) << 16 };
+    }
 
-pub inline fn make_tag(a: u8, b: u8, c: u8, d: u8) Tag {
-    return Tag.new(make_tag_raw(a, b, c, d));
-}
-
-pub inline fn load_target(mode: RenderMode) LoadFlags {
-    return LoadFlags{ .raw = @as(c_uint, @intCast(mode.to_c() & 15)) << 16 };
-}
-
-pub inline fn load_target_mode(flags: LoadFlags) RenderMode {
-    return @fromBackingInt(@intCast((flags.raw >> 16) & 15));
-}
-
-pub inline fn curve_tag(flag: u8) CurveTag {
-    return @fromBackingInt(@intCast(if (flag & 1 != 0) 1 else flag & 3));
-}
-
-pub inline fn to_bool(x: anytype) bool {
-    return x != 0;
-}
+    pub inline fn target_mode(flags: LoadFlags) RenderMode {
+        return @fromBackingInt(@intCast((@as(c_uint, @bitCast(flags.raw)) >> 16) & 15));
+    }
+};
 
 pub const Limits = struct {
     pub const RENDER_POOL_SIZE: c_long = 16384;
@@ -3194,56 +3286,56 @@ pub const Limits = struct {
 // -----------------------------------------------------------------------------
 // Free functions
 // -----------------------------------------------------------------------------
-pub fn error_string(error_code: ErrorInt) ?[*:0]const u8 {
-    return @ptrCast(C.FT_Error_String(error_code));
-}
+pub const Fixed = struct {
+    pub fn mul_div(a: IntLong, b: IntLong, c: IntLong) IntLong {
+        return C.FT_MulDiv(a, b, c);
+    }
 
-pub fn mul_div(a: IntLong, b: IntLong, c: IntLong) IntLong {
-    return C.FT_MulDiv(a, b, c);
-}
+    pub fn mul_fix(a: IntLong, b: IntLong) IntLong {
+        return C.FT_MulFix(a, b);
+    }
 
-pub fn mul_fix(a: IntLong, b: IntLong) IntLong {
-    return C.FT_MulFix(a, b);
-}
+    pub fn div_fix(a: IntLong, b: IntLong) IntLong {
+        return C.FT_DivFix(a, b);
+    }
 
-pub fn div_fix(a: IntLong, b: IntLong) IntLong {
-    return C.FT_DivFix(a, b);
-}
+    pub fn round(a: IntFixed) IntFixed {
+        return C.FT_RoundFix(a);
+    }
 
-pub fn round_fix(a: IntFixed) IntFixed {
-    return C.FT_RoundFix(a);
-}
+    pub fn ceil(a: IntFixed) IntFixed {
+        return C.FT_CeilFix(a);
+    }
 
-pub fn ceil_fix(a: IntFixed) IntFixed {
-    return C.FT_CeilFix(a);
-}
+    pub fn floor(a: IntFixed) IntFixed {
+        return C.FT_FloorFix(a);
+    }
+};
 
-pub fn floor_fix(a: IntFixed) IntFixed {
-    return C.FT_FloorFix(a);
-}
+pub const Trigonometry = struct {
+    pub fn sin(angle: Angle) IntFixed {
+        return C.FT_Sin(angle);
+    }
 
-pub fn sin(angle: Angle) IntFixed {
-    return C.FT_Sin(angle);
-}
+    pub fn cos(angle: Angle) IntFixed {
+        return C.FT_Cos(angle);
+    }
 
-pub fn cos(angle: Angle) IntFixed {
-    return C.FT_Cos(angle);
-}
+    pub fn tan(angle: Angle) IntFixed {
+        return C.FT_Tan(angle);
+    }
 
-pub fn tan(angle: Angle) IntFixed {
-    return C.FT_Tan(angle);
-}
+    pub fn atan2(x: IntFixed, y: IntFixed) Angle {
+        return C.FT_Atan2(x, y);
+    }
 
-pub fn atan_2(x: IntFixed, y: IntFixed) Angle {
-    return C.FT_Atan2(x, y);
-}
-
-pub fn angle_diff(angle_1: Angle, angle_2: Angle) Angle {
-    return C.FT_Angle_Diff(angle_1, angle_2);
-}
+    pub fn angle_diff(angle_1: Angle, angle_2: Angle) Angle {
+        return C.FT_Angle_Diff(angle_1, angle_2);
+    }
+};
 
 test "FreeType enum fields are valid" {
-    const enum_types = .{ PixelMode, GlyphFormat, Encoding, SizeRequestType, RenderMode, KerningMode, GlyphBBoxMode, LcdFilter, TrueTypeEngineType, Orientation, StrokerLineJoin, StrokerLineCap, StrokerBorder, SfntTag, PropertyType, PaintFormat, PaintExtend, CompositeMode, ColorRootTransform, CurveTag, Gasp, Hinting, CffHinting, TTInterpreterVersion, AutohinterScript, WinFNTID, DebugHook, ParamTag, Error };
+    const enum_types = .{ PixelMode, GlyphFormat, Encoding, SizeRequestType, RenderMode, KerningMode, GlyphBBoxMode, LcdFilter, TrueTypeEngineType, Orientation, StrokerLineJoin, StrokerLineCap, StrokerBorder, SfntTag, PropertyType, PaintFormat, PaintExtend, CompositeMode, ColorRootTransform, CurveTag, Hinting, CffHinting, TTInterpreterVersion, AutohinterScript, WinFNTID, DebugHook, ParamTag, Error };
     inline for (enum_types) |E| {
         inline for (@typeInfo(E).@"enum".field_names) |field_name| {
             _ = @backingInt(@field(E, field_name));
@@ -3252,12 +3344,29 @@ test "FreeType enum fields are valid" {
 }
 
 test "FreeType flag values" {
-    try std.testing.expectEqual(@as(c_uint, 0), @backingInt(LoadFlags.Flag.DEFAULT));
-    try std.testing.expectEqual(@as(c_uint, 0), @backingInt(LoadFlags.Flag.TARGET_NORMAL));
-    try std.testing.expectEqual(@as(c_uint, 0x10000), @backingInt(LoadFlags.Flag.TARGET_LIGHT));
-    try std.testing.expectEqual(@as(c_uint, 0x20000), @backingInt(LoadFlags.Flag.TARGET_MONO));
-    try std.testing.expectEqual(@as(c_uint, 0x30000), @backingInt(LoadFlags.Flag.TARGET_LCD));
-    try std.testing.expectEqual(@as(c_uint, 0x40000), @backingInt(LoadFlags.Flag.TARGET_LCD_V));
+    try std.testing.expectEqual(@as(c_int, 0), @backingInt(LoadFlags.ENUM.DEFAULT));
+    try std.testing.expectEqual(@as(c_int, 0), @backingInt(LoadFlags.ENUM.TARGET_NORMAL));
+    try std.testing.expectEqual(@as(c_int, 0x10000), @backingInt(LoadFlags.ENUM.TARGET_LIGHT));
+    try std.testing.expectEqual(@as(c_int, 0x20000), @backingInt(LoadFlags.ENUM.TARGET_MONO));
+    try std.testing.expectEqual(@as(c_int, 0x30000), @backingInt(LoadFlags.ENUM.TARGET_LCD));
+    try std.testing.expectEqual(@as(c_int, 0x40000), @backingInt(LoadFlags.ENUM.TARGET_LCD_V));
+    try std.testing.expectEqual(@as(c_int, 0x10000), Load.target(.LIGHT).raw);
+    try std.testing.expectEqual(RenderMode.LIGHT, Load.target_mode(Load.target(.LIGHT)));
+}
+
+test "FreeType color layout" {
+    const c_color: C.struct_FT_Color_ = .{ .blue = 1, .green = 2, .red = 3, .alpha = 4 };
+    const color = ColorUtils.from_c(c_color);
+    try std.testing.expectEqual(@as(Byte, 1), color.get(.B));
+    try std.testing.expectEqual(@as(Byte, 2), color.get(.G));
+    try std.testing.expectEqual(@as(Byte, 3), color.get(.R));
+    try std.testing.expectEqual(@as(Byte, 4), color.get(.A));
+
+    const round_trip = ColorUtils.to_c(color);
+    try std.testing.expectEqual(c_color.blue, round_trip.blue);
+    try std.testing.expectEqual(c_color.green, round_trip.green);
+    try std.testing.expectEqual(c_color.red, round_trip.red);
+    try std.testing.expectEqual(c_color.alpha, round_trip.alpha);
 }
 
 test "FreeType wrappers" {
