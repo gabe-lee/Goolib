@@ -118,6 +118,7 @@ pub const ResolverFuncs = union(AllowedLocalType) {
         RESOLVE: *const fn (local: u8) usize,
         INCREMENT: *const fn (local: u8, byte_offset: usize) u8,
         DECREMENT: *const fn (local: u8, byte_offset: usize) u8,
+        REVERSE: ?*const fn (addr: usize) u8 = null,
     },
     U16: struct {
         HAS_NULL_VALUE: bool = true,
@@ -125,6 +126,7 @@ pub const ResolverFuncs = union(AllowedLocalType) {
         RESOLVE: *const fn (local: u16) usize,
         INCREMENT: *const fn (local: u16, byte_offset: usize) u16,
         DECREMENT: *const fn (local: u16, byte_offset: usize) u16,
+        REVERSE: ?*const fn (addr: usize) u16 = null,
     },
     U32: struct {
         HAS_NULL_VALUE: bool = true,
@@ -132,6 +134,7 @@ pub const ResolverFuncs = union(AllowedLocalType) {
         RESOLVE: *const fn (local: u32) usize,
         INCREMENT: *const fn (local: u32, byte_offset: usize) u32,
         DECREMENT: *const fn (local: u32, byte_offset: usize) u32,
+        REVERSE: ?*const fn (addr: usize) u32 = null,
     },
     U64: struct {
         HAS_NULL_VALUE: bool = true,
@@ -139,6 +142,7 @@ pub const ResolverFuncs = union(AllowedLocalType) {
         RESOLVE: *const fn (local: u64) usize,
         INCREMENT: *const fn (local: u64, byte_offset: usize) u64,
         DECREMENT: *const fn (local: u64, byte_offset: usize) u64,
+        REVERSE: ?*const fn (addr: usize) u64 = null,
     },
     USIZE: struct {
         HAS_NULL_VALUE: bool = true,
@@ -146,6 +150,7 @@ pub const ResolverFuncs = union(AllowedLocalType) {
         RESOLVE: *const fn (local: usize) usize,
         INCREMENT: *const fn (local: usize, byte_offset: usize) usize,
         DECREMENT: *const fn (local: usize, byte_offset: usize) usize,
+        REVERSE: ?*const fn (addr: usize) usize = null,
     },
 };
 
@@ -205,6 +210,16 @@ pub const StaticAddressResolver = struct {
             .U32 => |F| F.HAS_NULL_VALUE,
             .U64 => |F| F.HAS_NULL_VALUE,
             .USIZE => |F| F.HAS_NULL_VALUE,
+        };
+    }
+
+    pub inline fn CAN_BE_REVERSED(comptime self: StaticAddressResolver) bool {
+        return switch (comptime self.FUNCS) {
+            .U8 => |F| F.REVERSE != null,
+            .U16 => |F| F.REVERSE != null,
+            .U32 => |F| F.REVERSE != null,
+            .U64 => |F| F.REVERSE != null,
+            .USIZE => |F| F.REVERSE != null,
         };
     }
 };
@@ -568,6 +583,42 @@ pub fn PtrDefault(comptime ALLOW_ZERO: AllowZero, comptime NULLABILITY: Nullabil
     };
 }
 
+fn raw_addr_resolve_reverse(addr: usize) usize {
+    return addr;
+}
+fn raw_addr_incr(addr: usize, offset: usize) usize {
+    return addr + offset;
+}
+fn raw_addr_decr(addr: usize, offset: usize) usize {
+    return addr - offset;
+}
+
+const RESOLVER_RAW_ADDR_NO_ALLOWZERO = StaticAddressResolver{
+    .FUNCS = .{ .USIZE = .{
+        .INCREMENT = &raw_addr_incr,
+        .DECREMENT = &raw_addr_decr,
+        .RESOLVE = &raw_addr_resolve_reverse,
+        .REVERSE = &raw_addr_resolve_reverse,
+        .HAS_NULL_VALUE = true,
+        .NULL_VALUE = 0,
+    } },
+    .ADDRESS_GRANULARITY = ._1,
+    .ASSERT_CONTIGUOUS_RANGE = false,
+};
+
+const RESOLVER_RAW_ADDR_ALLOWZERO = StaticAddressResolver{
+    .FUNCS = .{ .USIZE = .{
+        .INCREMENT = &raw_addr_incr,
+        .DECREMENT = &raw_addr_decr,
+        .RESOLVE = &raw_addr_resolve_reverse,
+        .REVERSE = &raw_addr_resolve_reverse,
+        .HAS_NULL_VALUE = false,
+        .NULL_VALUE = 0,
+    } },
+    .ADDRESS_GRANULARITY = ._1,
+    .ASSERT_CONTIGUOUS_RANGE = false,
+};
+
 pub const PointerSource = union(PointerSourceKind) {
     NATIVE: void,
     STATIC_RESOLVER: StaticAddressResolver,
@@ -577,6 +628,12 @@ pub const PointerSource = union(PointerSourceKind) {
     }
     pub fn static_address_resolver(comptime resolver: StaticAddressResolver) PointerSource {
         return PointerSource{ .STATIC_RESOLVER = resolver };
+    }
+    pub fn native_raw_addresses() PointerSource {
+        return PointerSource{ .STATIC_RESOLVER = RESOLVER_RAW_ADDR_NO_ALLOWZERO };
+    }
+    pub fn native_raw_addresses_allowzero() PointerSource {
+        return PointerSource{ .STATIC_RESOLVER = RESOLVER_RAW_ADDR_ALLOWZERO };
     }
     pub fn InternalPtr(comptime self: PointerSource, comptime PTR_DEF: MakePtrDefNoSize) type {
         return switch (comptime self) {
@@ -626,6 +683,36 @@ pub const PointerSource = union(PointerSourceKind) {
                 .U32 => |F| F.RESOLVE,
                 .U64 => |F| F.RESOLVE,
                 .USIZE => |F| F.RESOLVE,
+            },
+        };
+    }
+    pub fn ReverserFn(comptime self: PointerSource) type {
+        return switch (comptime self) {
+            .NATIVE => void,
+            .STATIC_RESOLVER => |RES| get: {
+                if (comptime !RES.CAN_BE_REVERSED()) break :get void;
+                break :get switch (comptime RES.FUNCS) {
+                    .U8 => *const fn (usize) u8,
+                    .U16 => *const fn (usize) u16,
+                    .U32 => *const fn (usize) u32,
+                    .U64 => *const fn (usize) u64,
+                    .USIZE => *const fn (usize) usize,
+                };
+            },
+        };
+    }
+    pub fn ReverserFnInit(comptime self: PointerSource) self.ReverserFn() {
+        return switch (comptime self) {
+            .NATIVE => {},
+            .STATIC_RESOLVER => |RES| get: {
+                if (comptime !RES.CAN_BE_REVERSED()) break :get {};
+                break :get switch (comptime RES.FUNCS) {
+                    .U8 => |F| F.REVERSE.?,
+                    .U16 => |F| F.REVERSE.?,
+                    .U32 => |F| F.REVERSE.?,
+                    .U64 => |F| F.REVERSE.?,
+                    .USIZE => |F| F.REVERSE.?,
+                };
             },
         };
     }
@@ -704,13 +791,18 @@ pub const PointerSource = union(PointerSourceKind) {
     }
 };
 
-/// A 'Pointer' type that can wraps a native
-/// pointer that can be resolved/manipulated via a
-/// small set of static functions on the PointerSource.STATIC_RESOLVER
+/// A 'Pointer' type that can wraps a native pointer
 ///
 /// This is exactly equivalent to `PointerAdvanced(.native_pointer(), PTR_DEF)`
 pub inline fn NativePointerAdvanced(comptime PTR_DEF: MakePtrDefNoSize) type {
     return PointerAdvanced(.native_pointer(), PTR_DEF);
+}
+
+/// A 'Pointer' type that can wraps a native usize address
+///
+/// This is exactly equivalent to `PointerAdvanced(.native_raw_addresses(), PTR_DEF)`
+pub inline fn NativeAddressAdvanced(comptime PTR_DEF: MakePtrDefNoSize) type {
+    return PointerAdvanced(.native_raw_addresses(), PTR_DEF);
 }
 
 /// A generic 'Pointer' type that can wrap either a native
@@ -731,6 +823,9 @@ pub inline fn NativePointerAdvanced(comptime PTR_DEF: MakePtrDefNoSize) type {
 /// semantics with a handle type that may be much smaller than a `usize`, or
 /// that has some other interesting semantics such as side-effects
 /// when a pointer is resolved, at the cost of additional processing overhead.
+///
+/// As a special case, the `.native_raw_addresses()` PointerSource is provided that simply wraps a usize instead of a real pointer,
+/// and uses resolver functions that simply return the stored usize address or directly add/subtract the offset to/from the address
 pub fn PointerAdvanced(comptime SOURCE_: PointerSource, comptime PTR_DEF_: MakePtrDefNoSize) type {
     comptime assert_with_reason(PTR_DEF_.ALLOW_ZERO == .NO_ALLOW_ZERO or PTR_DEF_.NULLABILITY == .NEVER_NULL, @src(), "For a number of reasons related to implementation and data ambiguity, the `Pointer___` wrapper type does not allow nullable + allowzero pointers (for example `?[*]allowzero u8`) ", .{});
     comptime assert_with_reason(SOURCE_ == .NATIVE or (SOURCE_ == .STATIC_RESOLVER and SOURCE_.STATIC_RESOLVER.CAN_BE_NULL()) or PTR_DEF_.NULLABILITY == .NEVER_NULL, @src(), "static resolver did not have a null value and therefore cannot represent a nullable pointer", .{});
@@ -756,8 +851,13 @@ pub fn PointerAdvanced(comptime SOURCE_: PointerSource, comptime PTR_DEF_: MakeP
         const static_resolve_addr: SOURCE.ResolverFn() = SOURCE.ResolverFnInit();
         const static_ptr_incr: SOURCE.IncrementFn() = SOURCE.IncrementFnInit();
         const static_ptr_decr: SOURCE.DecrementFn() = SOURCE.DecrementFnInit();
+        const static_reverse_addr: SOURCE.ReverserFn() = SOURCE.ReverserFnInit();
         pub const USE_STATIC_RESOLVER = SOURCE == .STATIC_RESOLVER;
         pub const IS_NATIVE = SOURCE == .NATIVE;
+        pub const CAN_BE_REVERSED = switch (SOURCE) {
+            .NATIVE => true,
+            .STATIC_RESOLVER => |RES| RES.CAN_BE_REVERSED(),
+        };
         pub const ELEMENT = PTR_DEF.ELEMENT;
         pub const ELEMENT_SIZE = @sizeOf(PTR_DEF.ELEMENT);
         pub const IS_ALLOW_ZERO = PTR_DEF.ALLOW_ZERO == .ALLOW_ZERO;
@@ -790,13 +890,46 @@ pub fn PointerAdvanced(comptime SOURCE_: PointerSource, comptime PTR_DEF_: MakeP
         pub inline fn new_from(internal_val: InternalPtr) Self {
             return Self{ .internal = internal_val };
         }
-        /// Accepts an `InternalPtr` type in any mode, or in `NATIVE` mode
-        /// accepts any native pointer that can be cast to an `InternalPtr`
-        /// with `@ptrCast(@alignCast(ptr))`
+        /// Accepts an `InternalPtr` type in any mode.
+        ///
+        /// In `NATIVE` mode, also accepts any native pointer that can be cast
+        /// to an `InternalPtr` with `@ptrCast(@alignCast(ptr))`.
+        ///
+        /// In `STATIC_RESOLVER` mode, also accepts a native pointer or native
+        /// address when the resolver provides a `REVERSE` function, in which
+        /// case the address is reversed into the resolver's local handle.
         pub inline fn new_from_any(any_ptr: anytype) Self {
             if (comptime @TypeOf(any_ptr) == InternalPtr) return new_from(any_ptr);
-            assert_native(@src());
-            return Self{ .internal = @ptrCast(@alignCast(any_ptr)) };
+            return switch (comptime SOURCE) {
+                .NATIVE => Self{ .internal = @ptrCast(@alignCast(any_ptr)) },
+                .STATIC_RESOLVER => blk: {
+                    comptime assert_with_reason(CAN_BE_REVERSED, @src(), "cannot construct a static-resolver pointer from a native pointer because the resolver does not provide a REVERSE function", .{});
+                    const A = @TypeOf(any_ptr);
+                    const raw_addr: usize = switch (comptime @typeInfo(A)) {
+                        .pointer => |P| switch (comptime P.size) {
+                            .slice => @intFromPtr(any_ptr.ptr),
+                            else => @intFromPtr(any_ptr),
+                        },
+                        .optional => opt: {
+                            if (any_ptr) |p| {
+                                break :opt switch (comptime @typeInfo(@TypeOf(p))) {
+                                    .pointer => |P| switch (comptime P.size) {
+                                        .slice => @intFromPtr(p.ptr),
+                                        else => @intFromPtr(p),
+                                    },
+                                    .int, .comptime_int => @intCast(p),
+                                    else => assert_unreachable(@src(), "new_from_any requires an optional native pointer or optional native address, got `{s}`", .{@typeName(A)}),
+                                };
+                            }
+                            if (comptime CAN_BE_NULL) return Self{ .internal = NULL_VAL };
+                            assert_unreachable(@src(), "new_from_any was given a null pointer, but the constructed pointer type is never-null", .{});
+                        },
+                        .int, .comptime_int => @intCast(any_ptr),
+                        else => assert_unreachable(@src(), "new_from_any requires a native pointer, a native address, or the resolver's internal handle type, got type `{s}`", .{@typeName(A)}),
+                    };
+                    break :blk Self{ .internal = static_reverse_addr(raw_addr) };
+                },
+            };
         }
 
         /// Constructs a pointer wrapper from the start of a byte slice.
@@ -848,7 +981,7 @@ pub fn PointerAdvanced(comptime SOURCE_: PointerSource, comptime PTR_DEF_: MakeP
         }
 
         inline fn from_bytes_slice_with_nullability(comptime NULLABILITY: Nullability, bytes: anytype) PointerAdvanced(SOURCE, PTR_DEF.with_nullability(NULLABILITY)) {
-            assert_native(@src());
+            comptime assert_with_reason(CAN_BE_REVERSED, @src(), "from_bytes_slice requires a `.NATIVE` source, or a `.STATIC_RESOLVER` source whose resolver provides a `REVERSE` function", .{});
             const NewPtr = PointerAdvanced(SOURCE, PTR_DEF.with_nullability(NULLABILITY));
             const B = @TypeOf(bytes);
             const B_INFO = comptime Types.get_pointer_info_flat(B);
@@ -2113,4 +2246,29 @@ pub fn NativeNullableConstPointer(comptime T: type) type {
 }
 pub fn NativeNullableConstPointerAlign(comptime T: type, comptime A: PowerOf2) type {
     return PointerAdvanced(.native_pointer(), .{ .ELEMENT = T, .MUTABILITY = .CONST, .NULLABILITY = .NULLABLE, .ALIGNMENT = A });
+}
+
+pub fn NativeAddress(comptime T: type) type {
+    return PointerAdvanced(.native_raw_addresses(), .{ .ELEMENT = T });
+}
+pub fn NativeAddressAlign(comptime T: type, comptime A: PowerOf2) type {
+    return PointerAdvanced(.native_raw_addresses(), .{ .ELEMENT = T, .ALIGNMENT = A });
+}
+pub fn NativeNullableAddress(comptime T: type) type {
+    return PointerAdvanced(.native_raw_addresses(), .{ .ELEMENT = T, .NULLABILITY = .NULLABLE });
+}
+pub fn NativeNullableAddressAlign(comptime T: type, comptime A: PowerOf2) type {
+    return PointerAdvanced(.native_raw_addresses(), .{ .ELEMENT = T, .NULLABILITY = .NULLABLE, .ALIGNMENT = A });
+}
+pub fn NativeConstAddress(comptime T: type) type {
+    return PointerAdvanced(.native_raw_addresses(), .{ .ELEMENT = T, .MUTABILITY = .CONST });
+}
+pub fn NativeConstAddressAlign(comptime T: type, comptime A: PowerOf2) type {
+    return PointerAdvanced(.native_raw_addresses(), .{ .ELEMENT = T, .MUTABILITY = .CONST, .ALIGNMENT = A });
+}
+pub fn NativeNullableConstAddress(comptime T: type) type {
+    return PointerAdvanced(.native_raw_addresses(), .{ .ELEMENT = T, .MUTABILITY = .CONST, .NULLABILITY = .NULLABLE });
+}
+pub fn NativeNullableConstAddressAlign(comptime T: type, comptime A: PowerOf2) type {
+    return PointerAdvanced(.native_raw_addresses(), .{ .ELEMENT = T, .MUTABILITY = .CONST, .NULLABILITY = .NULLABLE, .ALIGNMENT = A });
 }

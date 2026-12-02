@@ -137,3 +137,71 @@ test "Cast -> byte conversion preserves sentinel slices" {
     const round_trip: [:0]u8 = Cast.bytes_as_elems(bytes, .slice, u8);
     try testing.expectEqualSlices(u8, sentinel_slice, round_trip);
 }
+
+test "Cast -> memcopy_cast requires pointers and copies slice contents" {
+    const value: u32 = 0x11223344;
+    const value_bytes = std.mem.asBytes(&value);
+
+    // A single-item pointer copies its pointed-to value.
+    const from_ptr: [4]u8 = Cast.memcopy_cast_same_size(&value, [4]u8);
+    try testing.expectEqualSlices(u8, value_bytes, std.mem.asBytes(&from_ptr));
+
+    const value_again: u32 = Cast.memcopy_cast_same_size(&from_ptr, u32);
+    try testing.expectEqual(value, value_again);
+
+    // A many-item pointer copies exactly one pointed-to value.
+    const many: [*]const u32 = @ptrCast(&value);
+    const from_many: u32 = Cast.memcopy_cast_same_size(many, u32);
+    try testing.expectEqual(value, from_many);
+
+    // A pointer to a pointer copies the pointer value itself.
+    const value_ptr: *const u32 = &value;
+    const ptr_value: usize = Cast.memcopy_cast_same_size(&value_ptr, usize);
+    try testing.expectEqual(@intFromPtr(&value), ptr_value);
+
+    // A slice copies all of its bytes.
+    const words: [2]u32 = .{ 0x01020304, 0x05060708 };
+    const words_slice: []const u32 = &words;
+    const all_word_bytes: [8]u8 = Cast.memcopy_cast_same_size(words_slice, [8]u8);
+    try testing.expectEqualSlices(u8, std.mem.asBytes(&words), &all_word_bytes);
+
+    // A pointer to a slice copies the slice descriptor itself.
+    const slice_copy: []const u32 = Cast.memcopy_cast_same_size(&words_slice, []const u32);
+    try testing.expectEqual(words_slice.ptr, slice_copy.ptr);
+    try testing.expectEqual(words_slice.len, slice_copy.len);
+
+    // Diff-size slices copy the minimum of their byte length and TO's size.
+    const first_word: u32 = Cast.memcopy_cast_diff_size(words_slice, u32);
+    try testing.expectEqual(words[0], first_word);
+    const one_word: []const u32 = words[0..1];
+    const widened: u64 = Cast.memcopy_cast_diff_size(one_word, u64);
+    try testing.expectEqualSlices(u8, std.mem.asBytes(&words[0]), std.mem.asBytes(&widened)[0..@sizeOf(u32)]);
+
+    // Diff-size pointers copy the minimum of the pointee size and TO's size.
+    const small: u16 = 0xABCD;
+    const small_bytes = std.mem.asBytes(&small);
+    const narrowed: u8 = Cast.memcopy_cast_diff_size(&small, u8);
+    try testing.expectEqual(small_bytes[0], narrowed);
+    const widened_from_small: u32 = Cast.memcopy_cast_diff_size(&small, u32);
+    try testing.expectEqualSlices(u8, small_bytes, std.mem.asBytes(&widened_from_small)[0..small_bytes.len]);
+}
+
+test "Cast -> num_cast converts length-one vectors to scalars" {
+    const int_vec: @Vector(1, i32) = .{42};
+    try testing.expectEqual(@as(u32, 42), Cast.num_cast(int_vec, u32));
+    try testing.expectEqual(@as(f64, 42.0), Cast.num_cast(int_vec, f64));
+    try testing.expect(Cast.num_cast(@as(@Vector(1, i32), .{1}), bool));
+    try testing.expect(!Cast.num_cast(@as(@Vector(1, i32), .{0}), bool));
+
+    const float_vec: @Vector(1, f32) = .{2.75};
+    try testing.expectEqual(@as(u8, 2), Cast.num_cast(float_vec, u8));
+    try testing.expectEqual(@as(f64, 2.75), Cast.num_cast(float_vec, f64));
+
+    var value: u32 = 7;
+    const addr_vec: @Vector(1, usize) = .{@intFromPtr(&value)};
+    const ptr: *u32 = Cast.num_cast(addr_vec, *u32);
+    try testing.expectEqual(@as(u32, 7), ptr.*);
+
+    const enum_vec: @Vector(1, u8) = .{@backingInt(TestEnum.b)};
+    try testing.expectEqual(TestEnum.b, Cast.num_cast(enum_vec, TestEnum));
+}

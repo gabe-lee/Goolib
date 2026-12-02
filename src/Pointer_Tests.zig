@@ -184,6 +184,11 @@ const RES_U16_GRANULARITY_16 = PointerSource.static_address_resolver(.{
     .ADDRESS_GRANULARITY = ._16,
 });
 
+/// The special 'raw addresses' resolver, whose local handle is the native
+/// address itself. It is reversible, so native pointers can be wrapped.
+const RAW_ADDR = PointerSource.native_raw_addresses();
+const RAW_ADDR_ALLOWZERO = PointerSource.native_raw_addresses_allowzero();
+
 const SENTINEL_ZERO_OPAQUE = SentinelRefOpaque(u8, 0);
 const SENTINEL_ZERO_DEF = (MakePtrDefNoSize{ .ELEMENT = u8 }).with_sentinel(0);
 const SentU8 = PointerAdvanced(NATIVE, SENTINEL_ZERO_DEF);
@@ -1172,6 +1177,77 @@ test "Pointer -> static resolver element casts, sentinels, and opaque-free casts
     const null_words = null_bytes.complete_cast_to(.{ .ELEMENT = u32, .NULLABILITY = .NULLABLE });
     try testing.expect(null_words.is_null());
     try testing.expectEqual(@as(type, u32), @TypeOf(null_words.internal));
+}
+
+//*******************************
+// REVERSIBLE / RAW ADDRESS SOURCES
+//*******************************
+
+test "Pointer -> raw address resolver metadata and native pointer reversal" {
+    var value: u32 = 0x11223344;
+    const value_addr = @intFromPtr(&value);
+
+    try testing.expect(RAW_ADDR.STATIC_RESOLVER.CAN_BE_REVERSED());
+    try testing.expect(RAW_ADDR.STATIC_RESOLVER.CAN_BE_NULL());
+    try testing.expect(RAW_ADDR_ALLOWZERO.STATIC_RESOLVER.CAN_BE_REVERSED());
+    try testing.expect(!RAW_ADDR_ALLOWZERO.STATIC_RESOLVER.CAN_BE_NULL());
+    try testing.expect(RAW_ADDR.ReverserFn() == *const fn (usize) usize);
+    try testing.expectEqual(value_addr, RAW_ADDR.ReverserFnInit()(value_addr));
+
+    const P = Pointer(u32, RAW_ADDR);
+    try testing.expect(P.CAN_BE_REVERSED);
+    try testing.expect(!P.IS_NATIVE);
+    try testing.expect(P.USE_STATIC_RESOLVER);
+    try testing.expect(@TypeOf(P.new_from_any(&value).internal) == usize);
+
+    const ptr = P.new_from_any(&value);
+    try testing.expectEqual(value_addr, ptr.internal);
+    try testing.expectEqual(value_addr, ptr.addr());
+    try testing.expectEqual(@as(u32, 0x11223344), ptr.get());
+    try testing.expect(P.new_from(value_addr).eql(ptr));
+    try testing.expect(P.new_from(@intCast(value_addr)).eql(ptr));
+
+    ptr.set(0xAABBCCDD);
+    try testing.expectEqual(@as(u32, 0xAABBCCDD), value);
+
+    const next = ptr.increment(1);
+    try testing.expectEqual(value_addr + @sizeOf(u32), next.internal);
+    try testing.expectEqual(value_addr + @sizeOf(u32), next.addr());
+    try testing.expectEqual(value_addr, next.decrement(1).addr());
+
+    const AZ = PointerAdvanced(RAW_ADDR_ALLOWZERO, .{ .ELEMENT = u32, .ALLOW_ZERO = .ALLOW_ZERO });
+    try testing.expect(AZ.CAN_BE_REVERSED);
+    try testing.expectEqual(value_addr, AZ.new_from_any(&value).addr());
+}
+
+test "Pointer -> reversible resolver accepts native pointers and byte slices" {
+    var buf: [8]u8 = .{ 1, 2, 3, 4, 5, 6, 7, 8 };
+    const buf_slice: []u8 = &buf;
+    const buf_addr = @intFromPtr(&buf[0]);
+    const P = Pointer(u8, RAW_ADDR);
+
+    const ptr = P.from_bytes_slice(buf_slice);
+    try testing.expectEqual(buf_addr, ptr.internal);
+    try testing.expectEqual(buf_addr, ptr.addr());
+    try testing.expectEqual(@as(u8, 1), ptr.get());
+    try testing.expectEqualSlices(u8, buf_slice, ptr.slice(buf.len));
+
+    const never_null = P.from_bytes_slice_never_null(buf_slice);
+    try testing.expectEqual(buf_addr, never_null.addr());
+
+    const NP = NullablePointer(u8, RAW_ADDR);
+    const null_bytes: ?[]u8 = null;
+    const null_ptr = NP.from_bytes_slice_or_null(null_bytes);
+    try testing.expect(null_ptr.is_null());
+
+    const maybe_bytes: ?[]u8 = buf_slice;
+    const non_null_bytes = NP.from_bytes_slice_or_null(maybe_bytes);
+    try testing.expectEqual(buf_addr, non_null_bytes.addr());
+    try testing.expectEqual(@as(u8, 1), non_null_bytes.get());
+
+    const null_native: ?*u8 = null;
+    try testing.expect(NP.new_from_any(null_native).is_null());
+    try testing.expectEqual(buf_addr, NP.new_from_any(@as(?*u8, &buf[0])).addr());
 }
 
 //**************************

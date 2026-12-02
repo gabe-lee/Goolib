@@ -50,7 +50,7 @@ comptime {
     }
 }
 
-pub fn ptralign_cast(in: anytype, comptime OUT: type) OUT {
+pub fn ptr_align_cast(in: anytype, comptime OUT: type) OUT {
     return @ptrCast(@alignCast(in));
 }
 
@@ -195,30 +195,51 @@ pub fn c_enum_conversions_compat(comptime ZIG_TYPE: type, comptime C_TYPE_INTER:
     };
 }
 
-fn force_bitcast_internal(comptime FROM: type, from: *const FROM, comptime TO: type, comptime ASSERT_SIZE: bool) TO {
+/// Reinterprets the bytes pointed to by `from` as `TO`.
+///
+/// `from` must always be a pointer:
+/// - a single-item, many-item, or C pointer copies the pointed-to value,
+/// - a slice copies the entire byte length of the slice.
+///
+/// To copy the value of a pointer or slice itself, pass a pointer to that
+/// pointer or slice (for example `&my_slice`).
+fn memcopy_cast_internal(from: anytype, comptime TO: type, comptime ASSERT_SIZE: bool) TO {
+    const FROM_PTR = @TypeOf(from);
+    const FROM_INFO = @typeInfo(FROM_PTR);
+    comptime assert_with_reason(FROM_INFO == .pointer, @src(), "memcopy_cast requires a pointer, got type `{s}`: pass `&value` to copy a value", .{@typeName(FROM_PTR)});
+    const P = FROM_INFO.pointer;
     const TO_SIZE = @sizeOf(TO);
-    const FROM_SIZE = @sizeOf(FROM);
+    // A slice has a runtime length; every other pointer copies exactly one
+    // pointed-to value.
+    const FROM_SIZE: usize = switch (P.size) {
+        .slice => from.len * @sizeOf(P.child),
+        else => @sizeOf(P.child),
+    };
     if (ASSERT_SIZE) {
         assert_with_reason(FROM_SIZE == TO_SIZE, @src(), "sizes must be equal, got FROM_SIZE: {d} != TO_SIZE {d}", .{ FROM_SIZE, TO_SIZE });
     }
-    const FROM_PTR = *const [FROM_SIZE]u8;
-    const TO_PTR = *[TO_SIZE]u8;
-    const from_cast: FROM_PTR = @ptrCast(from);
+    const from_bytes: [*]const u8 = @ptrCast(from);
     var to: TO = undefined;
-    const to_cast: TO_PTR = @ptrCast(&to);
-    if (ASSERT_SIZE) {
-        @memcpy(to_cast[0..TO_SIZE], from_cast[0..FROM_SIZE]);
-    } else {
-        const MIN_SIZE = @min(FROM_SIZE, TO_SIZE);
-        @memcpy(to_cast[0..MIN_SIZE], from_cast[0..MIN_SIZE]);
-    }
+    const to_bytes: [*]u8 = @ptrCast(&to);
+    const copy_len = if (comptime ASSERT_SIZE) TO_SIZE else @min(FROM_SIZE, TO_SIZE);
+    @memcpy(to_bytes[0..copy_len], from_bytes[0..copy_len]);
     return to;
 }
-pub inline fn force_bitcast_same_size(comptime FROM: type, from: *const FROM, comptime TO: type) TO {
-    return force_bitcast_internal(FROM, from, TO, true);
+/// Reinterprets the bytes pointed to by `from` as `TO`, requiring that the
+/// copied byte length equals `@sizeOf(TO)`.
+///
+/// `from` must be a pointer. A slice contributes its entire byte length;
+/// passing `&value` copies the value itself.
+pub inline fn memcopy_cast_same_size(from: anytype, comptime TO: type) TO {
+    return memcopy_cast_internal(from, TO, true);
 }
-pub inline fn force_bitcast_diff_size(comptime FROM: type, from: *const FROM, comptime TO: type) TO {
-    return force_bitcast_internal(FROM, from, TO, false);
+/// Reinterprets the bytes pointed to by `from` as `TO`, copying only the
+/// smaller of the copied byte length and `@sizeOf(TO)`.
+///
+/// `from` must be a pointer. A slice contributes its entire byte length;
+/// passing `&value` copies the value itself.
+pub inline fn memcopy_cast_diff_size(from: anytype, comptime TO: type) TO {
+    return memcopy_cast_internal(from, TO, false);
 }
 
 pub inline fn bitcast(from: anytype, comptime TO: type) TO {
@@ -257,17 +278,6 @@ pub inline fn array_to_vector_pointer(array_pointer: anytype) *@Vector(@typeInfo
 }
 pub inline fn array_to_vector_pointer_const(array_pointer: anytype) *const @Vector(@typeInfo(@typeInfo(@TypeOf(array_pointer)).pointer.child).array.len, @typeInfo(@typeInfo(@TypeOf(array_pointer)).pointer.child).array.child) {
     return @ptrCast(@alignCast(array_pointer));
-}
-
-pub fn RuntimeNumeric(comptime T: type) type {
-    const INFO = Types.KindInfo.get_kind_info(T);
-    return switch (INFO) {
-        .COMPTIME_FLOAT => f64,
-        .COMPTIME_INT => u64,
-        .INT => T,
-        .FLOAT => T,
-        else => assert_unreachable(@src(), "type `{s}` was not a number", .{@typeName(T)}),
-    };
 }
 
 pub fn num_cast(from: anytype, comptime TO: type) TO {
@@ -360,12 +370,19 @@ pub fn num_cast(from: anytype, comptime TO: type) TO {
     };
     const FROM_IS_VEC = from_kind == FROM_INT_VEC or from_kind == FROM_FLOAT_VEC;
     const TO_IS_VEC = to_kind == TO_INT_VEC or to_kind == TO_FLOAT_VEC or to_kind == TO_BOOL_VEC or to_kind == TO_PTR_VEC;
-    comptime assert_with_reason(!FROM_IS_VEC or (TO_IS_VEC and LEN_IN == LEN_OUT), @src(), "cannot convert from a vector to a scalar, or between two vectors of different lengths, got `{s}` => `{s}`", .{ @typeName(FROM), @typeName(TO) });
+    // A length-one vector may be treated as a plain scalar, with the vector's
+    // only element becoming the input to the scalar conversion.
+    const VEC_LEN_1_TO_SCALAR = FROM_IS_VEC and !TO_IS_VEC and LEN_IN == 1;
+    comptime assert_with_reason(!FROM_IS_VEC or VEC_LEN_1_TO_SCALAR or (TO_IS_VEC and LEN_IN == LEN_OUT), @src(), "cannot convert from a vector to a scalar (unless the vector has a length of exactly 1), or between two vectors of different lengths, got `{s}` => `{s}`", .{ @typeName(FROM), @typeName(TO) });
+    if (comptime VEC_LEN_1_TO_SCALAR) {
+        return num_cast(cast_from[0], TO);
+    }
     const branch = comptime calc: {
         break :calc from_kind | to_kind;
     };
     // 36 total cases (4 input (after cast) x 9 output)
-    // 10 invalid cases (vector to vector of different len, or vector to scalar)
+    // 10 invalid cases (vector to vector of different len, or vector to scalar
+    // with a length other than 1; length-one vectors to scalars were handled above)
     return switch (branch) {
         // TO_BOOL cases (8 total, 6 valid, 2 invalid, 28 remaining)
         FROM_INT | TO_BOOL, FROM_FLOAT | TO_BOOL => cast_from != 0,
@@ -530,7 +547,7 @@ pub fn many_item_with_sentinel_to_slice(many_item_ptr_with_sentinel: anytype) Al
     const PTR = INFO.pointer;
     const SENTINEL = PTR.sentinel();
     var i: usize = 0;
-    // Let the compiler try to vectorize this, if possible.
+    // Let the compiler try to unroll/vectorize this, if possible.
     while (true) {
         if (many_item_ptr_with_sentinel[i] == SENTINEL) break;
         i += 1;
