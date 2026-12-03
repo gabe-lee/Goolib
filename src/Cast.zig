@@ -282,6 +282,7 @@ pub inline fn array_to_vector_pointer_const(array_pointer: anytype) *const @Vect
 
 pub fn num_cast(from: anytype, comptime TO: type) TO {
     const FROM = @TypeOf(from);
+    if (comptime FROM == TO) return from;
     const FI = @typeInfo(FROM);
     const TI = @typeInfo(TO);
     // zig fmt: off

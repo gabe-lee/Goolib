@@ -697,8 +697,17 @@ pub inline fn type_is_comptime(comptime T: type) bool {
 pub inline fn type_is_float(comptime T: type) bool {
     return @typeInfo(T) == .float or @typeInfo(T) == .comptime_float;
 }
+pub inline fn type_is_float_or_float_vector(comptime T: type) bool {
+    return @typeInfo(T) == .float or @typeInfo(T) == .comptime_float or (@typeInfo(T) == .vector and type_is_float(@typeInfo(T).vector.child));
+}
 pub inline fn type_is_int(comptime T: type) bool {
     return @typeInfo(T) == .int or @typeInfo(T) == .comptime_int;
+}
+pub inline fn type_is_int_or_int_vector(comptime T: type) bool {
+    return @typeInfo(T) == .int or @typeInfo(T) == .comptime_int or (@typeInfo(T) == .vector and type_is_int(@typeInfo(T).vector.child));
+}
+pub inline fn type_is_int_aligned(comptime T: type) bool {
+    return @typeInfo(T) == .int and (MathX.PowerOf2.value_is_aligned_at_least(._8, @bitSizeOf(T)));
 }
 pub inline fn type_is_numeric(comptime T: type) bool {
     return @typeInfo(T) == .int or @typeInfo(T) == .comptime_int or @typeInfo(T) == .float or @typeInfo(T) == .comptime_float;

@@ -92,7 +92,7 @@ pub inline fn rad_to_deg(comptime T: type, radians: T) T {
 
 pub fn lerp(a: anytype, b: @TypeOf(a), delta: @TypeOf(a)) @TypeOf(a) {
     const T = @TypeOf(a);
-    if (Types.type_is_float(T)) {
+    if (Types.type_is_float_or_float_vector(T)) {
         return @mulAdd(T, delta, b, @mulAdd(T, -delta, a, a));
     } else {
         return ((1 - delta) * a) + (delta * b);
@@ -101,7 +101,7 @@ pub fn lerp(a: anytype, b: @TypeOf(a), delta: @TypeOf(a)) @TypeOf(a) {
 pub fn upgrade_lerp(a: anytype, b: anytype, delta: anytype) Upgraded3Numbers(@TypeOf(a), @TypeOf(b), @TypeOf(delta)).T {
     const nums = upgrade_3_numbers_for_math(a, b, delta);
     const T = @FieldType(@TypeOf(nums), "a");
-    if (Types.type_is_float(T)) {
+    if (Types.type_is_float_or_float_vector(T)) {
         return @mulAdd(T, nums.c, nums.b, @mulAdd(T, -nums.c, nums.a, nums.a));
     } else {
         return ((1 - nums.c) * nums.a) + (nums.c * nums.b);
@@ -110,7 +110,7 @@ pub fn upgrade_lerp(a: anytype, b: anytype, delta: anytype) Upgraded3Numbers(@Ty
 pub fn upgrade_lerp_out(a: anytype, b: anytype, delta: anytype, comptime OUT: type) OUT {
     const nums = upgrade_3_numbers_for_math(a, b, delta);
     const T = @FieldType(@TypeOf(nums), "a");
-    const out: T = if (Types.type_is_float(T))
+    const out: T = if (Types.type_is_float_or_float_vector(T))
         (@mulAdd(T, nums.c, nums.b, @mulAdd(T, -nums.c, nums.a, nums.a)))
     else
         (((1 - nums.c) * nums.a) + (nums.c * nums.b));
@@ -148,7 +148,7 @@ pub fn clamp(min: anytype, val: anytype, max: anytype) @TypeOf(val) {
 pub fn sign(val: anytype) @TypeOf(val) {
     const T = @TypeOf(val);
     const raw = @as(i8, @intCast(@intFromBool(0 < val))) - @as(i8, @intCast(@intFromBool(val < 0)));
-    if (Types.type_is_float(T)) {
+    if (Types.type_is_float_or_float_vector(T)) {
         return @floatFromInt(raw);
     } else {
         return @intCast(raw);
@@ -169,7 +169,7 @@ pub fn sign_convert(val: anytype, comptime OUT: type) OUT {
 pub fn sign_nonzero(val: anytype) @TypeOf(val) {
     const T = @TypeOf(val);
     const raw = (2 * @as(i8, @intCast(@intFromBool(val >= 0)))) - 1;
-    if (Types.type_is_float(T)) {
+    if (Types.type_is_float_or_float_vector(T)) {
         return @floatFromInt(raw);
     } else {
         return @intCast(raw);
@@ -459,8 +459,8 @@ pub fn upgrade_3_numbers_for_math(a: anytype, b: anytype, c: anytype) Upgraded3N
     };
 }
 
-pub fn upgrade_to_float(val: anytype, comptime UPGRADE_TYPE_IF_NEEDED: type) if (Types.type_is_float(@TypeOf(val))) @TypeOf(val) else UPGRADE_TYPE_IF_NEEDED {
-    if (Types.type_is_float(@TypeOf(val))) {
+pub fn upgrade_to_float(val: anytype, comptime UPGRADE_TYPE_IF_NEEDED: type) if (Types.type_is_float_or_float_vector(@TypeOf(val))) @TypeOf(val) else UPGRADE_TYPE_IF_NEEDED {
+    if (Types.type_is_float_or_float_vector(@TypeOf(val))) {
         return val;
     } else {
         return num_cast(val, UPGRADE_TYPE_IF_NEEDED);
@@ -524,7 +524,7 @@ pub fn upgrade_root(a: anytype, b: anytype) Upgraded2Numbers(@TypeOf(a), @TypeOf
     return upgraded_root(@FieldType(@TypeOf(nums), "a"), nums.a, nums.b);
 }
 fn upgraded_root(comptime C: type, a: C, b: C) C {
-    if (comptime Types.type_is_float(C)) {
+    if (comptime Types.type_is_float_or_float_vector(C)) {
         return math.pow(C, a, 1 / b);
     } else {
         const af: f64 = @floatFromInt(a);
