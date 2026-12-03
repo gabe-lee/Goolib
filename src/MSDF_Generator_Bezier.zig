@@ -43,7 +43,7 @@ const MathX = Root.Math;
 const Bezier = Root.Bezier;
 const ShapeWinding = Root.CommonTypes.ShapeWinding;
 const ColorModule = Root.Color;
-const define_color_type = ColorModule.define_color_type;
+const Color = ColorModule.Color;
 const DataGridModule = Root.DataGrid;
 const DataGrid = DataGridModule.DataGrid;
 const DataGridDef = DataGridModule.GridDefinition;
@@ -3398,19 +3398,19 @@ pub fn BezierMultiSignedDistanceFieldGenerator(comptime Float: type, comptime ES
             @setEvalBranchQuota(4000);
             return switch (NUM_CHANNELS) {
                 1 => DataGridDef{ .Y_ORDER = .BOTTOM_TO_TOP, .LIST_DEF = .{
-                    .ELEM = define_color_type(f32, .A),
+                    .ELEM = Color(f32, .A),
                     .OWNERSHIP = .OWNED_ALLOCATED,
                 } },
                 2 => DataGridDef{ .Y_ORDER = .BOTTOM_TO_TOP, .LIST_DEF = .{
-                    .ELEM = define_color_type(f32, .RA),
+                    .ELEM = Color(f32, .RA),
                     .OWNERSHIP = .OWNED_ALLOCATED,
                 } },
                 3 => DataGridDef{ .Y_ORDER = .BOTTOM_TO_TOP, .LIST_DEF = .{
-                    .ELEM = define_color_type(f32, .RGB),
+                    .ELEM = Color(f32, .RGB),
                     .OWNERSHIP = .OWNED_ALLOCATED,
                 } },
                 4 => DataGridDef{ .Y_ORDER = .BOTTOM_TO_TOP, .LIST_DEF = .{
-                    .ELEM = define_color_type(f32, .RGBA),
+                    .ELEM = Color(f32, .RGBA),
                     .OWNERSHIP = .OWNED_ALLOCATED,
                 } },
                 else => assert_unreachable(@src(), "`NUM_CHANNELS` value (number of msdf bitmap channels) must be between 1-4, `{d}` not supported", .{NUM_CHANNELS}),
@@ -3548,12 +3548,12 @@ pub fn BezierMultiSignedDistanceFieldGenerator(comptime Float: type, comptime ES
                 /// Determines if the channel contributes to an edge between the two pixels a, b.
                 pub fn edge_is_between_pixels_by_channel(pixel_a: BMP.Cell, pixel_b: BMP.Cell, channel: BMP.Cell.Channel) bool {
                     // Find interpolation ratio t (0 < t < 1) where an edge is expected (mix(a[channel], b[channel], t) == 0.5).
-                    const t = (pixel_a.get(channel) - 0.5) / (pixel_a.get(channel) - pixel_b.get(channel));
+                    const t = (pixel_a.get_rt(channel) - 0.5) / (pixel_a.get_rt(channel) - pixel_b.get_rt(channel));
                     if (t > 0 and t < 1) {
                         // Interpolate all channel values at t.
                         const mixed_pixel = pixel_a.lerp(pixel_b, t);
                         // This is only an edge if the zero-distance channel is the median.
-                        return MathX.median_of_3(f32, mixed_pixel.get(.R), mixed_pixel.get(.G), mixed_pixel.get(.B)) == mixed_pixel.get(channel);
+                        return MathX.median_of_3(f32, mixed_pixel.get(.R), mixed_pixel.get(.G), mixed_pixel.get(.B)) == mixed_pixel.get_rt(channel);
                     }
                     return false;
                 }
@@ -3584,12 +3584,12 @@ pub fn BezierMultiSignedDistanceFieldGenerator(comptime Float: type, comptime ES
                 /// Determines if the channel contributes to an edge between the two pixels a, b.
                 pub fn edge_is_between_pixels_by_channel(comptime BITMAP_TYPE: type, pixel_a: BITMAP_TYPE.Cell, pixel_b: BITMAP_TYPE.Cell, channel: BITMAP_TYPE.CHANNELS) bool {
                     // Find interpolation ratio t (0 < t < 1) where an edge is expected (mix(a[channel], b[channel], t) == 0.5).
-                    const t = (pixel_a.get(channel) - 0.5) / (pixel_a.get(channel) - pixel_b.get(channel));
+                    const t = (pixel_a.get_rt(channel) - 0.5) / (pixel_a.get_rt(channel) - pixel_b.get_rt(channel));
                     if (t > 0 and t < 1) {
                         // Interpolate all channel values at t.
                         const mixed_pixel = pixel_a.lerp(pixel_b, t);
                         // This is only an edge if the zero-distance channel is the median.
-                        return MathX.median_of_3(f32, mixed_pixel.get(.R), mixed_pixel.get(.G), mixed_pixel.get(.B)) == mixed_pixel.get(channel);
+                        return MathX.median_of_3(f32, mixed_pixel.get(.R), mixed_pixel.get(.G), mixed_pixel.get(.B)) == mixed_pixel.get_rt(channel);
                     }
                     return false;
                 }
@@ -4116,7 +4116,7 @@ test "BezierMSDFGenerator -> Triangle" {
     };
     // const RENDER_GRID_DEF = DataGridDef{
     //     .LIST_DEF = .{
-    //         .ELEM = ColorModule.define_color_type(u8, .BGRA),
+    //         .ELEM = ColorModule.Color(u8, .BGRA),
     //         .OWNERSHIP = .OWNED_ALLOCATED,
     //     },
     //     .ROW_COLUMN_ORDER = .ROW_MAJOR,

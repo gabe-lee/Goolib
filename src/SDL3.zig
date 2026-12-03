@@ -46,7 +46,7 @@ const DEBUG = std.debug.print;
 const DEBUG_VAL = Root.Utils.DebugPrint.debug_val;
 
 const LITTLE_ENDIAN = build.cpu.arch.endian() == .little;
-const define_color_type = Root.Color.define_color_type;
+const Color = Root.Color.Color;
 
 pub const GraphicsController = @import("./SDL3_GraphicsController.zig");
 pub const ShaderUtils = @import("./SDL3_GraphicsController_ShaderUtils.zig");
@@ -3195,31 +3195,31 @@ pub const PixelStruct = struct {
     // SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UINT
     // SDL_PIXELFORMAT_RGBA32
     // (On Little-Endian: SDL_PIXELFORMAT_ABGR8888)
-    pub const RGBA_U_8888 = Root.Color.define_color_type(u8, .RGBA);
+    pub const RGBA_U_8888 = Root.Color.Color(u8, .RGBA);
     // SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM
     // SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB
     // SDL_PIXELFORMAT_BGRA32
     // (On Little-Endian: SDL_PIXELFORMAT_ARGB8888)
-    pub const BGRA_U_8888 = Root.Color.define_color_type(u8, .BGRA);
+    pub const BGRA_U_8888 = Root.Color.Color(u8, .BGRA);
     // SDL_GPU_TEXTUREFORMAT_R8G8B8A8_SNORM
     // SDL_GPU_TEXTUREFORMAT_R8G8B8A8_INT
-    pub const RGBA_I_8888 = Root.Color.define_color_type(i8, .RGBA);
+    pub const RGBA_I_8888 = Root.Color.Color(i8, .RGBA);
     // SDL_PIXELFORMAT_RGB24
-    pub const RGB_U_888 = Root.Color.define_color_type(u8, .RGBA);
+    pub const RGB_U_888 = Root.Color.Color(u8, .RGBA);
     // SDL_PIXELFORMAT_BGR24
-    pub const BGR_U_888 = Root.Color.define_color_type(u8, .BGR);
+    pub const BGR_U_888 = Root.Color.Color(u8, .BGR);
     // SDL_GPU_TEXTUREFORMAT_R8G8_UNORM
     // SDL_GPU_TEXTUREFORMAT_R8G8_UINT
-    pub const RG_U_88 = Root.Color.define_color_type(u8, .RG);
+    pub const RG_U_88 = Root.Color.Color(u8, .RG);
     // SDL_GPU_TEXTUREFORMAT_R8G8_SNORM
     // SDL_GPU_TEXTUREFORMAT_R8G8_INT
-    pub const RG_I_88 = Root.Color.define_color_type(i8, .RG);
+    pub const RG_I_88 = Root.Color.Color(i8, .RG);
     // SDL_GPU_TEXTUREFORMAT_R8_UNORM
     // SDL_GPU_TEXTUREFORMAT_A8_UNORM
     // SDL_GPU_TEXTUREFORMAT_R8_UINT
-    pub const R_U_8 = Root.Color.define_color_type(u8, .R);
-    pub const ABGR_U_8888 = Root.Color.define_color_type(u8, .ABGR);
-    pub const ARGB_U_8888 = Root.Color.define_color_type(u8, .ARGB);
+    pub const R_U_8 = Root.Color.Color(u8, .R);
+    pub const ABGR_U_8888 = Root.Color.Color(u8, .ABGR);
+    pub const ARGB_U_8888 = Root.Color.Color(u8, .ARGB);
 
     pub const Opaque16 = extern struct {
         raw: u16,
@@ -8553,47 +8553,47 @@ pub const GPU_TextureFormat = enum(C.SDL_GPUTextureFormat) {
 
     pub fn struct_type(comptime format: GPU_TextureFormat) type {
         return switch (comptime format) {
-            .A8_UNORM => define_color_type(u8, .A),
-            .R8_UNORM, .R8_UINT => define_color_type(u8, .R),
-            .R8G8_UNORM, .R8G8_UINT => define_color_type(u8, .RG),
-            .R8G8B8A8_UNORM, .R8G8B8A8_UINT, .R8G8B8A8_UNORM_SRGB => define_color_type(u8, .RGBA),
-            .R16_UNORM, .R16_UINT => define_color_type(u16, .R),
-            .R16G16_UNORM, .R16G16_UINT => define_color_type(u16, .RG),
-            .R16G16B16A16_UNORM, .R16G16B16A16_UINT => define_color_type(u16, .RGBA),
+            .A8_UNORM => Color(u8, .A),
+            .R8_UNORM, .R8_UINT => Color(u8, .R),
+            .R8G8_UNORM, .R8G8_UINT => Color(u8, .RG),
+            .R8G8B8A8_UNORM, .R8G8B8A8_UINT, .R8G8B8A8_UNORM_SRGB => Color(u8, .RGBA),
+            .R16_UNORM, .R16_UINT => Color(u16, .R),
+            .R16G16_UNORM, .R16G16_UINT => Color(u16, .RG),
+            .R16G16B16A16_UNORM, .R16G16B16A16_UINT => Color(u16, .RGBA),
             .R10G10B10A2_UNORM => PixelStruct.Opaque32,
             .B5G6R5_UNORM => PixelStruct.Opaque16,
             .B5G5R5A1_UNORM => PixelStruct.Opaque16,
             .B4G4R4A4_UNORM => PixelStruct.Opaque16,
-            .B8G8R8A8_UNORM, .B8G8R8A8_UNORM_SRGB => define_color_type(u8, .BGRA),
+            .B8G8R8A8_UNORM, .B8G8R8A8_UNORM_SRGB => Color(u8, .BGRA),
 
-            .R8_SNORM => define_color_type(i8, .R),
-            .R8G8_SNORM => define_color_type(i8, .RG),
-            .R8G8B8A8_SNORM => define_color_type(i8, .RGBA),
-            .R16_SNORM => define_color_type(i16, .R),
-            .R16G16_SNORM => define_color_type(i16, .RG),
-            .R16G16B16A16_SNORM => define_color_type(i16, .RGBA),
+            .R8_SNORM => Color(i8, .R),
+            .R8G8_SNORM => Color(i8, .RG),
+            .R8G8B8A8_SNORM => Color(i8, .RGBA),
+            .R16_SNORM => Color(i16, .R),
+            .R16G16_SNORM => Color(i16, .RG),
+            .R16G16B16A16_SNORM => Color(i16, .RGBA),
 
-            .R16_FLOAT => define_color_type(f16, .R),
-            .R16G16_FLOAT => define_color_type(f16, .RG),
-            .R16G16B16A16_FLOAT => define_color_type(f16, .RGBA),
-            .R32_FLOAT => define_color_type(f32, .R),
-            .R32G32_FLOAT => define_color_type(f32, .RG),
-            .R32G32B32A32_FLOAT => define_color_type(f32, .RGBA),
+            .R16_FLOAT => Color(f16, .R),
+            .R16G16_FLOAT => Color(f16, .RG),
+            .R16G16B16A16_FLOAT => Color(f16, .RGBA),
+            .R32_FLOAT => Color(f32, .R),
+            .R32G32_FLOAT => Color(f32, .RG),
+            .R32G32B32A32_FLOAT => Color(f32, .RGBA),
             .R11G11B10_UFLOAT => PixelStruct.Opaque32,
 
-            .R32_UINT => define_color_type(u32, .R),
-            .R32G32_UINT => define_color_type(u32, .RG),
-            .R32G32B32A32_UINT => define_color_type(u32, .RGBA),
+            .R32_UINT => Color(u32, .R),
+            .R32G32_UINT => Color(u32, .RG),
+            .R32G32B32A32_UINT => Color(u32, .RGBA),
 
-            .R8_INT => define_color_type(i8, .R),
-            .R8G8_INT => define_color_type(i8, .RG),
-            .R8G8B8A8_INT => define_color_type(i8, .RGBA),
-            .R16_INT => define_color_type(i16, .R),
-            .R16G16_INT => define_color_type(i16, .RG),
-            .R16G16B16A16_INT => define_color_type(i16, .RGBA),
-            .R32_INT => define_color_type(i32, .R),
-            .R32G32_INT => define_color_type(i32, .RG),
-            .R32G32B32A32_INT => define_color_type(i32, .RGBA),
+            .R8_INT => Color(i8, .R),
+            .R8G8_INT => Color(i8, .RG),
+            .R8G8B8A8_INT => Color(i8, .RGBA),
+            .R16_INT => Color(i16, .R),
+            .R16G16_INT => Color(i16, .RG),
+            .R16G16B16A16_INT => Color(i16, .RGBA),
+            .R32_INT => Color(i32, .R),
+            .R32G32_INT => Color(i32, .RG),
+            .R32G32B32A32_INT => Color(i32, .RGBA),
 
             .D16_UNORM => PixelStruct.D_U_16,
             .D24_UNORM => PixelStruct.Opaque24,

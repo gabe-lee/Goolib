@@ -2157,10 +2157,8 @@ pub const BDFProperty = extern struct {
     pub const from_c_ptr_const = c_non_opaque_conversions(BDFProperty, C.struct_BDF_PropertyRec_).from_c_ptr_const;
 };
 
-/// FreeType stores colors as blue, green, red, alpha bytes. That byte order is
-/// expressed as `.ARGB` here because `define_color_type` names layouts by their
-/// equivalent packed-integer order.
-pub const Color = Root.Color.define_color_type(Byte, .ARGB);
+/// FreeType stores colors as blue, green, red, alpha bytes, matching `.BGRA`.
+pub const Color = Root.Color.Color(Byte, .BGRA);
 
 pub const ColorUtils = struct {
     pub const to_c = c_non_opaque_conversions(Color, C.struct_FT_Color_).to_c;
@@ -3334,7 +3332,7 @@ pub const Trigonometry = struct {
     }
 };
 
-test "FreeType enum fields are valid" {
+test "FreeType -> enum fields are valid" {
     const enum_types = .{ PixelMode, GlyphFormat, Encoding, SizeRequestType, RenderMode, KerningMode, GlyphBBoxMode, LcdFilter, TrueTypeEngineType, Orientation, StrokerLineJoin, StrokerLineCap, StrokerBorder, SfntTag, PropertyType, PaintFormat, PaintExtend, CompositeMode, ColorRootTransform, CurveTag, Hinting, CffHinting, TTInterpreterVersion, AutohinterScript, WinFNTID, DebugHook, ParamTag, Error };
     inline for (enum_types) |E| {
         inline for (@typeInfo(E).@"enum".field_names) |field_name| {
@@ -3343,7 +3341,7 @@ test "FreeType enum fields are valid" {
     }
 }
 
-test "FreeType flag values" {
+test "FreeType -> flag values" {
     try std.testing.expectEqual(@as(c_int, 0), @backingInt(LoadFlags.ENUM.DEFAULT));
     try std.testing.expectEqual(@as(c_int, 0), @backingInt(LoadFlags.ENUM.TARGET_NORMAL));
     try std.testing.expectEqual(@as(c_int, 0x10000), @backingInt(LoadFlags.ENUM.TARGET_LIGHT));
@@ -3354,7 +3352,7 @@ test "FreeType flag values" {
     try std.testing.expectEqual(RenderMode.LIGHT, Load.target_mode(Load.target(.LIGHT)));
 }
 
-test "FreeType color layout" {
+test "FreeType -> color layout" {
     const c_color: C.struct_FT_Color_ = .{ .blue = 1, .green = 2, .red = 3, .alpha = 4 };
     const color = ColorUtils.from_c(c_color);
     try std.testing.expectEqual(@as(Byte, 1), color.get(.B));
@@ -3369,7 +3367,7 @@ test "FreeType color layout" {
     try std.testing.expectEqual(c_color.alpha, round_trip.alpha);
 }
 
-test "FreeType wrappers" {
+test "FreeType -> sanity check" {
     var library: ?*Library = null;
     try std.testing.expectEqual(@as(ErrorInt, @backingInt(Error.OK)), Library.init(&library));
     const lib = library orelse return error.TestUnexpectedResult;
