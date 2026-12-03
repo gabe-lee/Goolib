@@ -248,10 +248,13 @@ pub const Vec_c_uint = Root.Vec2.define_vec2_type(c_uint);
 pub const Vec_i16 = Root.Vec2.define_vec2_type(i16);
 pub const Vec_f32 = Root.Vec2.define_vec2_type(f32);
 pub const Vec3_u32 = Root.Vec3.define_vec3_type(u32);
-pub const Color_RGBA_u8 = Root.Vec4.define_vec4_type(u8);
-pub const Color_RGBA_f32 = Root.Vec4.define_vec4_type(f32);
-pub const Color_RGB_u8 = Root.Vec3.define_vec3_type(u8);
-pub const Color_RGB_f32 = Root.Vec3.define_vec3_type(f32);
+pub const Color_RGBA_u8 = Root.Color.Color(u8, .RGBA);
+pub const Color_RGBA_f32 = Root.Color.Color(f32, .RGBA);
+pub const Color_RGB_u8 = Root.Color.Color(u8, .RGB);
+pub const Color_RGB_f32 = Root.Color.Color(f32, .RGB);
+/// Raw pixel value in a surface's runtime-dependent pixel format.
+/// It intentionally stays a single-field wrapper rather than using a fixed
+/// Color channel layout, because the layout depends on the Surface format.
 pub const Color_raw_u32 = extern struct {
     raw: u32,
 };
@@ -1996,20 +1999,26 @@ pub const Renderer = opaque {
         return vec;
     }
     pub fn set_draw_color(self: *Renderer, color: Color_RGBA_u8) Error!void {
-        return ok_or_fail_err(C.SDL_SetRenderDrawColor(self.to_c_ptr(), color.x, color.y, color.z, color.w));
+        return ok_or_fail_err(C.SDL_SetRenderDrawColor(self.to_c_ptr(), color.get(.R), color.get(.G), color.get(.B), color.get(.A)));
     }
     pub fn set_draw_color_float(self: *Renderer, color: Color_RGBA_f32) Error!void {
-        return ok_or_fail_err(C.SDL_SetRenderDrawColorFloat(self.to_c_ptr(), color.x, color.y, color.z, color.w));
+        return ok_or_fail_err(C.SDL_SetRenderDrawColorFloat(self.to_c_ptr(), color.get(.R), color.get(.G), color.get(.B), color.get(.A)));
     }
     pub fn get_draw_color(self: *Renderer) Error!Color_RGBA_u8 {
-        var color = Color_RGBA_u8{};
-        try ok_or_null_err(C.SDL_GetRenderDrawColor(self.to_c_ptr(), &color.x, &color.y, &color.z, &color.w));
-        return color;
+        var r: u8 = 0;
+        var g: u8 = 0;
+        var b: u8 = 0;
+        var a: u8 = 0;
+        try ok_or_null_err(C.SDL_GetRenderDrawColor(self.to_c_ptr(), &r, &g, &b, &a));
+        return Color_RGBA_u8.new(.{ .R = r, .G = g, .B = b, .A = a });
     }
     pub fn get_draw_color_float(self: *Renderer) Error!Color_RGBA_f32 {
-        var color = Color_RGBA_f32{};
-        try ok_or_null_err(C.SDL_GetRenderDrawColorFloat(self.to_c_ptr(), &color.x, &color.y, &color.z, &color.w));
-        return color;
+        var r: f32 = 0;
+        var g: f32 = 0;
+        var b: f32 = 0;
+        var a: f32 = 0;
+        try ok_or_null_err(C.SDL_GetRenderDrawColorFloat(self.to_c_ptr(), &r, &g, &b, &a));
+        return Color_RGBA_f32.new(.{ .R = r, .G = g, .B = b, .A = a });
     }
     pub fn set_draw_color_scale(self: *Renderer, scale: f32) Error!void {
         return ok_or_fail_err(C.SDL_SetRenderColorScale(self.to_c_ptr(), scale));
@@ -2352,12 +2361,14 @@ pub const Surface = extern struct {
         return key;
     }
     pub fn set_color_mod(self: *Surface, color: Color_RGB_u8) Error!void {
-        return ok_or_fail_err(C.SDL_SetSurfaceColorMod(self.to_c_ptr(), color.r, color.g, color.b));
+        return ok_or_fail_err(C.SDL_SetSurfaceColorMod(self.to_c_ptr(), color.get(.R), color.get(.G), color.get(.B)));
     }
     pub fn get_color_mod(self: *Surface) Error!Color_RGB_u8 {
-        var color: Color_RGB_u8 = Color_RGB_u8{};
-        try ok_or_fail_err(C.SDL_GetSurfaceColorMod(self.to_c_ptr(), &color.r, &color.g, &color.b));
-        return color;
+        var r: u8 = 0;
+        var g: u8 = 0;
+        var b: u8 = 0;
+        try ok_or_fail_err(C.SDL_GetSurfaceColorMod(self.to_c_ptr(), &r, &g, &b));
+        return Color_RGB_u8.new(.{ .R = r, .G = g, .B = b });
     }
     pub fn set_alpha_mod(self: *Surface, alpha: u8) Error!void {
         return ok_or_fail_err(C.SDL_SetSurfaceAlphaMod(self.to_c_ptr(), alpha));
@@ -2402,13 +2413,13 @@ pub const Surface = extern struct {
         return ok_or_fail_err(C.SDL_PremultiplySurfaceAlpha(self.to_c_ptr(), linear));
     }
     pub fn clear(self: *Surface, color: Color_RGBA_f32) Error!void {
-        return ok_or_fail_err(C.SDL_ClearSurface(self.to_c_ptr(), color.r, color.g, color.b, color.a));
+        return ok_or_fail_err(C.SDL_ClearSurface(self.to_c_ptr(), color.get(.R), color.get(.G), color.get(.B), color.get(.A)));
     }
     pub fn fill_rect(self: *Surface, rect: Rect_c_int, color: Color_RGBA_u8) Error!void {
-        return ok_or_fail_err(C.SDL_FillSurfaceRect(self.to_c_ptr(), @ptrCast(@alignCast(&rect)), color.to_raw_int()));
+        return ok_or_fail_err(C.SDL_FillSurfaceRect(self.to_c_ptr(), @ptrCast(@alignCast(&rect)), @bitCast(color)));
     }
     pub fn fill_many_rects(self: *Surface, rects: []const Rect_c_int, color: Color_RGBA_u8) Error!void {
-        return ok_or_fail_err(C.SDL_FillSurfaceRects(self.to_c_ptr(), @ptrCast(@alignCast(rects.ptr)), @intCast(rects.len), color.to_raw_int()));
+        return ok_or_fail_err(C.SDL_FillSurfaceRects(self.to_c_ptr(), @ptrCast(@alignCast(rects.ptr)), @intCast(rects.len), @bitCast(color)));
     }
     pub fn blit_to(self: *Surface, area: IArea, dst: *Surface, dst_area: IArea) Error!void {
         return ok_or_fail_err(C.SDL_BlitSurface(self.to_c_ptr(), area.to_c(), dst.to_c_ptr(), dst_area.to_c()));
@@ -2435,26 +2446,32 @@ pub const Surface = extern struct {
         return ok_or_fail_err(C.SDL_BlitSurface9Grid(self.to_c_ptr(), nine_patch.rect_to_c(), nine_patch.left, nine_patch.right, nine_patch.top, nine_patch.bottom, scale.ratio, scale.mode.to_c(), dst.to_c_ptr(), dst_area.to_c()));
     }
     pub fn closest_valid_color_rgb(self: *Surface, color: Color_RGB_u8) Color_raw_u32 {
-        return Color_raw_u32{ .raw = C.SDL_MapSurfaceRGB(self.to_c_ptr(), color.r, color.g, color.b) };
+        return Color_raw_u32{ .raw = C.SDL_MapSurfaceRGB(self.to_c_ptr(), color.get(.R), color.get(.G), color.get(.B)) };
     }
     pub fn closest_valid_color_rgba(self: *Surface, color: Color_RGBA_u8) Color_raw_u32 {
-        return Color_raw_u32{ .raw = C.SDL_MapSurfaceRGBA(self.to_c_ptr(), color.r, color.g, color.b, color.a) };
+        return Color_raw_u32{ .raw = C.SDL_MapSurfaceRGBA(self.to_c_ptr(), color.get(.R), color.get(.G), color.get(.B), color.get(.A)) };
     }
     pub fn read_pixel(self: *Surface, pos: Vec_c_int) Error!Color_RGBA_u8 {
-        var color = Color_RGBA_u8{};
-        try ok_or_fail_err(C.SDL_ReadSurfacePixel(self.to_c_ptr(), pos.x, pos.y, &color.r, &color.g, &color.b, &color.a));
-        return color;
+        var r: u8 = 0;
+        var g: u8 = 0;
+        var b: u8 = 0;
+        var a: u8 = 0;
+        try ok_or_fail_err(C.SDL_ReadSurfacePixel(self.to_c_ptr(), pos.x, pos.y, &r, &g, &b, &a));
+        return Color_RGBA_u8.new(.{ .R = r, .G = g, .B = b, .A = a });
     }
     pub fn read_pixel_float(self: *Surface, pos: Vec_c_int) Error!Color_RGBA_f32 {
-        var color = Color_RGBA_f32{};
-        try ok_or_fail_err(C.SDL_ReadSurfacePixelFloat(self.to_c_ptr(), pos.x, pos.y, &color.r, &color.g, &color.b, &color.a));
-        return color;
+        var r: f32 = 0;
+        var g: f32 = 0;
+        var b: f32 = 0;
+        var a: f32 = 0;
+        try ok_or_fail_err(C.SDL_ReadSurfacePixelFloat(self.to_c_ptr(), pos.x, pos.y, &r, &g, &b, &a));
+        return Color_RGBA_f32.new(.{ .R = r, .G = g, .B = b, .A = a });
     }
     pub fn write_pixel(self: *Surface, pos: Vec_c_int, color: Color_RGBA_u8) Error!void {
-        return ok_or_fail_err(C.SDL_ReadSurfacePixel(self.to_c_ptr(), pos.x, pos.y, color.r, color.g, color.b, color.a));
+        return ok_or_fail_err(C.SDL_WriteSurfacePixel(self.to_c_ptr(), pos.x, pos.y, color.get(.R), color.get(.G), color.get(.B), color.get(.A)));
     }
     pub fn write_pixel_float(self: *Surface, pos: Vec_c_int, color: Color_RGBA_f32) Error!void {
-        return ok_or_fail_err(C.SDL_WriteSurfacePixelFloat(self.to_c_ptr(), pos.x, pos.y, color.r, color.g, color.b, color.a));
+        return ok_or_fail_err(C.SDL_WriteSurfacePixelFloat(self.to_c_ptr(), pos.x, pos.y, color.get(.R), color.get(.G), color.get(.B), color.get(.A)));
     }
 
     pub const Props = struct {
@@ -2477,7 +2494,7 @@ pub const SurfaceList = extern struct {
 pub const SimpleVertex = extern struct {
     position: Vec_f32 = Vec_f32{},
     color: Color_RGBA_f32 = Color_RGBA_f32{},
-    tex_coord: Vec_f32 = Vec_f32,
+    tex_coord: Vec_f32 = Vec_f32{},
 };
 
 pub const SurfaceFlags = Flags(enum(C.SDL_SurfaceFlags) {
@@ -2561,20 +2578,24 @@ pub const SimpleTexture = extern struct {
         return size;
     }
     pub fn set_color_mod(self: *SimpleTexture, color: Color_RGB_u8) Error!void {
-        return ok_or_fail_err(C.SDL_SetTextureColorMod(self.to_c_ptr(), color.r, color.g, color.b));
+        return ok_or_fail_err(C.SDL_SetTextureColorMod(self.to_c_ptr(), color.get(.R), color.get(.G), color.get(.B)));
     }
     pub fn set_color_mod_float(self: *SimpleTexture, color: Color_RGB_f32) Error!void {
-        return ok_or_fail_err(C.SDL_SetTextureColorModFloat(self.to_c_ptr(), color.r, color.g, color.b));
+        return ok_or_fail_err(C.SDL_SetTextureColorModFloat(self.to_c_ptr(), color.get(.R), color.get(.G), color.get(.B)));
     }
     pub fn get_color_mod(self: *SimpleTexture) Error!Color_RGB_u8 {
-        var color = Color_RGB_u8{};
-        try ok_or_null_err(C.SDL_GetTextureColorMod(self.to_c_ptr(), &color.r, &color.g, &color.b));
-        return color;
+        var r: u8 = 0;
+        var g: u8 = 0;
+        var b: u8 = 0;
+        try ok_or_null_err(C.SDL_GetTextureColorMod(self.to_c_ptr(), &r, &g, &b));
+        return Color_RGB_u8.new(.{ .R = r, .G = g, .B = b });
     }
     pub fn get_color_mod_float(self: *SimpleTexture) Error!Color_RGB_f32 {
-        var color = Color_RGB_f32{};
-        try ok_or_null_err(C.SDL_GetTextureColorModFloat(self.to_c_ptr(), &color.r, &color.g, &color.b));
-        return color;
+        var r: f32 = 0;
+        var g: f32 = 0;
+        var b: f32 = 0;
+        try ok_or_null_err(C.SDL_GetTextureColorModFloat(self.to_c_ptr(), &r, &g, &b));
+        return Color_RGB_f32.new(.{ .R = r, .G = g, .B = b });
     }
     pub fn set_alpha_mod(self: *SimpleTexture, alpha: u8) Error!void {
         return ok_or_fail_err(C.SDL_SetTextureAlphaMod(self.to_c_ptr(), alpha));
@@ -7603,7 +7624,7 @@ pub const GPU_ColorTargetInfo = extern struct {
     texture: ?*GPU_Texture = null,
     mip_level: u32 = 0,
     layer_or_depth_plane: u32 = 0,
-    clear_color: Color_RGBA_f32 = .new_rgba(0, 0, 0, 1),
+    clear_color: Color_RGBA_f32 = Color_RGBA_f32.new(.{ .R = 0, .G = 0, .B = 0, .A = 1 }),
     load_op: GPU_LoadOp = .LOAD,
     store_op: GPU_StoreOp = .STORE,
     resolve_texture: ?*GPU_Texture = null,
@@ -7717,7 +7738,7 @@ pub const GPU_BlitInfo = extern struct {
     source: GPU_BlitRegion = .{},
     destination: GPU_BlitRegion = .{},
     load_op: GPU_LoadOp = .LOAD,
-    clear_color: Color_RGBA_f32 = .BLACK,
+    clear_color: Color_RGBA_f32 = Color_RGBA_f32.new(.{ .R = 0, .G = 0, .B = 0, .A = 1 }),
     flip_mode: FlipMode = .NONE,
     filter: GPU_FilterMode = .LINEAR,
     cycle: bool = false,
@@ -9065,7 +9086,7 @@ pub const MessageBoxColorSlot = enum(C.SDL_MessageBoxColorType) {
 };
 
 pub const MessageBoxColorScheme = extern struct {
-    colors: [5]Color_RGB_u8 = @splat(Color_RGB_u8.BLACK),
+    colors: [5]Color_RGB_u8 = @splat(Color_RGB_u8.new(.{ .R = 0, .G = 0, .B = 0 })),
 
     pub const to_c_ptr = c_non_opaque_conversions(MessageBoxColorScheme, C.SDL_MessageBoxColorScheme).to_c_ptr;
     pub const from_c_ptr = c_non_opaque_conversions(MessageBoxColorScheme, C.SDL_MessageBoxColorScheme).from_c_ptr;
@@ -9309,3 +9330,40 @@ pub const TrayEntryFlags = Flags(enum(u32) {
 }, null);
 
 pub const TrayCallback = fn (userdata: ?*anyopaque, entry: ?*C.SDL_TrayEntry) callconv(.c) void;
+
+test "SDL3 -> color wrapper layouts match the C structs" {
+    const rgba = Color_RGBA_u8.new(.{ .R = 1, .G = 2, .B = 3, .A = 4 });
+    const c_rgba: C.SDL_Color = @as(*const C.SDL_Color, @ptrCast(@alignCast(&rgba))).*;
+    try std.testing.expectEqual(@as(u8, 1), c_rgba.r);
+    try std.testing.expectEqual(@as(u8, 2), c_rgba.g);
+    try std.testing.expectEqual(@as(u8, 3), c_rgba.b);
+    try std.testing.expectEqual(@as(u8, 4), c_rgba.a);
+    try std.testing.expectEqual(@sizeOf(C.SDL_Color), @sizeOf(Color_RGBA_u8));
+    try std.testing.expectEqual(@alignOf(C.SDL_Color), @alignOf(Color_RGBA_u8));
+
+    const rgba_f = Color_RGBA_f32.new(.{ .R = 1, .G = 2, .B = 3, .A = 4 });
+    const c_rgba_f: C.SDL_FColor = @as(*const C.SDL_FColor, @ptrCast(@alignCast(&rgba_f))).*;
+    try std.testing.expectEqual(@as(f32, 1), c_rgba_f.r);
+    try std.testing.expectEqual(@as(f32, 2), c_rgba_f.g);
+    try std.testing.expectEqual(@as(f32, 3), c_rgba_f.b);
+    try std.testing.expectEqual(@as(f32, 4), c_rgba_f.a);
+    try std.testing.expectEqual(@sizeOf(C.SDL_FColor), @sizeOf(Color_RGBA_f32));
+    try std.testing.expectEqual(@alignOf(C.SDL_FColor), @alignOf(Color_RGBA_f32));
+
+    const rgb = Color_RGB_u8.new(.{ .R = 1, .G = 2, .B = 3 });
+    const c_rgb: C.SDL_MessageBoxColor = @as(*const C.SDL_MessageBoxColor, @ptrCast(@alignCast(&rgb))).*;
+    try std.testing.expectEqual(@as(u8, 1), c_rgb.r);
+    try std.testing.expectEqual(@as(u8, 2), c_rgb.g);
+    try std.testing.expectEqual(@as(u8, 3), c_rgb.b);
+    try std.testing.expectEqual(@sizeOf(C.SDL_MessageBoxColor), @sizeOf(Color_RGB_u8));
+    try std.testing.expectEqual(@alignOf(C.SDL_MessageBoxColor), @alignOf(Color_RGB_u8));
+
+    try std.testing.expectEqual(@sizeOf(C.SDL_Vertex), @sizeOf(SimpleVertex));
+    try std.testing.expectEqual(@alignOf(C.SDL_Vertex), @alignOf(SimpleVertex));
+    try std.testing.expectEqual(@sizeOf(C.SDL_MessageBoxColorScheme), @sizeOf(MessageBoxColorScheme));
+    try std.testing.expectEqual(@alignOf(C.SDL_MessageBoxColorScheme), @alignOf(MessageBoxColorScheme));
+    try std.testing.expectEqual(@sizeOf(C.SDL_GPUColorTargetInfo), @sizeOf(GPU_ColorTargetInfo));
+    try std.testing.expectEqual(@alignOf(C.SDL_GPUColorTargetInfo), @alignOf(GPU_ColorTargetInfo));
+    try std.testing.expectEqual(@sizeOf(C.SDL_GPUBlitInfo), @sizeOf(GPU_BlitInfo));
+    try std.testing.expectEqual(@alignOf(C.SDL_GPUBlitInfo), @alignOf(GPU_BlitInfo));
+}

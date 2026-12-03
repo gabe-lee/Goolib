@@ -105,11 +105,19 @@ pub const Tag = extern struct {
     }
 };
 
-/// VERIFY(rule 15): `hb_color_t` is a host-endian packed ARGB integer, so it
-/// keeps a single-field integer wrapper instead of the byte-oriented Root.Color.
-pub const Color = extern struct {
-    val: u32,
+/// `hb_color_t` is a packed 32-bit BGRA value with blue in the most
+/// significant byte, so it maps directly onto Root.Color's packed channels.
+pub const Color = Root.Color.ColorAdvanced(
+    Root.Color.Channel_BGRA,
+    .packed_bits(.{
+        .storage_info = .{ .total_storage_type = u32 },
+        .channel_bit_sizes = .{ .B = 8, .G = 8, .R = 8, .A = 8 },
+    }),
+    .ENUM_VAL_ORDER_IS_HOST_ENDIAN_MSB_TO_LSB_ORDER,
+    .{},
+);
 
+pub const ColorUtils = struct {
     pub const to_c = c_non_opaque_conversions(Color, C.hb_color_t).to_c;
     pub const from_c = c_non_opaque_conversions(Color, C.hb_color_t).from_c;
     pub const to_c_ptr = c_non_opaque_conversions(Color, C.hb_color_t).to_c_ptr;
@@ -117,20 +125,27 @@ pub const Color = extern struct {
     pub const to_c_ptr_const = c_non_opaque_conversions(Color, C.hb_color_t).to_c_ptr_const;
     pub const from_c_ptr_const = c_non_opaque_conversions(Color, C.hb_color_t).from_c_ptr_const;
 
-    pub fn get_alpha(self: Color) u8 {
-        return C.hb_color_get_alpha(self.to_c());
+    /// Constructs a color using HarfBuzz's `HB_COLOR(b, g, r, a)` argument order.
+    pub fn new(blue: u8, green: u8, red: u8, alpha: u8) Color {
+        var out = Color{};
+        out.set(.B, blue);
+        out.set(.G, green);
+        out.set(.R, red);
+        out.set(.A, alpha);
+        return out;
     }
 
-    pub fn get_red(self: Color) u8 {
-        return C.hb_color_get_red(self.to_c());
+    pub fn get_alpha(color: Color) u8 {
+        return color.get(.A);
     }
-
-    pub fn get_green(self: Color) u8 {
-        return C.hb_color_get_green(self.to_c());
+    pub fn get_red(color: Color) u8 {
+        return color.get(.R);
     }
-
-    pub fn get_blue(self: Color) u8 {
-        return C.hb_color_get_blue(self.to_c());
+    pub fn get_green(color: Color) u8 {
+        return color.get(.G);
+    }
+    pub fn get_blue(color: Color) u8 {
+        return color.get(.B);
     }
 };
 
@@ -1484,7 +1499,7 @@ pub const Font = opaque {
     }
 
     pub fn paint_glyph_or_fail(self: *Font, glyph: Codepoint, pfuncs: ?*PaintFuncs, paint_data: ?*anyopaque, palette_index: c_uint, foreground: Color) bool {
-        return C.hb_font_paint_glyph_or_fail(@ptrCast(@alignCast(self)), glyph, @ptrCast(pfuncs), paint_data, palette_index, foreground.to_c()) != 0;
+        return C.hb_font_paint_glyph_or_fail(@ptrCast(@alignCast(self)), glyph, @ptrCast(pfuncs), paint_data, palette_index, ColorUtils.to_c(foreground)) != 0;
     }
 
     pub fn get_glyph(self: *Font, unicode: Codepoint, variation_selector: Codepoint, glyph: ?*Codepoint) bool {
@@ -1540,7 +1555,7 @@ pub const Font = opaque {
     }
 
     pub fn paint_glyph(self: *Font, glyph: Codepoint, pfuncs: ?*PaintFuncs, paint_data: ?*anyopaque, palette_index: c_uint, foreground: Color) void {
-        C.hb_font_paint_glyph(@ptrCast(@alignCast(self)), glyph, @ptrCast(pfuncs), paint_data, palette_index, foreground.to_c());
+        C.hb_font_paint_glyph(@ptrCast(@alignCast(self)), glyph, @ptrCast(pfuncs), paint_data, palette_index, ColorUtils.to_c(foreground));
     }
 
     pub fn create(face: ?*Face) ?*Font {
@@ -2896,7 +2911,7 @@ pub const PaintFuncs = opaque {
     }
 
     pub fn paint_fill_glyph(self: *PaintFuncs, paint_data: ?*anyopaque, glyph: Codepoint, font: ?*Font, is_foreground: bool, color: Color) void {
-        C.hb_paint_fill_glyph(@ptrCast(@alignCast(self)), paint_data, glyph, @ptrCast(font), @intFromBool(is_foreground), color.to_c());
+        C.hb_paint_fill_glyph(@ptrCast(@alignCast(self)), paint_data, glyph, @ptrCast(font), @intFromBool(is_foreground), ColorUtils.to_c(color));
     }
 
     pub fn paint_push_clip_glyph(self: *PaintFuncs, paint_data: ?*anyopaque, glyph: Codepoint, font: ?*Font) void {
@@ -2920,7 +2935,7 @@ pub const PaintFuncs = opaque {
     }
 
     pub fn paint_color(self: *PaintFuncs, paint_data: ?*anyopaque, is_foreground: bool, color: Color) void {
-        C.hb_paint_color(@ptrCast(@alignCast(self)), paint_data, @intFromBool(is_foreground), color.to_c());
+        C.hb_paint_color(@ptrCast(@alignCast(self)), paint_data, @intFromBool(is_foreground), ColorUtils.to_c(color));
     }
 
     pub fn paint_image(self: *PaintFuncs, paint_data: ?*anyopaque, image: ?*Blob, width: c_uint, height: c_uint, format: Tag, slant: f32, extents: ?*GlyphExtents) void {
@@ -3558,4 +3573,17 @@ test "HarfBuzz -> Sanity check" {
     var micro: c_uint = 0;
     version(&major, &minor, &micro);
     try std.testing.expect(major == 14);
+}
+
+test "HarfBuzz -> Color packed layout matches hb_color_t" {
+    const color = ColorUtils.new(0x11, 0x22, 0x33, 0x44);
+    try std.testing.expectEqual(@as(u32, 0x11223344), color.raw);
+    try std.testing.expectEqual(@as(u8, 0x33), ColorUtils.get_red(color));
+    try std.testing.expectEqual(@as(u8, 0x22), ColorUtils.get_green(color));
+    try std.testing.expectEqual(@as(u8, 0x11), ColorUtils.get_blue(color));
+    try std.testing.expectEqual(@as(u8, 0x44), ColorUtils.get_alpha(color));
+    try std.testing.expectEqual(@as(u32, 0x11223344), ColorUtils.to_c(color));
+    try std.testing.expectEqual(color.raw, ColorUtils.from_c(@as(C.hb_color_t, 0x11223344)).raw);
+    try std.testing.expectEqual(@sizeOf(C.hb_color_t), @sizeOf(Color));
+    try std.testing.expectEqual(@alignOf(C.hb_color_t), @alignOf(Color));
 }

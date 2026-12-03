@@ -284,6 +284,24 @@ pub const ExtraOptions = struct {
     DISABLE_SIMD: bool = false,
 };
 
+/// Common separable blend modes. `normal` simply takes the source color.
+pub const BlendMode = enum {
+    normal,
+    multiply,
+    screen,
+    overlay,
+    darken,
+    lighten,
+    color_dodge,
+    color_burn,
+    hard_light,
+    soft_light,
+    difference,
+    exclusion,
+    add,
+    subtract,
+};
+
 pub fn ColorAdvanced(comptime CHANNELS: type, comptime CHANNEL_PACKING: ChannelPacking(CHANNELS), comptime CHANNEL_ORDER: ChannelOrder, comptime EXTRA: ExtraOptions) type {
     ct_assert_with_reason(Types.type_is_enum(CHANNELS), @src(), "type `CHANNELS_ENUM` must be an enum type, got type `{s}`", .{@typeName(CHANNELS)});
     ct_assert_with_reason(Types.enum_is_exhaustive(CHANNELS), @src(), "type `CHANNELS_ENUM` must be an exhaustive enum type", .{@typeName(CHANNELS)});
@@ -394,8 +412,8 @@ pub fn ColorAdvanced(comptime CHANNELS: type, comptime CHANNEL_PACKING: ChannelP
         pub const CHANNEL_COUNT = CHANNEL_COUNT_;
         pub const CHANNEL_COUNT_MINUS_ONE = CHANNEL_COUNT - 1;
         pub const TOTAL_SIZE = @sizeOf(Self);
-        pub const ZERO_VALS = Self{};
-        pub const MAX_VALS: Self = make: {
+        pub const ZERO = Self{};
+        pub const MAX: Self = make: {
             var out: Self = .{};
             for (0..CHANNEL_COUNT) |i| {
                 const chan = idx_to_chan(i);
@@ -403,11 +421,27 @@ pub fn ColorAdvanced(comptime CHANNELS: type, comptime CHANNEL_PACKING: ChannelP
             }
             break :make out;
         };
-        pub const MIN_VALS: Self = make: {
+        pub const MAX_FLOAT: FloatColor = make: {
+            var out: FloatColor = .{};
+            for (0..CHANNEL_COUNT) |i| {
+                const chan = idx_to_chan(i);
+                out.set(chan, num_cast(canonical_channel_max(chan), FloatType));
+            }
+            break :make out;
+        };
+        pub const MIN: Self = make: {
             var out: Self = .{};
             for (0..CHANNEL_COUNT) |i| {
                 const chan = idx_to_chan(i);
                 out.set(chan, canonical_channel_min(chan));
+            }
+            break :make out;
+        };
+        pub const MIN_FLOAT: FloatColor = make: {
+            var out: FloatColor = .{};
+            for (0..CHANNEL_COUNT) |i| {
+                const chan = idx_to_chan(i);
+                out.set(chan, num_cast(canonical_channel_min(chan), FloatType));
             }
             break :make out;
         };
@@ -416,7 +450,6 @@ pub fn ColorAdvanced(comptime CHANNELS: type, comptime CHANNEL_PACKING: ChannelP
             .PACKED_BITS => |PACK| PACK.storage_info.working_float != null,
         };
         pub const WideChannelType = WIDE_CHAN_TYPE;
-        // pub const WideChannelColor = ColorAdvanced(CHANNELS, .whole_types(StorageWorkingInfoWhole{ .storage_type = WideChannelType }), CHANNEL_ORDER, EXTRA);
         pub const ChannelVec = @Vector(CHANNEL_COUNT, WideChannelType);
         pub const CHANNEL_VEC_ALIGN = @alignOf(ChannelVec);
         pub const WorkType: type = WORK_TYPE;
@@ -427,41 +460,25 @@ pub fn ColorAdvanced(comptime CHANNELS: type, comptime CHANNEL_PACKING: ChannelP
         pub const FloatColor = ColorAdvanced(CHANNELS, .whole_types(StorageWorkingInfoWhole{ .storage_type = FloatType }), CHANNEL_ORDER, EXTRA);
         pub const FloatVec = @Vector(CHANNEL_COUNT, FloatType);
         pub const FLOAT_VEC_ALIGN = @alignOf(FloatVec);
-        pub const VAL_RANGES: FloatColor = make: {
+        pub const VAL_RANGES_FLOAT: FloatColor = make: {
             var out: FloatColor = .{};
             for (0..CHANNEL_COUNT) |i| {
                 const chan = idx_to_chan(i);
-                const min_f: FloatType = num_cast(MIN_VALS.get(chan), FloatType);
-                const max_f: FloatType = num_cast(MAX_VALS.get(chan), FloatType);
+                const min_f: FloatType = num_cast(MIN.get(chan), FloatType);
+                const max_f: FloatType = num_cast(MAX.get(chan), FloatType);
                 out.set(chan, max_f - min_f);
             }
             break :make out;
         };
-        // pub const UnpackedType: type = switch (CHANNEL_PACKING) {
-        //     .WHOLE_TYPES => WideChannelType,
-        //     .PACKED_BITS => |PACK| @Int(PACK.storage_info.channel_signedness, WIDEST_PACKED_BITS),
-        // };
-        // pub const UnpackedColor = ColorAdvanced(CHANNELS, .whole_types(StorageWorkingInfoWhole{ .storage_type = UnpackedType }), CHANNEL_ORDER);
-        // const SIMD_WORK_LEN: comptime_int = if (std.simd.suggestVectorLength(WorkType)) |LEN| LEN else 0;
-        // const SIMD_FLOAT_LEN: comptime_int = if (std.simd.suggestVectorLength(FloatType)) |LEN| LEN else 0;
-        // const USE_SIMD_WORK = SIMD_WORK_LEN > 1 and SIMD_WORK_LEN <= CHANNEL_COUNT;
-        // const USE_SIMD_FLOAT = SIMD_FLOAT_LEN > 1 and SIMD_FLOAT_LEN <= CHANNEL_COUNT;
-        // const SimdWorkVec = if (USE_SIMD_WORK) @Vector(SIMD_WORK_LEN, WorkType) else void;
-        // const SimdFloatVec = if (USE_SIMD_FLOAT) @Vector(SIMD_FLOAT_LEN, FloatType) else void;
-        // const SIMD_WORK_ALIGN = @alignOf(SimdWorkVec);
-        // const SIMD_FLOAT_ALIGN = @alignOf(SimdFloatVec);
         const NO_SIMD = EXTRA.DISABLE_SIMD;
         const NORM_ZERO: FloatType = 0.0;
         pub const CHANNEL_ZERO: WideChannelType = 0;
         pub const ColorChannel = CHANNELS;
         pub const ColorChannelBackingInt = CHANNEL_BACKING_INT;
-        /// Alias kept for compatibility with code that refers to a color's channel enum.
-        pub const Channel = CHANNELS;
         pub const TYPE = WideChannelType;
         pub const CHANNEL_TYPE = WideChannelType;
         pub const ByteSize = TOTAL_SIZE;
         pub const BYTE_SIZE = TOTAL_SIZE;
-        pub const ZERO = ZERO_VALS;
         pub const Raw = TOTAL_TYPE;
         pub const IS_PACKED = CHANNEL_PACKING == .PACKED_BITS;
         pub const IS_SIGNED = switch (CHANNEL_PACKING) {
@@ -521,7 +538,7 @@ pub fn ColorAdvanced(comptime CHANNELS: type, comptime CHANNEL_PACKING: ChannelP
         fn canonical_channel_min(comptime chan: ColorChannel) ChannelType(chan) {
             const C = ChannelType(chan);
             return switch (comptime CHANNEL_PACKING) {
-                .WHOLE_TYPES => |WHOLE| if (WHOLE.storage_min_val) |MIN| MIN.unwrap() else switch (@typeInfo(C)) {
+                .WHOLE_TYPES => |WHOLE| if (WHOLE.storage_min_val) |MIN_| MIN_.unwrap() else switch (@typeInfo(C)) {
                     .int => math.minInt(C),
                     .float => 0.0,
                     else => unreachable,
@@ -535,7 +552,7 @@ pub fn ColorAdvanced(comptime CHANNELS: type, comptime CHANNEL_PACKING: ChannelP
         fn canonical_channel_max(comptime chan: ColorChannel) ChannelType(chan) {
             const C = ChannelType(chan);
             return switch (comptime CHANNEL_PACKING) {
-                .WHOLE_TYPES => |WHOLE| if (WHOLE.storage_max_val) |MAX| MAX.unwrap() else switch (@typeInfo(C)) {
+                .WHOLE_TYPES => |WHOLE| if (WHOLE.storage_max_val) |MAX_| MAX_.unwrap() else switch (@typeInfo(C)) {
                     .int => math.maxInt(C),
                     .float => 1.0,
                     else => unreachable,
@@ -550,8 +567,8 @@ pub fn ColorAdvanced(comptime CHANNELS: type, comptime CHANNEL_PACKING: ChannelP
             return switch (comptime CHANNEL_PACKING) {
                 .WHOLE_TYPES => |WHOLE| switch (@typeInfo(WHOLE.storage_type)) {
                     .float => backend: {
-                        const min_v = MIN_VALS.get(idx_to_chan(0));
-                        const max_v = MAX_VALS.get(idx_to_chan(0));
+                        const min_v = MIN.get(idx_to_chan(0));
+                        const max_v = MAX.get(idx_to_chan(0));
                         break :backend min_v == 0.0 and max_v == 1.0;
                     },
                     else => false,
@@ -637,8 +654,8 @@ pub fn ColorAdvanced(comptime CHANNELS: type, comptime CHANNEL_PACKING: ChannelP
                 const NewFloatVec = @Vector(CHANNEL_COUNT, NewFloatType);
                 const self_vec: ChannelVec = @bitCast(self.raw);
                 const float_vec: NewFloatVec = num_cast(self_vec, NewFloatVec);
-                const min_vec: ChannelVec = comptime @bitCast(MIN_VALS.raw);
-                const max_vec: ChannelVec = comptime @bitCast(MAX_VALS.raw);
+                const min_vec: ChannelVec = comptime @bitCast(MIN.raw);
+                const max_vec: ChannelVec = comptime @bitCast(MAX.raw);
                 const min_vec_f: NewFloatVec = comptime num_cast(min_vec, NewFloatVec);
                 const max_vec_f: NewFloatVec = comptime num_cast(max_vec, NewFloatVec);
                 const range_vec_f: NewFloatVec = max_vec_f - min_vec_f;
@@ -656,10 +673,8 @@ pub fn ColorAdvanced(comptime CHANNELS: type, comptime CHANNEL_PACKING: ChannelP
                 return out;
             } else {
                 const norm_vec: FloatVec = @bitCast(in.raw);
-                const min_vec: ChannelVec = comptime @bitCast(MIN_VALS.raw);
-                const max_vec: ChannelVec = comptime @bitCast(MAX_VALS.raw);
-                const min_vec_f: FloatVec = comptime num_cast(min_vec, FloatVec);
-                const max_vec_f: FloatVec = comptime num_cast(max_vec, FloatVec);
+                const min_vec_f: FloatVec = comptime @bitCast(MIN_FLOAT.raw);
+                const max_vec_f: FloatVec = comptime @bitCast(MAX_FLOAT.raw);
                 const range_vec_f: FloatVec = max_vec_f - min_vec_f;
                 const float_vec: FloatVec = (norm_vec * range_vec_f) + min_vec_f;
                 const self_vec: ChannelVec = num_cast(float_vec, ChannelVec);
@@ -749,11 +764,10 @@ pub fn ColorAdvanced(comptime CHANNELS: type, comptime CHANNEL_PACKING: ChannelP
         pub fn get_normalized(self: Self, comptime chan: ColorChannel) FloatType {
             const F = FloatType;
             const val = self.get(chan);
-            const range = comptime VAL_RANGES.get(chan);
-            const min = comptime MIN_VALS.get(chan);
+            const range_f = comptime VAL_RANGES_FLOAT.get(chan);
+            const min = comptime MIN.get(chan);
             const val_f = num_cast(val, F);
             const min_f = comptime num_cast(min, F);
-            const range_f = comptime num_cast(range, F);
             return (val_f - min_f) / range_f;
         }
         pub inline fn get_float(self: Self, comptime chan: ColorChannel) FloatType {
@@ -762,24 +776,23 @@ pub fn ColorAdvanced(comptime CHANNELS: type, comptime CHANNEL_PACKING: ChannelP
         pub fn get_normalized_rt(self: Self, chan: ColorChannel) FloatType {
             const F = FloatType;
             const val = self.get_rt(chan);
-            const range = VAL_RANGES.get_rt(chan);
-            const min = MIN_VALS.get_rt(chan);
+            const range_f = VAL_RANGES_FLOAT.get_rt(chan);
+            const min = MIN.get_rt(chan);
             const val_f = num_cast(val, F);
             const min_f = num_cast(min, F);
-            const range_f = num_cast(range, F);
             return (val_f - min_f) / range_f;
         }
         pub inline fn get_float_rt(self: Self, chan: ColorChannel) FloatType {
             return num_cast(self.get_rt(chan), FloatType);
         }
-        pub fn with_channel_set(self: Self, comptime chan: ColorChannel, val: ChannelType(chan)) Self {
+        pub fn with_set(self: Self, comptime chan: ColorChannel, val: ChannelType(chan)) Self {
             var new_self = self;
             switch (comptime CHANNEL_PACKING) {
                 .WHOLE_TYPES => |WHOLE| {
-                    const max_val: ?ChannelType(chan) = comptime if (WHOLE.storage_max_val) |MAX| @as(ChannelType(chan), MAX.unwrap()) else null;
-                    const min_val: ?ChannelType(chan) = comptime if (WHOLE.storage_min_val) |MIN| @as(ChannelType(chan), MIN.unwrap()) else null;
-                    const v2 = if (max_val) |MAX| @min(val, MAX) else val;
-                    const v3 = if (min_val) |MIN| @max(v2, MIN) else v2;
+                    const max_val: ?ChannelType(chan) = comptime if (WHOLE.storage_max_val) |MAX_| @as(ChannelType(chan), MAX_.unwrap()) else null;
+                    const min_val: ?ChannelType(chan) = comptime if (WHOLE.storage_min_val) |MIN_| @as(ChannelType(chan), MIN_.unwrap()) else null;
+                    const v2 = if (max_val) |MAX_| @min(val, MAX_) else val;
+                    const v3 = if (min_val) |MIN_| @max(v2, MIN_) else v2;
                     switch (comptime CHANNEL_ORDER) {
                         .ENUM_VAL_ORDER_IS_ADDRESS_ORDER => new_self.raw[@intCast(@backingInt(chan))] = v3,
                         .ENUM_VAL_ORDER_IS_REVERSE_ADDRESS_ORDER => new_self.raw[@intCast(CHANNEL_COUNT_MINUS_ONE - @backingInt(chan))] = v3,
@@ -808,39 +821,38 @@ pub fn ColorAdvanced(comptime CHANNELS: type, comptime CHANNEL_PACKING: ChannelP
             return new_self;
         }
         pub inline fn set(self: *Self, comptime chan: ColorChannel, val: ChannelType(chan)) void {
-            self.* = self.with_channel_set(chan, val);
+            self.* = self.with_set(chan, val);
         }
-        pub fn with_channel_set_normalized(self: Self, comptime chan: ColorChannel, val_norm: FloatType) Self {
+        pub fn with_set_normalized(self: Self, comptime chan: ColorChannel, val_norm: FloatType) Self {
             const F = FloatType;
             const C = ChannelType(chan);
-            const range = comptime VAL_RANGES.get(chan);
-            const min = comptime MIN_VALS.get(chan);
+            const range_f = comptime VAL_RANGES_FLOAT.get(chan);
+            const min = comptime MIN.get(chan);
             const min_f = comptime num_cast(min, F);
-            const range_f = comptime num_cast(range, F);
             const val_f = (val_norm * range_f) + min_f;
             const val = num_cast(val_f, C);
-            return self.with_channel_set(chan, val);
+            return self.with_set(chan, val);
         }
         pub inline fn set_normalized(self: *Self, comptime chan: ColorChannel, val_norm: FloatType) void {
-            self.* = self.with_channel_set_normalized(chan, val_norm);
+            self.* = self.with_set_normalized(chan, val_norm);
         }
-        pub fn with_channel_set_float(self: Self, comptime chan: ColorChannel, val_float: FloatType) Self {
+        pub fn with_set_float(self: Self, comptime chan: ColorChannel, val_float: FloatType) Self {
             const C = ChannelType(chan);
             const val = num_cast(val_float, C);
-            return self.with_channel_set(chan, val);
+            return self.with_set(chan, val);
         }
         pub fn set_float(self: *Self, comptime chan: ColorChannel, val_float: FloatType) void {
-            self.* = self.with_channel_set_float(chan, val_float);
+            self.* = self.with_set_float(chan, val_float);
         }
 
-        pub fn with_channel_set_rt(self: Self, chan: ColorChannel, val: WideChannelType) Self {
+        pub fn with_set_rt(self: Self, chan: ColorChannel, val: WideChannelType) Self {
             var new_self = self;
             switch (comptime CHANNEL_PACKING) {
                 .WHOLE_TYPES => |WHOLE| {
-                    const max_val: ?WideChannelType = comptime if (WHOLE.storage_max_val) |MAX| @as(WideChannelType, MAX.unwrap()) else null;
-                    const min_val: ?WideChannelType = comptime if (WHOLE.storage_min_val) |MIN| @as(WideChannelType, MIN.unwrap()) else null;
-                    const v2 = if (max_val) |MAX| @min(val, MAX) else val;
-                    const v3 = if (min_val) |MIN| @max(v2, MIN) else v2;
+                    const max_val: ?WideChannelType = comptime if (WHOLE.storage_max_val) |MAX_| @as(WideChannelType, MAX_.unwrap()) else null;
+                    const min_val: ?WideChannelType = comptime if (WHOLE.storage_min_val) |MIN_| @as(WideChannelType, MIN_.unwrap()) else null;
+                    const v2 = if (max_val) |MAX_| @min(val, MAX_) else val;
+                    const v3 = if (min_val) |MIN_| @max(v2, MIN_) else v2;
                     switch (comptime CHANNEL_ORDER) {
                         .ENUM_VAL_ORDER_IS_ADDRESS_ORDER => new_self.raw[@intCast(@backingInt(chan))] = v3,
                         .ENUM_VAL_ORDER_IS_REVERSE_ADDRESS_ORDER => new_self.raw[@intCast(CHANNEL_COUNT_MINUS_ONE - @backingInt(chan))] = v3,
@@ -875,27 +887,26 @@ pub fn ColorAdvanced(comptime CHANNELS: type, comptime CHANNEL_PACKING: ChannelP
             return new_self;
         }
         pub inline fn set_rt(self: *Self, chan: ColorChannel, val: WideChannelType) void {
-            self.* = self.with_channel_set_rt(chan, val);
+            self.* = self.with_set_rt(chan, val);
         }
-        pub fn with_channel_set_normalized_rt(self: Self, chan: ColorChannel, val_norm: FloatType) Self {
+        pub fn with_set_normalized_rt(self: Self, chan: ColorChannel, val_norm: FloatType) Self {
             const F = FloatType;
-            const range = VAL_RANGES.get_rt(chan);
-            const min = MIN_VALS.get_rt(chan);
+            const range_f = VAL_RANGES_FLOAT.get_rt(chan);
+            const min = MIN.get_rt(chan);
             const min_f = num_cast(min, F);
-            const range_f = num_cast(range, F);
             const val_f = (val_norm * range_f) + min_f;
             const val = num_cast(val_f, WideChannelType);
-            return self.with_channel_set_rt(chan, val);
+            return self.with_set_rt(chan, val);
         }
         pub inline fn set_normalized_rt(self: *Self, chan: ColorChannel, val_norm: FloatType) void {
-            self.* = self.with_channel_set_normalized_rt(chan, val_norm);
+            self.* = self.with_set_normalized_rt(chan, val_norm);
         }
-        pub fn with_channel_set_float_rt(self: Self, chan: ColorChannel, val_float: FloatType) Self {
+        pub fn with_set_float_rt(self: Self, chan: ColorChannel, val_float: FloatType) Self {
             const val = num_cast(val_float, WideChannelType);
-            return self.with_channel_set_rt(chan, val);
+            return self.with_set_rt(chan, val);
         }
         pub fn set_float_rt(self: *Self, chan: ColorChannel, val_float: FloatType) void {
-            self.* = self.with_channel_set_float_rt(chan, val_float);
+            self.* = self.with_set_float_rt(chan, val_float);
         }
 
         pub fn swizzle_in_channel_enum_val_order(self: Self, comptime channel_selection: [CHANNEL_COUNT]ColorChannel) Self {
@@ -1241,6 +1252,653 @@ pub fn ColorAdvanced(comptime CHANNELS: type, comptime CHANNEL_PACKING: ChannelP
                 if (comptime has_channel("A")) Math.normalized_float_to_int(self.get_normalized(.A), u8) else 255,
             };
         }
+
+        // ------------------------------------------------------------------
+        // Channel requirements and validation helpers
+        // ------------------------------------------------------------------
+
+        /// Compile-time assertion that this color type has a channel with `name`.
+        pub inline fn require_channel(comptime name: []const u8) void {
+            ct_assert_with_reason(has_channel(name), @src(), "color type `{s}` does not have a `{s}` channel", .{ @typeName(Self), name });
+        }
+        /// Compile-time assertion that this color type has every channel in `names`.
+        pub inline fn require_channels(comptime names: []const []const u8) void {
+            inline for (names) |name| require_channel(name);
+        }
+        pub inline fn require_rgb() void {
+            require_channels(&.{ "R", "G", "B" });
+        }
+        pub inline fn require_rgba() void {
+            require_channels(&.{ "R", "G", "B", "A" });
+        }
+
+        fn channel_lane_index(comptime chan: ColorChannel) usize {
+            return switch (comptime CHANNEL_ORDER) {
+                .ENUM_VAL_ORDER_IS_ADDRESS_ORDER => @intCast(@backingInt(chan)),
+                .ENUM_VAL_ORDER_IS_REVERSE_ADDRESS_ORDER => @intCast(CHANNEL_COUNT_MINUS_ONE - @backingInt(chan)),
+                .ENUM_VAL_ORDER_IS_HOST_ENDIAN_LSB_TO_MSB_ORDER => switch (NATIVE_ENDIAN) {
+                    .little => @intCast(@backingInt(chan)),
+                    .big => @intCast(CHANNEL_COUNT_MINUS_ONE - @backingInt(chan)),
+                },
+                .ENUM_VAL_ORDER_IS_HOST_ENDIAN_MSB_TO_LSB_ORDER => switch (NATIVE_ENDIAN) {
+                    .little => @intCast(CHANNEL_COUNT_MINUS_ONE - @backingInt(chan)),
+                    .big => @intCast(@backingInt(chan)),
+                },
+            };
+        }
+        fn lanes_for_channels(comptime names: []const []const u8) @Vector(CHANNEL_COUNT, bool) {
+            var mask: @Vector(CHANNEL_COUNT, bool) = @splat(false);
+            inline for (names) |name| {
+                inline for (0..CHANNEL_COUNT) |i| {
+                    const chan = idx_to_chan(i);
+                    if (comptime std.mem.eql(u8, @tagName(chan), name)) {
+                        mask[comptime channel_lane_index(chan)] = true;
+                    }
+                }
+            }
+            return mask;
+        }
+        fn lanes_for_channels_enum(comptime chans: []const ColorChannel) @Vector(CHANNEL_COUNT, bool) {
+            var mask: @Vector(CHANNEL_COUNT, bool) = @splat(false);
+            inline for (chans) |chan| {
+                mask[comptime channel_lane_index(chan)] = true;
+            }
+            return mask;
+        }
+        fn normalized_vec(self: Self) FloatVec {
+            return @bitCast(self.get_float_norm_color().raw);
+        }
+        fn from_normalized_vec(vec: FloatVec) Self {
+            return Self.from_float_norm_color(FloatColor{ .raw = @bitCast(vec) });
+        }
+        fn raw_float_vec(self: Self) FloatVec {
+            return @bitCast(self.get_float_color().raw);
+        }
+        fn from_raw_float_vec(vec: FloatVec) Self {
+            return Self.from_float_color(FloatColor{ .raw = @bitCast(vec) });
+        }
+        fn luminance_weights_vec() FloatVec {
+            var weights: FloatVec = @splat(0);
+            weights[comptime channel_lane_index(.R)] = 0.2126;
+            weights[comptime channel_lane_index(.G)] = 0.7152;
+            weights[comptime channel_lane_index(.B)] = 0.0722;
+            return weights;
+        }
+
+        // ------------------------------------------------------------------
+        // HSL / HSV
+        // ------------------------------------------------------------------
+
+        /// Hue in degrees `[0, 360)`, saturation and lightness in `[0, 1]`.
+        pub const HSL = struct {
+            h: FloatType = 0,
+            s: FloatType = 0,
+            l: FloatType = 0,
+        };
+        /// Hue in degrees `[0, 360)`, saturation and value in `[0, 1]`.
+        pub const HSV = struct {
+            h: FloatType = 0,
+            s: FloatType = 0,
+            v: FloatType = 0,
+        };
+
+        inline fn wrap_hue(hue: FloatType) FloatType {
+            var h = hue;
+            while (h < 0) h += 360;
+            while (h >= 360) h -= 360;
+            return h;
+        }
+        fn hue_from_rgb(r: FloatType, g: FloatType, b: FloatType, max_c: FloatType, delta: FloatType) FloatType {
+            if (delta == 0) return 0;
+            var hue = if (max_c == r)
+                (g - b) / delta
+            else if (max_c == g)
+                (b - r) / delta + 2
+            else
+                (r - g) / delta + 4;
+            if (hue < 0) hue += 6;
+            if (hue >= 6) hue -= 6;
+            return hue * 60;
+        }
+        fn rgb_to_hsl(r: FloatType, g: FloatType, b: FloatType) HSL {
+            const max_c = @max(r, @max(g, b));
+            const min_c = @min(r, @min(g, b));
+            const delta = max_c - min_c;
+            const l = (max_c + min_c) * 0.5;
+            const denom = 1 - @abs(2 * l - 1);
+            const s = if (delta == 0 or denom <= 0) 0 else delta / denom;
+            return .{ .h = hue_from_rgb(r, g, b, max_c, delta), .s = Math.clamp_0_to_1(s), .l = Math.clamp_0_to_1(l) };
+        }
+        fn hsl_to_rgb(hsl: HSL) [3]FloatType {
+            const h = wrap_hue(hsl.h);
+            const s = Math.clamp_0_to_1(hsl.s);
+            const l = Math.clamp_0_to_1(hsl.l);
+            const c = (1 - @abs(2 * l - 1)) * s;
+            const hp = h / 60;
+            const sector: u8 = @intFromFloat(@floor(hp));
+            const hp_mod_2 = hp - 2 * @floor(hp / 2);
+            const x = c * (1 - @abs(hp_mod_2 - 1));
+            const m = l - c * 0.5;
+            const rgb = switch (sector) {
+                0 => [3]FloatType{ c, x, 0 },
+                1 => [3]FloatType{ x, c, 0 },
+                2 => [3]FloatType{ 0, c, x },
+                3 => [3]FloatType{ 0, x, c },
+                4 => [3]FloatType{ x, 0, c },
+                else => [3]FloatType{ c, 0, x },
+            };
+            return .{ Math.clamp_0_to_1(rgb[0] + m), Math.clamp_0_to_1(rgb[1] + m), Math.clamp_0_to_1(rgb[2] + m) };
+        }
+        fn rgb_to_hsv(r: FloatType, g: FloatType, b: FloatType) HSV {
+            const max_c = @max(r, @max(g, b));
+            const min_c = @min(r, @min(g, b));
+            const delta = max_c - min_c;
+            const s = if (max_c <= 0) 0 else delta / max_c;
+            return .{ .h = hue_from_rgb(r, g, b, max_c, delta), .s = Math.clamp_0_to_1(s), .v = Math.clamp_0_to_1(max_c) };
+        }
+        fn hsv_to_rgb(hsv: HSV) [3]FloatType {
+            const h = wrap_hue(hsv.h);
+            const s = Math.clamp_0_to_1(hsv.s);
+            const v = Math.clamp_0_to_1(hsv.v);
+            const c = v * s;
+            const hp = h / 60;
+            const sector: u8 = @intFromFloat(@floor(hp));
+            const hp_mod_2 = hp - 2 * @floor(hp / 2);
+            const x = c * (1 - @abs(hp_mod_2 - 1));
+            const m = v - c;
+            const rgb = switch (sector) {
+                0 => [3]FloatType{ c, x, 0 },
+                1 => [3]FloatType{ x, c, 0 },
+                2 => [3]FloatType{ 0, c, x },
+                3 => [3]FloatType{ 0, x, c },
+                4 => [3]FloatType{ x, 0, c },
+                else => [3]FloatType{ c, 0, x },
+            };
+            return .{ Math.clamp_0_to_1(rgb[0] + m), Math.clamp_0_to_1(rgb[1] + m), Math.clamp_0_to_1(rgb[2] + m) };
+        }
+
+        pub fn to_hsl(self: Self) HSL {
+            require_rgb();
+            return rgb_to_hsl(self.get_normalized(.R), self.get_normalized(.G), self.get_normalized(.B));
+        }
+        pub fn to_hsv(self: Self) HSV {
+            require_rgb();
+            return rgb_to_hsv(self.get_normalized(.R), self.get_normalized(.G), self.get_normalized(.B));
+        }
+        /// Replaces the RGB channels with the given HSL value, preserving all other channels.
+        pub fn with_hsl(self: Self, hsl: HSL) Self {
+            require_rgb();
+            const rgb = hsl_to_rgb(hsl);
+            var out = self;
+            out.set_normalized(.R, rgb[0]);
+            out.set_normalized(.G, rgb[1]);
+            out.set_normalized(.B, rgb[2]);
+            return out;
+        }
+        /// Replaces the RGB channels with the given HSV value, preserving all other channels.
+        pub fn with_hsv(self: Self, hsv: HSV) Self {
+            require_rgb();
+            const rgb = hsv_to_rgb(hsv);
+            var out = self;
+            out.set_normalized(.R, rgb[0]);
+            out.set_normalized(.G, rgb[1]);
+            out.set_normalized(.B, rgb[2]);
+            return out;
+        }
+        /// Creates an opaque color from HSL. If the color has an alpha channel it is set to 1.
+        pub fn from_hsl(hsl: HSL) Self {
+            require_rgb();
+            var out = Self{};
+            const rgb = hsl_to_rgb(hsl);
+            out.set_normalized(.R, rgb[0]);
+            out.set_normalized(.G, rgb[1]);
+            out.set_normalized(.B, rgb[2]);
+            if (comptime has_channel("A")) out.set_normalized(.A, 1);
+            return out;
+        }
+        /// Creates a color from HSL and an explicit alpha value.
+        pub fn from_hsla(hsl: HSL, alpha: FloatType) Self {
+            require_rgba();
+            var out = Self.from_hsl(hsl);
+            out.set_normalized(.A, Math.clamp_0_to_1(alpha));
+            return out;
+        }
+        /// Creates an opaque color from HSV. If the color has an alpha channel it is set to 1.
+        pub fn from_hsv(hsv: HSV) Self {
+            require_rgb();
+            var out = Self{};
+            const rgb = hsv_to_rgb(hsv);
+            out.set_normalized(.R, rgb[0]);
+            out.set_normalized(.G, rgb[1]);
+            out.set_normalized(.B, rgb[2]);
+            if (comptime has_channel("A")) out.set_normalized(.A, 1);
+            return out;
+        }
+        /// Creates a color from HSV and an explicit alpha value.
+        pub fn from_hsva(hsv: HSV, alpha: FloatType) Self {
+            require_rgba();
+            var out = Self.from_hsv(hsv);
+            out.set_normalized(.A, Math.clamp_0_to_1(alpha));
+            return out;
+        }
+        pub fn with_hue(self: Self, hue: FloatType) Self {
+            var hsl = self.to_hsl();
+            hsl.h = wrap_hue(hue);
+            return self.with_hsl(hsl);
+        }
+        pub fn with_saturation(self: Self, saturation: FloatType) Self {
+            var hsl = self.to_hsl();
+            hsl.s = Math.clamp_0_to_1(saturation);
+            return self.with_hsl(hsl);
+        }
+        pub fn with_lightness(self: Self, lightness: FloatType) Self {
+            var hsl = self.to_hsl();
+            hsl.l = Math.clamp_0_to_1(lightness);
+            return self.with_hsl(hsl);
+        }
+        pub fn with_value(self: Self, value: FloatType) Self {
+            var hsv = self.to_hsv();
+            hsv.v = Math.clamp_0_to_1(value);
+            return self.with_hsv(hsv);
+        }
+        pub fn rotate_hue(self: Self, degrees: FloatType) Self {
+            var hsl = self.to_hsl();
+            hsl.h = wrap_hue(hsl.h + degrees);
+            return self.with_hsl(hsl);
+        }
+        pub fn lighten(self: Self, amount: FloatType) Self {
+            var hsl = self.to_hsl();
+            hsl.l = Math.clamp_0_to_1(hsl.l + amount);
+            return self.with_hsl(hsl);
+        }
+        pub fn darken(self: Self, amount: FloatType) Self {
+            var hsl = self.to_hsl();
+            hsl.l = Math.clamp_0_to_1(hsl.l - amount);
+            return self.with_hsl(hsl);
+        }
+        pub fn saturate(self: Self, amount: FloatType) Self {
+            var hsl = self.to_hsl();
+            hsl.s = Math.clamp_0_to_1(hsl.s + amount);
+            return self.with_hsl(hsl);
+        }
+        pub fn desaturate(self: Self, amount: FloatType) Self {
+            var hsl = self.to_hsl();
+            hsl.s = Math.clamp_0_to_1(hsl.s - amount);
+            return self.with_hsl(hsl);
+        }
+
+        // ------------------------------------------------------------------
+        // Blending / compositing
+        // ------------------------------------------------------------------
+
+        fn soft_light_d(base: FloatType) FloatType {
+            if (base <= 0.25) return ((16 * base - 12) * base + 4) * base;
+            return @sqrt(base);
+        }
+        fn blend_component(mode: BlendMode, base: FloatType, src: FloatType) FloatType {
+            const result: FloatType = switch (mode) {
+                .normal => src,
+                .multiply => base * src,
+                .screen => 1 - (1 - base) * (1 - src),
+                .overlay => if (base <= 0.5) 2 * base * src else 1 - 2 * (1 - base) * (1 - src),
+                .darken => @min(base, src),
+                .lighten => @max(base, src),
+                .color_dodge => if (src >= 1) 1 else @min(1, base / (1 - src)),
+                .color_burn => if (src <= 0) 0 else 1 - @min(1, (1 - base) / src),
+                .hard_light => if (src <= 0.5) 2 * base * src else 1 - 2 * (1 - base) * (1 - src),
+                .soft_light => if (src <= 0.5)
+                    base - (1 - 2 * src) * base * (1 - base)
+                else
+                    base + (2 * src - 1) * (soft_light_d(base) - base),
+                .difference => @abs(base - src),
+                .exclusion => base + src - 2 * base * src,
+                .add => base + src,
+                .subtract => base - src,
+            };
+            return Math.clamp_0_to_1(result);
+        }
+        fn blend_component_vec(mode: BlendMode, base: FloatVec, src: FloatVec) FloatVec {
+            const zero: FloatVec = @splat(0);
+            const one: FloatVec = @splat(1);
+            const half: FloatVec = @splat(0.5);
+            const quarter: FloatVec = @splat(0.25);
+            const two: FloatVec = @splat(2);
+            const sixteen: FloatVec = @splat(16);
+            const twelve: FloatVec = @splat(12);
+            const four: FloatVec = @splat(4);
+            const soft_d = @select(FloatType, base <= quarter, ((sixteen * base - twelve) * base + four) * base, @sqrt(base));
+            const result: FloatVec = switch (mode) {
+                .normal => src,
+                .multiply => base * src,
+                .screen => one - (one - base) * (one - src),
+                .overlay => @select(FloatType, base <= half, two * base * src, one - two * (one - base) * (one - src)),
+                .darken => @min(base, src),
+                .lighten => @max(base, src),
+                .color_dodge => @select(FloatType, src >= one, one, @min(one, base / (one - src))),
+                .color_burn => @select(FloatType, src <= zero, zero, one - @min(one, (one - base) / src)),
+                .hard_light => @select(FloatType, src <= half, two * base * src, one - two * (one - base) * (one - src)),
+                .soft_light => @select(FloatType, src <= half, base - (one - two * src) * base * (one - base), base + (two * src - one) * (soft_d - base)),
+                .difference => @abs(base - src),
+                .exclusion => base + src - two * base * src,
+                .add => base + src,
+                .subtract => base - src,
+            };
+            return @min(@max(result, zero), one);
+        }
+        /// Blends the RGB channels of `self` (base) and `other` (blend source).
+        /// Other channels, including alpha, are copied from `self`.
+        pub fn blend(self: Self, other: Self, mode: BlendMode) Self {
+            require_rgb();
+            if (comptime NO_SIMD or IS_PACKED) {
+                var out = self;
+                out.set_normalized(.R, blend_component(mode, self.get_normalized(.R), other.get_normalized(.R)));
+                out.set_normalized(.G, blend_component(mode, self.get_normalized(.G), other.get_normalized(.G)));
+                out.set_normalized(.B, blend_component(mode, self.get_normalized(.B), other.get_normalized(.B)));
+                return out;
+            } else {
+                const base = self.normalized_vec();
+                const src = other.normalized_vec();
+                const blended = blend_component_vec(mode, base, src);
+                const result = @select(FloatType, comptime lanes_for_channels(&.{ "R", "G", "B" }), blended, base);
+                return Self.from_normalized_vec(result);
+            }
+        }
+        /// Source-over alpha compositing of `source` onto `self` (destination).
+        /// The RGB blend function `mode` is applied before alpha compositing.
+        pub fn blend_over(self: Self, source: Self, mode: BlendMode) Self {
+            require_rgba();
+            const dst_a = self.get_normalized(.A);
+            const src_a = source.get_normalized(.A);
+            const out_a = src_a + dst_a * (1 - src_a);
+            if (comptime NO_SIMD or IS_PACKED) {
+                var out = self;
+                inline for ([_]ColorChannel{ .R, .G, .B }) |chan| {
+                    const base = self.get_normalized(chan);
+                    const blended = blend_component(mode, base, source.get_normalized(chan));
+                    const premul = blended * src_a + base * dst_a * (1 - src_a);
+                    out.set_normalized(chan, if (out_a <= 0) 0 else Math.clamp_0_to_1(premul / out_a));
+                }
+                out.set_normalized(.A, Math.clamp_0_to_1(out_a));
+                return out;
+            } else {
+                const base = self.normalized_vec();
+                const src = source.normalized_vec();
+                const blended = blend_component_vec(mode, base, src);
+                const src_a_vec: FloatVec = @splat(src_a);
+                const dst_a_vec: FloatVec = @splat(dst_a);
+                const premul = blended * src_a_vec + base * dst_a_vec * (@as(FloatVec, @splat(1)) - src_a_vec);
+                const normalized = @select(FloatType, @as(@Vector(CHANNEL_COUNT, bool), @splat(out_a > 0)), premul / @as(FloatVec, @splat(out_a)), @as(FloatVec, @splat(0)));
+                const result = @select(FloatType, comptime lanes_for_channels(&.{ "R", "G", "B" }), normalized, base);
+                var out = Self.from_normalized_vec(result);
+                out.set_normalized(.A, Math.clamp_0_to_1(out_a));
+                return out;
+            }
+        }
+        /// Returns `self` with its non-alpha channels multiplied by alpha.
+        pub fn premultiply_alpha(self: Self) Self {
+            require_channel("A");
+            const alpha = self.get_normalized(.A);
+            if (comptime NO_SIMD or IS_PACKED) {
+                var out = self;
+                inline for (0..CHANNEL_COUNT) |i| {
+                    const chan = idx_to_chan(i);
+                    if (comptime !std.mem.eql(u8, @tagName(chan), "A")) {
+                        out.set_normalized(chan, self.get_normalized(chan) * alpha);
+                    }
+                }
+                return out;
+            } else {
+                const vec = self.normalized_vec();
+                const alpha_vec: FloatVec = @splat(alpha);
+                const result = @select(FloatType, comptime lanes_for_channels(&.{"A"}), vec, vec * alpha_vec);
+                return Self.from_normalized_vec(result);
+            }
+        }
+        /// Divides the non-alpha channels by alpha, undoing premultiplied alpha.
+        pub fn unpremultiply_alpha(self: Self) Self {
+            require_channel("A");
+            const alpha = self.get_normalized(.A);
+            if (comptime NO_SIMD or IS_PACKED) {
+                var out = self;
+                inline for (0..CHANNEL_COUNT) |i| {
+                    const chan = idx_to_chan(i);
+                    if (comptime !std.mem.eql(u8, @tagName(chan), "A")) {
+                        out.set_normalized(chan, if (alpha <= 0) 0 else self.get_normalized(chan) / alpha);
+                    }
+                }
+                return out;
+            } else {
+                const vec = self.normalized_vec();
+                const inverse: FloatVec = @splat(if (alpha <= 0) 0 else 1 / alpha);
+                const result = @select(FloatType, comptime lanes_for_channels(&.{"A"}), vec, vec * inverse);
+                return Self.from_normalized_vec(result);
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Alpha / opacity
+        // ------------------------------------------------------------------
+
+        pub inline fn get_alpha(self: Self) FloatType {
+            require_channel("A");
+            return self.get_normalized(.A);
+        }
+        pub fn with_alpha(self: Self, alpha: FloatType) Self {
+            require_channel("A");
+            var out = self;
+            out.set_normalized(.A, Math.clamp_0_to_1(alpha));
+            return out;
+        }
+        pub fn is_opaque(self: Self) bool {
+            if (comptime has_channel("A")) return self.get_normalized(.A) >= 1;
+            return true;
+        }
+        pub fn is_transparent(self: Self) bool {
+            if (comptime has_channel("A")) return self.get_normalized(.A) <= 0;
+            return false;
+        }
+
+        // ------------------------------------------------------------------
+        // Luminance, grayscale, gamma, and contrast
+        // ------------------------------------------------------------------
+
+        /// Rec. 709 luminance in the color's current (encoded) value space.
+        pub fn luminance(self: Self) FloatType {
+            require_rgb();
+            if (comptime NO_SIMD or IS_PACKED) {
+                return 0.2126 * self.get_normalized(.R) +
+                    0.7152 * self.get_normalized(.G) +
+                    0.0722 * self.get_normalized(.B);
+            } else {
+                return @reduce(.Add, self.normalized_vec() * luminance_weights_vec());
+            }
+        }
+        fn srgb_to_linear_component(value: FloatType) FloatType {
+            if (value <= 0.04045) return value / 12.92;
+            const base = @max((value + 0.055) / 1.055, 0);
+            return @exp2(@log2(base) * 2.4);
+        }
+        fn linear_to_srgb_component(value: FloatType) FloatType {
+            if (value <= 0.0031308) return value * 12.92;
+            const base = @max(value, 0);
+            return 1.055 * @exp2(@log2(base) * (1.0 / 2.4)) - 0.055;
+        }
+        fn srgb_to_linear_vec(vec: FloatVec) FloatVec {
+            const linear = vec / @as(FloatVec, @splat(12.92));
+            const curved_input = @max((vec + @as(FloatVec, @splat(0.055))) / @as(FloatVec, @splat(1.055)), @as(FloatVec, @splat(0)));
+            const curved = @exp2(@log2(curved_input) * @as(FloatVec, @splat(2.4)));
+            return @select(FloatType, vec <= @as(FloatVec, @splat(0.04045)), linear, curved);
+        }
+        fn linear_to_srgb_vec(vec: FloatVec) FloatVec {
+            const linear = vec * @as(FloatVec, @splat(12.92));
+            const curved_input = @max(vec, @as(FloatVec, @splat(0)));
+            const curved = @as(FloatVec, @splat(1.055)) * @exp2(@log2(curved_input) * @as(FloatVec, @splat(1.0 / 2.4))) - @as(FloatVec, @splat(0.055));
+            return @select(FloatType, vec <= @as(FloatVec, @splat(0.0031308)), linear, curved);
+        }
+        fn gamma_vec(vec: FloatVec, exponent: FloatType) FloatVec {
+            const input = @max(vec, @as(FloatVec, @splat(0)));
+            const curved = @exp2(@log2(input) * @as(FloatVec, @splat(exponent)));
+            return @select(FloatType, vec <= @as(FloatVec, @splat(0)), @as(FloatVec, @splat(0)), curved);
+        }
+        /// Converts the RGB channels from sRGB to linear light.
+        pub fn to_linear(self: Self) Self {
+            require_rgb();
+            if (comptime NO_SIMD or IS_PACKED) {
+                var out = self;
+                out.set_normalized(.R, srgb_to_linear_component(self.get_normalized(.R)));
+                out.set_normalized(.G, srgb_to_linear_component(self.get_normalized(.G)));
+                out.set_normalized(.B, srgb_to_linear_component(self.get_normalized(.B)));
+                return out;
+            } else {
+                const vec = self.normalized_vec();
+                return Self.from_normalized_vec(@select(FloatType, comptime lanes_for_channels(&.{ "R", "G", "B" }), srgb_to_linear_vec(vec), vec));
+            }
+        }
+        /// Converts the RGB channels from linear light to sRGB.
+        pub fn to_srgb(self: Self) Self {
+            require_rgb();
+            if (comptime NO_SIMD or IS_PACKED) {
+                var out = self;
+                out.set_normalized(.R, linear_to_srgb_component(self.get_normalized(.R)));
+                out.set_normalized(.G, linear_to_srgb_component(self.get_normalized(.G)));
+                out.set_normalized(.B, linear_to_srgb_component(self.get_normalized(.B)));
+                return out;
+            } else {
+                const vec = self.normalized_vec();
+                return Self.from_normalized_vec(@select(FloatType, comptime lanes_for_channels(&.{ "R", "G", "B" }), linear_to_srgb_vec(vec), vec));
+            }
+        }
+        /// Applies a standard display-gamma correction to the RGB channels.
+        pub fn adjust_gamma(self: Self, gamma: FloatType) Self {
+            require_rgb();
+            const exponent = 1 / gamma;
+            if (comptime NO_SIMD or IS_PACKED) {
+                var out = self;
+                inline for ([_]ColorChannel{ .R, .G, .B }) |chan| {
+                    const value = self.get_normalized(chan);
+                    out.set_normalized(chan, if (value <= 0) 0 else @exp2(@log2(value) * exponent));
+                }
+                return out;
+            } else {
+                const vec = self.normalized_vec();
+                return Self.from_normalized_vec(@select(FloatType, comptime lanes_for_channels(&.{ "R", "G", "B" }), gamma_vec(vec, exponent), vec));
+            }
+        }
+        /// WCAG relative luminance, calculated from linearized sRGB channels.
+        pub fn relative_luminance(self: Self) FloatType {
+            require_rgb();
+            if (comptime NO_SIMD or IS_PACKED) {
+                return 0.2126 * srgb_to_linear_component(self.get_normalized(.R)) +
+                    0.7152 * srgb_to_linear_component(self.get_normalized(.G)) +
+                    0.0722 * srgb_to_linear_component(self.get_normalized(.B));
+            } else {
+                return @reduce(.Add, srgb_to_linear_vec(self.normalized_vec()) * luminance_weights_vec());
+            }
+        }
+        /// WCAG contrast ratio between two colors, from 1 to 21.
+        pub fn contrast_ratio(self: Self, other: Self) FloatType {
+            const a = self.relative_luminance();
+            const b = other.relative_luminance();
+            const lighter = @max(a, b);
+            const darker = @min(a, b);
+            return (lighter + 0.05) / (darker + 0.05);
+        }
+        /// Replaces the RGB channels with their perceived luminance.
+        pub fn to_grayscale(self: Self) Self {
+            const l = self.luminance();
+            if (comptime NO_SIMD or IS_PACKED) {
+                var out = self;
+                out.set_normalized(.R, l);
+                out.set_normalized(.G, l);
+                out.set_normalized(.B, l);
+                return out;
+            } else {
+                const vec = self.normalized_vec();
+                const result = @select(FloatType, comptime lanes_for_channels(&.{ "R", "G", "B" }), @as(FloatVec, @splat(l)), vec);
+                return Self.from_normalized_vec(result);
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // General manipulation helpers
+        // ------------------------------------------------------------------
+
+        /// Clamps every channel to its normalized `[0, 1]` range.
+        pub fn clamped(self: Self) Self {
+            if (comptime NO_SIMD or IS_PACKED) {
+                var out = self;
+                inline for (0..CHANNEL_COUNT) |i| {
+                    const chan = idx_to_chan(i);
+                    out.set_normalized(chan, Math.clamp_0_to_1(self.get_normalized(chan)));
+                }
+                return out;
+            } else {
+                const vec = self.normalized_vec();
+                return Self.from_normalized_vec(@min(@max(vec, @as(FloatVec, @splat(0))), @as(FloatVec, @splat(1))));
+            }
+        }
+        /// Inverts every channel in normalized space.
+        pub fn invert(self: Self) Self {
+            if (comptime NO_SIMD or IS_PACKED) {
+                var out = self;
+                inline for (0..CHANNEL_COUNT) |i| {
+                    const chan = idx_to_chan(i);
+                    out.set_normalized(chan, 1 - self.get_normalized(chan));
+                }
+                return out;
+            } else {
+                return Self.from_normalized_vec(@as(FloatVec, @splat(1)) - self.normalized_vec());
+            }
+        }
+        /// Inverts only the RGB channels, preserving alpha and any other channels.
+        pub fn invert_rgb(self: Self) Self {
+            require_rgb();
+            if (comptime NO_SIMD or IS_PACKED) {
+                var out = self;
+                inline for ([_]ColorChannel{ .R, .G, .B }) |chan| {
+                    out.set_normalized(chan, 1 - self.get_normalized(chan));
+                }
+                return out;
+            } else {
+                const vec = self.normalized_vec();
+                return Self.from_normalized_vec(@select(FloatType, comptime lanes_for_channels(&.{ "R", "G", "B" }), @as(FloatVec, @splat(1)) - vec, vec));
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Interpolation
+        // ------------------------------------------------------------------
+
+        /// Bilinear interpolation from four corner colors. `tx`/`ty` are
+        /// horizontal/vertical percentages across the 2x2 block.
+        pub fn bilinear_interp(top_left: Self, top_right: Self, bottom_left: Self, bottom_right: Self, percent_x: FloatType, percent_y: FloatType) Self {
+            const top = top_left.lerp(top_right, percent_x);
+            const bottom = bottom_left.lerp(bottom_right, percent_x);
+            return top.lerp(bottom, percent_y);
+        }
+        /// Barycentric interpolation of three colors. The weights are not
+        /// normalized automatically.
+        pub fn barycentric_interp(a: Self, b: Self, c: Self, weight_a: FloatType, weight_b: FloatType, weight_c: FloatType) Self {
+            if (comptime NO_SIMD or IS_PACKED) {
+                var out = Self{};
+                inline for (0..CHANNEL_COUNT) |i| {
+                    const chan = idx_to_chan(i);
+                    out.set_float(chan, a.get_float(chan) * weight_a + b.get_float(chan) * weight_b + c.get_float(chan) * weight_c);
+                }
+                return out;
+            } else {
+                const result = a.raw_float_vec() * @as(FloatVec, @splat(weight_a)) +
+                    b.raw_float_vec() * @as(FloatVec, @splat(weight_b)) +
+                    c.raw_float_vec() * @as(FloatVec, @splat(weight_c));
+                return Self.from_raw_float_vec(result);
+            }
+        }
+        /// Smoothstep interpolation between `self` and `other`.
+        pub fn smooth_lerp(self: Self, other: Self, percent: FloatType) Self {
+            const t = Math.clamp_0_to_1(percent);
+            return self.lerp(other, t * t * (3 - 2 * t));
+        }
+
         pub const BoolVec = @Vector(CHANNEL_COUNT, bool);
 
         const BinaryOp = enum {

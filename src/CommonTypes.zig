@@ -627,6 +627,10 @@ pub const Trinary = enum(u2) {
     TRUE,
 };
 
+pub const Bool32 = BoolInt(u32);
+pub const Bool16 = BoolInt(u16);
+pub const Bool8 = BoolInt(u8);
+
 pub const Bool1 = enum(u1) {
     FALSE = 0,
     TRUE = 1,

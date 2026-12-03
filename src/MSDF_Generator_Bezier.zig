@@ -3478,7 +3478,7 @@ pub fn BezierMultiSignedDistanceFieldGenerator(comptime Float: type, comptime ES
                     const lt = bitmap.get_cell(left, top);
                     const rt = bitmap.get_cell(right, top);
                     var out = lb;
-                    inline for ([_]BMP.Cell.Channel{ .R, .G, .B }) |chan| {
+                    inline for ([_]BMP.Cell.ColorChannel{ .R, .G, .B }) |chan| {
                         out.set(chan, mix(mix(lb.get(chan), rb.get(chan), lr), mix(lt.get(chan), rt.get(chan), lr), bt));
                     }
                     if (NUM_CHANNELS == 4) {
@@ -3546,7 +3546,7 @@ pub fn BezierMultiSignedDistanceFieldGenerator(comptime Float: type, comptime ES
             const BMP = FloatBitmap(NUM_CHANNELS);
             return struct {
                 /// Determines if the channel contributes to an edge between the two pixels a, b.
-                pub fn edge_is_between_pixels_by_channel(pixel_a: BMP.Cell, pixel_b: BMP.Cell, channel: BMP.Cell.Channel) bool {
+                pub fn edge_is_between_pixels_by_channel(pixel_a: BMP.Cell, pixel_b: BMP.Cell, channel: BMP.Cell.ColorChannel) bool {
                     // Find interpolation ratio t (0 < t < 1) where an edge is expected (mix(a[channel], b[channel], t) == 0.5).
                     const t = (pixel_a.get_rt(channel) - 0.5) / (pixel_a.get_rt(channel) - pixel_b.get_rt(channel));
                     if (t > 0 and t < 1) {

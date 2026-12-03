@@ -5,7 +5,7 @@ const translate_c = @import("translate_c");
 
 pub fn sub_build(b: *std.Build, goolib: *std.Build.Module, opts: Options) !void {
     if (!opts.INCLUDE_SDL) return;
-    const sdl_dep = try b.dependencyLazy("sdl3", .{
+    const sdl_dep = try b.dependencyLazy("sdl", .{
         .target = opts.TARGET,
         .optimize = opts.OPTIMIZE,
         .preferred_linkage = opts.PREFERRED_LINKAGE,
