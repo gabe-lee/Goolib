@@ -35,7 +35,13 @@ const Root = @import("./_root.zig");
 const VERSION = Root.VERSION;
 const Types = Root.Types;
 const Cast = Root.Cast;
+const c_non_opaque_conversions = Cast.c_non_opaque_conversions;
+const c_opaque_conversions = Cast.c_opaque_conversions;
+const c_enum_conversions = Cast.c_enum_conversions;
+const c_enum_conversions_compat = Cast.c_enum_conversions_compat;
 const Flags = Root.Flags.Flags;
+const SimpleFlags = Root.Flags.SimpleFlags;
+const SingleBitFlags = Root.Flags.SingleBitFlags;
 const Utils = Root.Utils;
 const Assert = Root.Assert;
 // const Enums = Root.Enums;
@@ -47,6 +53,9 @@ const DEBUG_VAL = Root.Utils.DebugPrint.debug_val;
 
 const LITTLE_ENDIAN = build.cpu.arch.endian() == .little;
 const Color = Root.Color.Color;
+const define_rect2_type = Root.Rect2.define_rect2_type;
+const define_vec2_type = Root.Vec2.define_vec2_type;
+const define_vec3_type = Root.Vec3.define_vec3_type;
 
 pub const GraphicsController = @import("./SDL3_GraphicsController.zig");
 pub const ShaderUtils = @import("./SDL3_GraphicsController_ShaderUtils.zig");
@@ -80,80 +89,6 @@ comptime {
 ///
 /// ### SDL3 Zig Bindings license: https://github.com/castholm/SDL/blob/main/LICENSE.txt
 pub const C = @import("sdl3_c");
-
-fn c_non_opaque_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type {
-    assert_with_reason(@sizeOf(ZIG_TYPE) == @sizeOf(C_TYPE), @src(), "Zig wrapper {s} is {d} bytes but C type {s} is {d} bytes", .{ @typeName(ZIG_TYPE), @sizeOf(ZIG_TYPE), @typeName(C_TYPE), @sizeOf(C_TYPE) });
-    assert_with_reason(@alignOf(ZIG_TYPE) == @alignOf(C_TYPE), @src(), "Zig wrapper {s} has alignment {d} but C type {s} has alignment {d}", .{ @typeName(ZIG_TYPE), @alignOf(ZIG_TYPE), @typeName(C_TYPE), @alignOf(C_TYPE) });
-    return struct {
-        pub fn to_c(self: ZIG_TYPE) C_TYPE {
-            return @as(*const C_TYPE, @ptrCast(@alignCast(&self))).*;
-        }
-        pub fn to_c_ptr(self: *ZIG_TYPE) *C_TYPE {
-            return @ptrCast(@alignCast(self));
-        }
-        pub fn to_c_ptr_const(self: *const ZIG_TYPE) *const C_TYPE {
-            return @ptrCast(@alignCast(self));
-        }
-        pub fn from_c(c_struct: C_TYPE) ZIG_TYPE {
-            return @as(*const ZIG_TYPE, @ptrCast(@alignCast(&c_struct))).*;
-        }
-        pub fn from_c_ptr(c_ptr: *C_TYPE) *ZIG_TYPE {
-            return @ptrCast(@alignCast(c_ptr));
-        }
-        pub fn from_c_ptr_const(c_ptr: *const C_TYPE) *const ZIG_TYPE {
-            return @ptrCast(@alignCast(c_ptr));
-        }
-    };
-}
-
-fn c_opaque_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type {
-    return struct {
-        pub fn to_c_ptr(self: *ZIG_TYPE) *C_TYPE {
-            return @ptrCast(@alignCast(self));
-        }
-        pub fn from_c_ptr(c_ptr: *C_TYPE) *ZIG_TYPE {
-            return @ptrCast(@alignCast(c_ptr));
-        }
-        pub fn to_c_ptr_const(self: *const ZIG_TYPE) *const C_TYPE {
-            return @ptrCast(@alignCast(self));
-        }
-        pub fn from_c_ptr_const(c_ptr: *const C_TYPE) *const ZIG_TYPE {
-            return @ptrCast(@alignCast(c_ptr));
-        }
-    };
-}
-
-fn c_enum_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type {
-    assert_with_reason(Types.type_is_enum(ZIG_TYPE), @src(), "ZIG_TYPE not an enum", .{});
-    assert_with_reason(Types.type_is_int(C_TYPE), @src(), "C_TYPE not an integer", .{});
-    return struct {
-        pub fn to_c(self: ZIG_TYPE) C_TYPE {
-            return @backingInt(self);
-        }
-        pub fn from_c(c_integer: C_TYPE) ZIG_TYPE {
-            return @fromBackingInt(@intCast(c_integer));
-        }
-    };
-}
-fn c_enum_conversions_compat(comptime ZIG_TYPE: type, comptime C_TYPE_INTER: type, comptime C_TYPE_FINAL: type) type {
-    assert_with_reason(Types.type_is_enum(ZIG_TYPE), @src(), "ZIG_TYPE not an enum", .{});
-    assert_with_reason(Types.type_is_int(C_TYPE_INTER), @src(), "C_TYPE not an integer", .{});
-    assert_with_reason(Types.type_is_int(C_TYPE_FINAL), @src(), "C_TYPE not an integer", .{});
-    return struct {
-        pub fn to_c_inter(self: ZIG_TYPE) C_TYPE_INTER {
-            return @backingInt(self);
-        }
-        pub fn from_c_inter(c_integer: C_TYPE_INTER) ZIG_TYPE {
-            return @fromBackingInt(@intCast(c_integer));
-        }
-        pub fn to_c(self: ZIG_TYPE) C_TYPE_FINAL {
-            return @intCast(@backingInt(self));
-        }
-        pub fn from_c(c_integer: C_TYPE_FINAL) ZIG_TYPE {
-            return @fromBackingInt(@intCast(@as(C_TYPE_INTER, @intCast(c_integer))));
-        }
-    };
-}
 
 const EMPTY_STRING: [*:0]const u8 = "";
 
@@ -242,18 +177,21 @@ inline fn nonempty_const_str_or_fail_err(result: ?[*:0]const u8) Error![*:0]cons
     return Error.SDL_operation_failure;
 }
 
-pub const Rect_c_int = Root.Rect2.define_rect2_type(c_int);
-pub const Rect_c_uint = Root.Rect2.define_rect2_type(c_uint);
-pub const Rect_f32 = Root.Rect2.define_rect2_type(f32);
-pub const Vec_c_int = Root.Vec2.define_vec2_type(c_int);
-pub const Vec_c_uint = Root.Vec2.define_vec2_type(c_uint);
-pub const Vec_i16 = Root.Vec2.define_vec2_type(i16);
-pub const Vec_f32 = Root.Vec2.define_vec2_type(f32);
-pub const Vec3_u32 = Root.Vec3.define_vec3_type(u32);
-pub const Color_RGBA_u8 = Root.Color.Color(u8, .RGBA);
-pub const Color_RGBA_f32 = Root.Color.Color(f32, .RGBA);
-pub const Color_RGB_u8 = Root.Color.Color(u8, .RGB);
-pub const Color_RGB_f32 = Root.Color.Color(f32, .RGB);
+pub const Rect_c_int = define_rect2_type(c_int);
+pub const Rect_c_uint = define_rect2_type(c_uint);
+pub const Rect_f32 = define_rect2_type(f32);
+pub const Vec_c_int = define_vec2_type(c_int);
+pub const Vec_c_uint = define_vec2_type(c_uint);
+pub const Vec_i16 = define_vec2_type(i16);
+pub const Vec_f32 = define_vec2_type(f32);
+pub const Vec3_u32 = define_vec3_type(u32);
+pub const Color_RGBA_u8 = Color(u8, .RGBA);
+pub const Color_RGBA_f32 = Color(f32, .RGBA);
+pub const Color_RGB_u8 = Color(u8, .RGB);
+pub const Color_RGB_f32 = Color(f32, .RGB);
+/// Raw pixel value in a surface's runtime-dependent pixel format.
+/// It intentionally stays a single-field wrapper rather than using a fixed
+/// Color channel layout, because the layout depends on the Surface format.
 pub const Color_raw_u32 = extern struct {
     raw: u32,
 };
@@ -555,8 +493,13 @@ pub const IOVarArgsList = extern struct {
     reg_save_area: ?*anyopaque = null,
 };
 
+// VERIFY(rule 4.1): extern structs cannot contain Zig slices.
 pub const IOFile = struct {
-    data: [:0]const u8 = "",
+    // VERIFY(rule 11.4): SDL_LoadFile allocates this with SDL_malloc and adds a
+    // NUL byte after the reported length. Keep it mutable, sentinel-terminated,
+    // and freed with SDL_free; it is invalid to synthesize an empty const
+    // default for an owned buffer.
+    data: [:0]u8,
 
     pub fn load(path: [*:0]const u8) Error!IOFile {
         var len: usize = 0;
@@ -570,15 +513,15 @@ pub const IOFile = struct {
 
     pub fn save_and_free(self: IOFile, path: [*:0]const u8) Error!void {
         try ok_or_fail_err(C.SDL_SaveFile(path, self.data.ptr, self.data.len));
-        Mem.free(@constCast(self.data.ptr));
+        Mem.free(self.data.ptr);
     }
 
-    pub fn from_buffer(buf: [:0]const u8) IOFile {
+    pub fn from_buffer(buf: [:0]u8) IOFile {
         return IOFile{ .data = buf };
     }
 
     pub fn free(self: IOFile) void {
-        Mem.free(@constCast(self.data.ptr));
+        Mem.free(self.data.ptr);
     }
 };
 
@@ -620,6 +563,9 @@ pub const IOStream = opaque {
     pub fn current_offset(self: *IOStream) Error!i64 {
         return greater_than_or_equal_to_zero_or_fail_err(C.SDL_TellIO(self.to_c()));
     }
+    // VERIFY(rule 11.2): SDL_ReadIO/SDL_WriteIO return 0 both for EOF and for a
+    // zero-length transfer, so treating 0 as an error made valid reads/writes
+    // fail. Only negative results are actual errors.
     pub fn read_from_stream_into_ptr(self: *IOStream, dst_ptr: [*]u8, read_len: usize) Error!usize {
         return greater_than_or_equal_to_zero_or_fail_err(C.SDL_ReadIO(self.to_c(), dst_ptr, read_len));
     }
@@ -986,11 +932,13 @@ pub const PropertiesID = extern struct {
 pub const ActionFuncCallback = fn () callconv(.c) void;
 
 pub const Thread = opaque {
-    pub const to_c = c_opaque_conversions(Thread, C.SDL_Thread).to_c_ptr;
-    pub const from_c = c_opaque_conversions(Thread, C.SDL_Thread).from_c_ptr;
+    // VERIFY: the methods below call to_c_ptr/from_c_ptr.
     pub const to_c_ptr = c_opaque_conversions(Thread, C.SDL_Thread).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(Thread, C.SDL_Thread).from_c_ptr;
 
+    // VERIFY(rule 4.3): These are function-pointer ABI parameters, so cast the
+    // pointers directly rather than going through the data-pointer path in
+    // Cast.addr_cast, which rejects function-pointer element types.
     pub fn create_thread_with_begin_end(thread_func: ?*const ThreadFunc, name: [*:0]const u8, userdata: ?*anyopaque, begin_func: ?*const ActionFuncCallback, end_func: ?*const ActionFuncCallback) Error!*Thread {
         return ptr_cast_or_fail_err(*Thread, C.SDL_CreateThreadRuntime(@ptrCast(thread_func), name, userdata, @ptrCast(begin_func), @ptrCast(end_func)));
     }
@@ -1045,8 +993,7 @@ pub const ThreadID = extern struct {
 };
 
 pub const Mutex = opaque {
-    pub const to_c = c_opaque_conversions(Mutex, C.SDL_Mutex).to_c_ptr;
-    pub const from_c = c_opaque_conversions(Mutex, C.SDL_Mutex).from_c_ptr;
+    // VERIFY: the methods below call to_c_ptr/from_c_ptr.
     pub const to_c_ptr = c_opaque_conversions(Mutex, C.SDL_Mutex).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(Mutex, C.SDL_Mutex).from_c_ptr;
     pub fn create() Error!*Mutex {
@@ -1725,7 +1672,7 @@ pub const HapticType = Flags(
 // VERIFY(rule 7): this passed `null` as the group type to Flags, which is not a
 // valid type argument. Use the new SimpleFlags variant and a non-exhaustive
 // enum so reserved/unknown C bits are representable.
-pub const HapticFeatures = Root.Flags.SimpleFlags(c_uint, enum(c_uint) {
+pub const HapticFeatures = SimpleFlags(c_uint, enum(c_uint) {
     CONSTANT = C.SDL_HAPTIC_CONSTANT,
     SINE = C.SDL_HAPTIC_SINE,
     SQUARE = C.SDL_HAPTIC_SQUARE,
@@ -1816,14 +1763,14 @@ pub const GL_Attr = enum(C.SDL_GLAttr) {
 
 // VERIFY(rule 7): replace the invalid `null` group argument with SimpleFlags
 // and non-exhaustive enums.
-pub const GL_AttrProfileFlags = Root.Flags.SimpleFlags(c_uint, enum(c_uint) {
+pub const GL_AttrProfileFlags = SimpleFlags(c_uint, enum(c_uint) {
     CORE = C.SDL_GL_CONTEXT_PROFILE_CORE,
     COMPATIBILITY = C.SDL_GL_CONTEXT_PROFILE_COMPATIBILITY,
     ES = C.SDL_GL_CONTEXT_PROFILE_ES,
     _,
 });
 
-pub const GL_AttrContextFlags = Root.Flags.SimpleFlags(c_uint, enum(c_uint) {
+pub const GL_AttrContextFlags = SimpleFlags(c_uint, enum(c_uint) {
     DEBUG = C.SDL_GL_CONTEXT_DEBUG_FLAG,
     FORWARD_COMPATIBLE = C.SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG,
     ROBUST_ACCESS = C.SDL_GL_CONTEXT_ROBUST_ACCESS_FLAG,
@@ -1831,13 +1778,13 @@ pub const GL_AttrContextFlags = Root.Flags.SimpleFlags(c_uint, enum(c_uint) {
     _,
 });
 
-pub const GL_AttrReleaseFlags = Root.Flags.SimpleFlags(c_uint, enum(c_uint) {
+pub const GL_AttrReleaseFlags = SimpleFlags(c_uint, enum(c_uint) {
     NONE = C.SDL_GL_CONTEXT_RELEASE_BEHAVIOR_NONE,
     FLUSH = C.SDL_GL_CONTEXT_RELEASE_BEHAVIOR_FLUSH,
     _,
 });
 
-pub const GL_AttrResetFlags = Root.Flags.SimpleFlags(c_uint, enum(c_uint) {
+pub const GL_AttrResetFlags = SimpleFlags(c_uint, enum(c_uint) {
     NO_NOTIFICATION = C.SDL_GL_CONTEXT_RESET_NO_NOTIFICATION,
     LOSE_CONTEXT = C.SDL_GL_CONTEXT_RESET_LOSE_CONTEXT,
     _,
@@ -3339,31 +3286,31 @@ pub const PixelStruct = struct {
     // SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UINT
     // SDL_PIXELFORMAT_RGBA32
     // (On Little-Endian: SDL_PIXELFORMAT_ABGR8888)
-    pub const RGBA_U_8888 = Root.Color.Color(u8, .RGBA);
+    pub const RGBA_U_8888 = Color(u8, .RGBA);
     // SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM
     // SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB
     // SDL_PIXELFORMAT_BGRA32
     // (On Little-Endian: SDL_PIXELFORMAT_ARGB8888)
-    pub const BGRA_U_8888 = Root.Color.Color(u8, .BGRA);
+    pub const BGRA_U_8888 = Color(u8, .BGRA);
     // SDL_GPU_TEXTUREFORMAT_R8G8B8A8_SNORM
     // SDL_GPU_TEXTUREFORMAT_R8G8B8A8_INT
-    pub const RGBA_I_8888 = Root.Color.Color(i8, .RGBA);
+    pub const RGBA_I_8888 = Color(i8, .RGBA);
     // SDL_PIXELFORMAT_RGB24
-    pub const RGB_U_888 = Root.Color.Color(u8, .RGBA);
+    pub const RGB_U_888 = Color(u8, .RGBA);
     // SDL_PIXELFORMAT_BGR24
-    pub const BGR_U_888 = Root.Color.Color(u8, .BGR);
+    pub const BGR_U_888 = Color(u8, .BGR);
     // SDL_GPU_TEXTUREFORMAT_R8G8_UNORM
     // SDL_GPU_TEXTUREFORMAT_R8G8_UINT
-    pub const RG_U_88 = Root.Color.Color(u8, .RG);
+    pub const RG_U_88 = Color(u8, .RG);
     // SDL_GPU_TEXTUREFORMAT_R8G8_SNORM
     // SDL_GPU_TEXTUREFORMAT_R8G8_INT
-    pub const RG_I_88 = Root.Color.Color(i8, .RG);
+    pub const RG_I_88 = Color(i8, .RG);
     // SDL_GPU_TEXTUREFORMAT_R8_UNORM
     // SDL_GPU_TEXTUREFORMAT_A8_UNORM
     // SDL_GPU_TEXTUREFORMAT_R8_UINT
-    pub const R_U_8 = Root.Color.Color(u8, .R);
-    pub const ABGR_U_8888 = Root.Color.Color(u8, .ABGR);
-    pub const ARGB_U_8888 = Root.Color.Color(u8, .ARGB);
+    pub const R_U_8 = Color(u8, .R);
+    pub const ABGR_U_8888 = Color(u8, .ABGR);
+    pub const ARGB_U_8888 = Color(u8, .ARGB);
 
     pub const Opaque16 = extern struct {
         raw: u16,
@@ -3945,7 +3892,7 @@ pub const DisplayList = struct {
     }
 };
 
-pub const WindowFlags = Root.Flags.SingleBitFlags(.TAGS_ARE_FLAG_VALUES, enum(u64) {
+pub const WindowFlags = SingleBitFlags(.TAGS_ARE_FLAG_VALUES, enum(u64) {
     FULLSCREEN = C.SDL_WINDOW_FULLSCREEN,
     OPENGL = C.SDL_WINDOW_OPENGL,
     OCCLUDED = C.SDL_WINDOW_OCCLUDED,
@@ -8848,7 +8795,7 @@ pub const GPU_TextureFormat = enum(C.SDL_GPUTextureFormat) {
     }
 };
 
-pub const GPU_TextureUsageFlags = Root.Flags.SingleBitFlags(.TAGS_ARE_FLAG_VALUES, enum(c_uint) {
+pub const GPU_TextureUsageFlags = SingleBitFlags(.TAGS_ARE_FLAG_VALUES, enum(c_uint) {
     SAMPLE = C.SDL_GPU_TEXTUREUSAGE_SAMPLER,
     COLOR_TARGET = C.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
     DEPTH_STENCIL_TARGET = C.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET,
@@ -8900,7 +8847,7 @@ pub const GPU_CubeMapFace = enum(c_uint) {
     pub const from_c = c_enum_conversions(GPU_CubeMapFace, c_uint).from_c;
 };
 
-pub const GPU_BufferUsageFlags = Root.Flags.SingleBitFlags(.TAGS_ARE_FLAG_VALUES, enum(u32) {
+pub const GPU_BufferUsageFlags = SingleBitFlags(.TAGS_ARE_FLAG_VALUES, enum(u32) {
     VERTEX = C.SDL_GPU_BUFFERUSAGE_VERTEX,
     INDEX = C.SDL_GPU_BUFFERUSAGE_INDEX,
     INDIRECT = C.SDL_GPU_BUFFERUSAGE_INDIRECT,
@@ -8908,7 +8855,9 @@ pub const GPU_BufferUsageFlags = Root.Flags.SingleBitFlags(.TAGS_ARE_FLAG_VALUES
     COMPUTE_STORAGE_READ = C.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
     COMPUTE_STORAGE_WRITE = C.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE,
 });
-pub const GPU_ShaderFormatFlags = Root.Flags.SingleBitFlags(.TAGS_ARE_FLAG_VALUES, enum(c_uint) {
+// VERIFY(rule 8.1): SDL_GPUShaderFormat is Uint32; using a signed tag type did
+// not match the C function parameter type.
+pub const GPU_ShaderFormatFlags = SingleBitFlags(.TAGS_ARE_FLAG_VALUES, enum(c_uint) {
     INVALID = C.SDL_GPU_SHADERFORMAT_INVALID,
     PRIVATE = C.SDL_GPU_SHADERFORMAT_PRIVATE,
     SPIRV = C.SDL_GPU_SHADERFORMAT_SPIRV,
@@ -8917,7 +8866,7 @@ pub const GPU_ShaderFormatFlags = Root.Flags.SingleBitFlags(.TAGS_ARE_FLAG_VALUE
     MSL = C.SDL_GPU_SHADERFORMAT_MSL,
     METALLIB = C.SDL_GPU_SHADERFORMAT_METALLIB,
 });
-pub const GPU_ColorComponentFlags = Root.Flags.SingleBitFlags(.TAGS_ARE_FLAG_VALUES, enum(u8) {
+pub const GPU_ColorComponentFlags = SingleBitFlags(.TAGS_ARE_FLAG_VALUES, enum(u8) {
     R = C.SDL_GPU_COLORCOMPONENT_R,
     G = C.SDL_GPU_COLORCOMPONENT_G,
     B = C.SDL_GPU_COLORCOMPONENT_B,
@@ -9042,6 +8991,7 @@ pub const App = struct {
         return ok_or_fail_err(C.SDL_InitSubSystem(init_flags.raw));
     }
     pub fn quit_subsystems(init_flags: InitFlags) Error!void {
+        // VERIFY: SDL_QuitSubSystem returns void.
         C.SDL_QuitSubSystem(init_flags.raw);
     }
     pub fn init_state(subsystem_filter: InitFlags) InitFlags {
@@ -9086,6 +9036,8 @@ pub const App = struct {
     pub fn set_main_ready() void {
         C.SDL_SetMainReady();
     }
+    // VERIFY(rule 4.3): these are function-pointer parameters; Cast.addr_cast
+    // only supports data pointers and fails on function-pointer child types.
     pub fn run_app(arg_count: c_int, arg_list: ?[*:null]?[*:0]u8, main_func: *const AppMainFunc) c_int {
         return C.SDL_RunApp(arg_count, @ptrCast(@alignCast(arg_list)), @ptrCast(main_func), null);
     }
@@ -9125,6 +9077,7 @@ pub const App = struct {
         C.SDL_SetAssertionHandler(null, null);
     }
     pub fn get_default_assertion_handler() *const AssertionHandler {
+        // VERIFY: the missing `return` made this function fail to compile.
         return @ptrCast(C.SDL_GetDefaultAssertionHandler().?);
     }
     pub fn get_assertion_handler_and_userdata() AssertionHandlerReturn {
@@ -9275,7 +9228,9 @@ pub const AssertionHandlerReturn = struct {
     userdata: ?*anyopaque,
 };
 
-pub const MessageBoxFlags = Root.Flags.SimpleFlags(u32, enum(u32) {
+// VERIFY(rule 7): replace the invalid `null` group argument with SimpleFlags
+// and non-exhaustive enums.
+pub const MessageBoxFlags = SimpleFlags(u32, enum(u32) {
     ERROR = C.SDL_MESSAGEBOX_ERROR,
     WARNING = C.SDL_MESSAGEBOX_WARNING,
     INFORMATION = C.SDL_MESSAGEBOX_INFORMATION,
@@ -9284,7 +9239,7 @@ pub const MessageBoxFlags = Root.Flags.SimpleFlags(u32, enum(u32) {
     _,
 });
 
-pub const MessageBoxButtonFlags = Root.Flags.SimpleFlags(u32, enum(u32) {
+pub const MessageBoxButtonFlags = SimpleFlags(u32, enum(u32) {
     RETURN_KEY_DEFAULT = C.SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT,
     ESCAPE_KEY_DEFAULT = C.SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,
     _,
@@ -9501,6 +9456,7 @@ pub const TimerID = extern struct {
 };
 
 pub const TimerCallback_MS = fn (userdata: ?*anyopaque, timer_id: u32, current_interval: u32) callconv(.c) u32;
+// VERIFY: the nanosecond timer callback receives a Uint64 interval.
 pub const TimerCallback_NS = fn (userdata: ?*anyopaque, timer_id: u32, current_interval: u64) callconv(.c) u64;
 
 pub const Tray = opaque {
@@ -9545,7 +9501,9 @@ pub const TrayEntry = opaque {
     // pub extern fn SDL_GetTrayEntryParent(entry: ?*SDL_TrayEntry) ?*SDL_TrayMenu;
 };
 
-pub const TrayEntryFlags = Root.Flags.SimpleFlags(u32, enum(u32) {
+// VERIFY(rule 7): replace the invalid `null` group argument with SimpleFlags
+// and a non-exhaustive enum.
+pub const TrayEntryFlags = SimpleFlags(u32, enum(u32) {
     BUTTON = C.SDL_TRAYENTRY_BUTTON,
     CHECKBOX = C.SDL_TRAYENTRY_CHECKBOX,
     SUBMENU = C.SDL_TRAYENTRY_SUBMENU,
@@ -9556,7 +9514,7 @@ pub const TrayEntryFlags = Root.Flags.SimpleFlags(u32, enum(u32) {
 
 pub const TrayCallback = fn (userdata: ?*anyopaque, entry: ?*C.SDL_TrayEntry) callconv(.c) void;
 
-test "SDL3 -> wrapper APIs compile" {
+test "SDL3 -> fixed wrapper APIs still compile" {
     _ = &IOStream.current_offset;
     _ = &IOStream.read_from_stream_into_ptr;
     _ = &IOStream.write_from_ptr_into_stream;
