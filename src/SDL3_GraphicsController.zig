@@ -45,66 +45,66 @@ const DummyAlloc = Root.Allocator.Dummy;
 
 const ValidateMode = Common.WarningMode;
 pub const SDL3 = Root.SDL3;
-pub const GPU_Device = SDL3.GPU_Device;
+pub const GPU_Device = SDL3.GpuDevice;
 pub const Window = SDL3.Window;
-pub const GPU_GraphicsPipeline = SDL3.GPU_GraphicsPipeline;
-pub const GPU_ComputePipeline = SDL3.GPU_ComputePipeline;
-pub const GPU_ShaderCreateInfo = SDL3.GPU_ShaderCreateInfo;
-pub const GPU_ShaderFormatFlags = SDL3.GPU_ShaderFormatFlags;
+pub const GPU_GraphicsPipeline = SDL3.GpuGraphicsPipeline;
+pub const GPU_ComputePipeline = SDL3.GpuComputePipeline;
+pub const GPU_ShaderCreateInfo = SDL3.GpuShaderCreateInfo;
+pub const GPU_ShaderFormatFlags = SDL3.GpuShaderFormatFlags;
 pub const PropertiesID = SDL3.PropertiesID;
-pub const GPU_Shader = SDL3.GPU_Shader;
-pub const GPU_GraphicsPipelineCreateInfo = SDL3.GPU_GraphicsPipelineCreateInfo;
-pub const GPU_VertexInputState = SDL3.GPU_VertexInputState;
-pub const GPU_VertexInputRate = SDL3.GPU_VertexInputRate;
-pub const GPU_PrimitiveType = SDL3.GPU_PrimitiveType;
-pub const GPU_RasterizerState = SDL3.GPU_RasterizerState;
-pub const GPU_MultisampleState = SDL3.GPU_MultisampleState;
-pub const GPU_DepthStencilState = SDL3.GPU_DepthStencilState;
-pub const GPU_GraphicsPipelineTargetInfo = SDL3.GPU_GraphicsPipelineTargetInfo;
-pub const GPU_CommandBuffer = SDL3.GPU_CommandBuffer;
-pub const GPU_Texture = SDL3.GPU_Texture;
-pub const GPU_TextureCreateInfo = SDL3.GPU_TextureCreateInfo;
+pub const GPU_Shader = SDL3.GpuShader;
+pub const GPU_GraphicsPipelineCreateInfo = SDL3.GpuGraphicsPipelineCreateInfo;
+pub const GPU_VertexInputState = SDL3.GpuVertexInputState;
+pub const GPU_VertexInputRate = SDL3.GpuVertexInputRate;
+pub const GPU_PrimitiveType = SDL3.GpuPrimitiveType;
+pub const GPU_RasterizerState = SDL3.GpuRasterizerState;
+pub const GPU_MultisampleState = SDL3.GpuMultisampleState;
+pub const GPU_DepthStencilState = SDL3.GpuDepthStencilState;
+pub const GPU_GraphicsPipelineTargetInfo = SDL3.GpuGraphicsPipelineTargetInfo;
+pub const GPU_CommandBuffer = SDL3.GpuCommandBuffer;
+pub const GPU_Texture = SDL3.GpuTexture;
+pub const GPU_TextureCreateInfo = SDL3.GpuTextureCreateInfo;
 pub const CreateWindowOptions = SDL3.CreateWindowOptions;
 pub const WindowFlags = SDL3.WindowFlags;
-pub const Vec_c_int = SDL3.Vec_c_int;
-pub const GPU_TextureType = SDL3.GPU_TextureType;
-pub const GPU_TextureFormat = SDL3.GPU_TextureFormat;
-pub const GPU_TextureUsageFlags = SDL3.GPU_TextureUsageFlags;
-pub const GPU_SampleCount = SDL3.GPU_SampleCount;
-pub const GPU_Init = SDL3.GPU_CreateOptions;
-pub const GPU_TransferBuffer = SDL3.GPU_TransferBuffer;
-pub const GPU_TransferBufferCreateInfo = SDL3.GPU_TransferBufferCreateInfo;
-pub const GPU_TransferBufferLocation = SDL3.GPU_TransferBufferLocation;
-pub const GPU_TransferBufferUsage = SDL3.GPU_TransferBufferUsage;
-pub const GPU_Buffer = SDL3.GPU_Buffer;
-pub const GPU_BufferCreateInfo = SDL3.GPU_BufferCreateInfo;
-pub const GPU_BufferLocation = SDL3.GPU_BufferLocation;
-pub const GPU_BufferUsageFlags = SDL3.GPU_BufferUsageFlags;
-pub const GPU_TextureSampler = SDL3.GPU_TextureSampler;
-pub const GPU_TextureSamplerBinding = SDL3.GPU_TextureSamplerBinding;
-pub const GPU_SamplerCreateInfo = SDL3.GPU_SamplerCreateInfo;
-pub const GPU_FilterMode = SDL3.GPU_FilterMode;
-pub const GPU_SamplerMipmapMode = SDL3.GPU_SamplerMipmapMode;
-pub const GPU_SamplerAddressMode = SDL3.GPU_SamplerAddressMode;
-pub const GPU_CompareOp = SDL3.GPU_CompareOp;
-pub const GPU_VertexAttribute = SDL3.GPU_VertexAttribute;
-pub const GPU_IndexTypeSize = SDL3.GPU_IndexTypeSize;
-pub const GPU_Fence = SDL3.GPU_Fence;
-pub const GPU_BufferBinding = SDL3.GPU_BufferBinding;
-pub const GPU_IndirectDrawCommand = SDL3.GPU_IndirectDrawCommand;
-pub const GPU_IndexedIndirectDrawCommand = SDL3.GPU_IndexedIndirectDrawCommand;
-pub const GPU_BlitInfo = SDL3.GPU_BlitInfo;
-pub const GPU_BlitRegion = SDL3.GPU_BlitRegion;
-pub const GPU_TextureRegion = SDL3.GPU_TextureRegion;
-pub const GPU_TextureTransferInfo = SDL3.GPU_TextureTransferInfo;
-pub const GPU_BufferRegion = SDL3.GPU_BufferRegion;
-pub const GPU_TextureLocation = SDL3.GPU_TextureLocation;
-pub const GPU_CreateOptions = SDL3.GPU_CreateOptions;
-pub const GPU_SwapchainTexture = SDL3.GPU_SwapchainTexture;
-pub const GPU_CopyPass = SDL3.GPU_CopyPass;
-pub const GPU_ColorTargetInfo = SDL3.GPU_ColorTargetInfo;
+pub const Vec_c_int = SDL3.Vec2i;
+pub const GPU_TextureType = SDL3.GpuTextureType;
+pub const GPU_TextureFormat = SDL3.GpuTextureFormat;
+pub const GPU_TextureUsageFlags = SDL3.GpuTextureUsageFlags;
+pub const GPU_SampleCount = SDL3.GpuSampleCount;
+pub const GPU_Init = SDL3.GpuCreateOptions;
+pub const GPU_TransferBuffer = SDL3.GpuTransferBuffer;
+pub const GPU_TransferBufferCreateInfo = SDL3.GpuTransferBufferCreateInfo;
+pub const GPU_TransferBufferLocation = SDL3.GpuTransferBufferLocation;
+pub const GPU_TransferBufferUsage = SDL3.GpuTransferBufferUsage;
+pub const GPU_Buffer = SDL3.GpuBuffer;
+pub const GPU_BufferCreateInfo = SDL3.GpuBufferCreateInfo;
+pub const GPU_BufferLocation = SDL3.GpuBufferLocation;
+pub const GPU_BufferUsageFlags = SDL3.GpuBufferUsageFlags;
+pub const GPU_TextureSampler = SDL3.GpuTextureSampler;
+pub const GPU_TextureSamplerBinding = SDL3.GpuTextureSamplerBinding;
+pub const GPU_SamplerCreateInfo = SDL3.GpuSamplerCreateInfo;
+pub const GPU_FilterMode = SDL3.GpuFilterMode;
+pub const GPU_SamplerMipmapMode = SDL3.GpuSamplerMipmapMode;
+pub const GPU_SamplerAddressMode = SDL3.GpuSamplerAddressMode;
+pub const GPU_CompareOp = SDL3.GpuCompareOp;
+pub const GPU_VertexAttribute = SDL3.GpuVertexAttribute;
+pub const GPU_IndexTypeSize = SDL3.GpuIndexTypeSize;
+pub const GPU_Fence = SDL3.GpuFence;
+pub const GPU_BufferBinding = SDL3.GpuBufferBinding;
+pub const GPU_IndirectDrawCommand = SDL3.GpuIndirectDrawCommand;
+pub const GPU_IndexedIndirectDrawCommand = SDL3.GpuIndexedIndirectDrawCommand;
+pub const GPU_BlitInfo = SDL3.GpuBlitInfo;
+pub const GPU_BlitRegion = SDL3.GpuBlitRegion;
+pub const GPU_TextureRegion = SDL3.GpuTextureRegion;
+pub const GPU_TextureTransferInfo = SDL3.GpuTextureTransferInfo;
+pub const GPU_BufferRegion = SDL3.GpuBufferRegion;
+pub const GPU_TextureLocation = SDL3.GpuTextureLocation;
+pub const GPU_CreateOptions = SDL3.GpuCreateOptions;
+pub const GPU_SwapchainTexture = SDL3.GpuSwapchainTexture;
+pub const GPU_CopyPass = SDL3.GpuCopyPass;
+pub const GPU_ColorTargetInfo = SDL3.GpuColorTargetInfo;
 
-const ShaderUtils = SDL3.ShaderUtils;
+const ShaderUtils = @import("./SDL3_GraphicsController_ShaderUtils.zig");
 pub const UniformOrStorageStruct = ShaderUtils.UniformOrStorageStruct;
 pub const AnyUniformOrStorageStruct = ShaderUtils.AnyUniformOrStorageStruct;
 pub const VertexShaderInputStruct = ShaderUtils.VertexShaderInputStruct;
@@ -223,20 +223,20 @@ pub const IndirectDrawMode = enum(u8) {
 
     pub fn elem_type(comptime self: IndirectDrawMode) type {
         return switch (self) {
-            .NORMAL_INDIRECT => SDL3.GPU_IndirectDrawCommand,
-            .INDEXED_INDIRECT => SDL3.GPU_IndexedIndirectDrawCommand,
+            .NORMAL_INDIRECT => SDL3.GpuIndirectDrawCommand,
+            .INDEXED_INDIRECT => SDL3.GpuIndexedIndirectDrawCommand,
         };
     }
     pub fn slice_type(comptime self: IndirectDrawMode) type {
         return switch (self) {
-            .NORMAL_INDIRECT => []SDL3.GPU_IndirectDrawCommand,
-            .INDEXED_INDIRECT => []SDL3.GPU_IndexedIndirectDrawCommand,
+            .NORMAL_INDIRECT => []SDL3.GpuIndirectDrawCommand,
+            .INDEXED_INDIRECT => []SDL3.GpuIndexedIndirectDrawCommand,
         };
     }
     pub fn const_slice_type(comptime self: IndirectDrawMode) type {
         return switch (self) {
-            .NORMAL_INDIRECT => []const SDL3.GPU_IndirectDrawCommand,
-            .INDEXED_INDIRECT => []const SDL3.GPU_IndexedIndirectDrawCommand,
+            .NORMAL_INDIRECT => []const SDL3.GpuIndirectDrawCommand,
+            .INDEXED_INDIRECT => []const SDL3.GpuIndexedIndirectDrawCommand,
         };
     }
 };
@@ -423,7 +423,7 @@ pub fn ShaderAllowedSamplePair(comptime TEXTURE_NAMES_ENUM: type, comptime SAMPL
 }
 
 pub const ShaderCode = struct {
-    format: SDL3.GPU_ShaderFormatFlags.Flag = .INVALID,
+    format: SDL3.GpuShaderFormatFlags.Flag = .INVALID,
     code: []const u8,
     entry_func_name: [*:0]const u8,
 
@@ -588,11 +588,11 @@ pub fn RenderPipelineDefinition(
         name: PIPLEINE_NAMES,
         vertex: VERTEX_SHADER_NAMES,
         fragment: FRAGMENT_SHADER_NAMES,
-        primitive_type: SDL3.GPU_PrimitiveType = .TRIANGLE_LIST,
-        rasterizer_options: SDL3.GPU_RasterizerState = .{},
-        multisample_options: SDL3.GPU_MultisampleState = .{},
-        depth_stencil_options: SDL3.GPU_DepthStencilState = .{},
-        target_info: SDL3.GPU_GraphicsPipelineTargetInfo = .{},
+        primitive_type: SDL3.GpuPrimitiveType = .TRIANGLE_LIST,
+        rasterizer_options: SDL3.GpuRasterizerState = .{},
+        multisample_options: SDL3.GpuMultisampleState = .{},
+        depth_stencil_options: SDL3.GpuDepthStencilState = .{},
+        target_info: SDL3.GpuGraphicsPipelineTargetInfo = .{},
     };
 }
 
@@ -678,13 +678,13 @@ pub fn TextureDefinition(comptime TEXTURE_NAMES_ENUM: type) type {
     return struct {
         const Self = @This();
         name: TEXTURE_NAMES_ENUM,
-        shape: SDL3.GPU_TextureType = ._2D,
+        shape: SDL3.GpuTextureType = ._2D,
         pixel_format: GPU_TextureFormat = .R8G8B8A8_UNORM_SRGB,
         mipmap_levels: u32 = 1,
-        sample_count: SDL3.GPU_SampleCount = ._1,
+        sample_count: SDL3.GpuSampleCount = ._1,
         usage: GPU_TextureUsageFlags = .flag(.SAMPLE),
 
-        pub fn texture_def_advanced(name: TEXTURE_NAMES_ENUM, shape: GPU_TextureType, format: GPU_TextureFormat, mipmap_levels: u32, sample_count: SDL3.GPU_SampleCount, usage: GPU_TextureUsageFlags) Self {
+        pub fn texture_def_advanced(name: TEXTURE_NAMES_ENUM, shape: GPU_TextureType, format: GPU_TextureFormat, mipmap_levels: u32, sample_count: SDL3.GpuSampleCount, usage: GPU_TextureUsageFlags) Self {
             return Self{
                 .name = name,
                 .pixel_format = format,
@@ -708,10 +708,10 @@ pub fn TextureDefinition(comptime TEXTURE_NAMES_ENUM: type) type {
 }
 
 const TextureDef = struct {
-    shape: SDL3.GPU_TextureType = ._2D,
+    shape: SDL3.GpuTextureType = ._2D,
     pixel_format: GPU_TextureFormat = .R8G8B8A8_UNORM_SRGB,
     mipmap_levels: u32 = 1,
-    sample_count: SDL3.GPU_SampleCount = ._1,
+    sample_count: SDL3.GpuSampleCount = ._1,
     usage: GPU_TextureUsageFlags = .flag(.SAMPLE),
 };
 
@@ -799,9 +799,9 @@ pub const ExtraControllerSettings = struct {
 pub fn IndexBufferDef(comptime INDEX_BUFFER_NAMES_ENUM: type) type {
     return struct {
         name: INDEX_BUFFER_NAMES_ENUM,
-        index_size: SDL3.GPU_IndexTypeSize,
+        index_size: SDL3.GpuIndexTypeSize,
 
-        pub fn index_buffer_def(comptime name: INDEX_BUFFER_NAMES_ENUM, comptime size: SDL3.GPU_IndexTypeSize) @This() {
+        pub fn index_buffer_def(comptime name: INDEX_BUFFER_NAMES_ENUM, comptime size: SDL3.GpuIndexTypeSize) @This() {
             return @This(){
                 .name = name,
                 .index_size = size,
@@ -977,7 +977,7 @@ pub fn GraphicsController(
     assert_with_reason(Types.type_is_enum(INDEX_BUFFER_NAMES) and Types.all_enum_values_start_from_zero_with_no_gaps(INDEX_BUFFER_NAMES), @src(), "type `INDEX_BUFFER_NAMES` MUST be an enum type with tag values starting at zero and no gaps between 0 and the max tag value, got type `{s}`", .{@typeName(INDEX_BUFFER_NAMES)});
     const _NUM_INDEX_BUFFERS = Types.enum_defined_field_count(INDEX_BUFFER_NAMES);
     const _INDEX_BUFFER_TAGS, const _INDEX_BUFFER_TYPES, const _INDEX_BUFFER_SIZES = comptime make: {
-        var tags_: [_NUM_INDEX_BUFFERS]SDL3.GPU_IndexTypeSize = undefined;
+        var tags_: [_NUM_INDEX_BUFFERS]SDL3.GpuIndexTypeSize = undefined;
         var types_: [_NUM_INDEX_BUFFERS]type = undefined;
         var sizes_: [_NUM_INDEX_BUFFERS]u32 = undefined;
         var defined_: [_NUM_INDEX_BUFFERS]bool = @splat(false);
@@ -1876,8 +1876,8 @@ pub fn GraphicsController(
         vertex_buffers_to_bind_start_locs[_NUM_RENDER_PIPELINES] = total_num_vertex_buffers_to_bind;
         vertex_attribute_start_locs[_NUM_RENDER_PIPELINES] = total_num_vert_atributes_across_all_pipes;
         var vertex_buffer_names_to_bind_per_render_pipeline: [total_num_vertex_buffers_to_bind]VERTEX_BUFFER_NAMES_ENUM = undefined;
-        var vertex_buffers_to_bind_per_render_pipeline: [total_num_vertex_buffers_to_bind]SDL3.GPU_VertexBufferDescription = undefined;
-        var vertex_attributes_to_bind_per_render_pipeline: [total_num_vert_atributes_across_all_pipes]SDL3.GPU_VertexAttribute = undefined;
+        var vertex_buffers_to_bind_per_render_pipeline: [total_num_vertex_buffers_to_bind]SDL3.GpuVertexBufferDescription = undefined;
+        var vertex_attributes_to_bind_per_render_pipeline: [total_num_vert_atributes_across_all_pipes]SDL3.GpuVertexAttribute = undefined;
         // SECOND PASS FILL RUNTIME BUFFERS
         for (_RENDER_PIPELINE_DEFS, 0..) |pipe_def, pipe_idx| {
             const vert_idx = @backingInt(pipe_def.vertex);
@@ -2007,11 +2007,11 @@ pub fn GraphicsController(
         /// USER ACCESS NOT RECOMMENDED (except to initialize)
         release_buffers_list: List(DeleteBufferDetails) = .{},
         /// USER ACCESS NOT RECOMMENDED
-        sdl_copy_pass: *SDL3.GPU_CopyPass = undefined,
+        sdl_copy_pass: *SDL3.GpuCopyPass = undefined,
         /// USER ACCESS NOT RECOMMENDED
-        sdl_cmd_buf: *SDL3.GPU_CommandBuffer = undefined,
+        sdl_cmd_buf: *SDL3.GpuCommandBuffer = undefined,
         /// USER ACCESS NOT RECOMMENDED
-        sdl_render_pass: *SDL3.GPU_RenderPass = undefined,
+        sdl_render_pass: *SDL3.GpuRenderPass = undefined,
         /// USER ACCESS NOT RECOMMENDED
         download_occured: bool = false,
         /// USER ACCESS NOT RECOMMENDED
@@ -2188,17 +2188,17 @@ pub fn GraphicsController(
             target: Target,
             mip_level: u32 = 0,
             layer_or_depth_plane: u32 = 0,
-            clear_color: SDL3.Color_RGBA_f32 = SDL3.Color_RGBA_f32.new(.{ .R = 0, .G = 0, .B = 0, .A = 1 }),
-            load_op: SDL3.GPU_LoadOp = .LOAD,
-            store_op: SDL3.GPU_StoreOp = .STORE,
+            clear_color: SDL3.FColor = SDL3.FColor.new(.{ .R = 0, .G = 0, .B = 0, .A = 1 }),
+            load_op: SDL3.GpuLoadOp = .LOAD,
+            store_op: SDL3.GpuStoreOp = .STORE,
             resolve_target: ?Target = null,
             resolve_mip_level: u32 = 0,
             resolve_layer: u32 = 0,
             cycle: bool = false,
             cycle_resolve_texture: bool = false,
 
-            pub fn to_sdl(self: ColorTarget, controller: *Controller) !SDL3.GPU_ColorTargetInfo {
-                return SDL3.GPU_ColorTargetInfo{
+            pub fn to_sdl(self: ColorTarget, controller: *Controller) !SDL3.GpuColorTargetInfo {
+                return SDL3.GpuColorTargetInfo{
                     .texture = try self.target.get_texture(controller),
                     .mip_level = self.mip_level,
                     .clear_color = self.clear_color,
@@ -2217,10 +2217,10 @@ pub fn GraphicsController(
         pub const DepthTarget = struct {
             texture: ?TextureName = null,
             clear_depth: f32 = 0,
-            load_op: SDL3.GPU_LoadOp = .LOAD,
-            store_op: SDL3.GPU_StoreOp = .STORE,
-            stencil_load_op: SDL3.GPU_LoadOp = .LOAD,
-            stencil_store_op: SDL3.GPU_StoreOp = .STORE,
+            load_op: SDL3.GpuLoadOp = .LOAD,
+            store_op: SDL3.GpuStoreOp = .STORE,
+            stencil_load_op: SDL3.GpuLoadOp = .LOAD,
+            stencil_store_op: SDL3.GpuStoreOp = .STORE,
             cycle: bool = false,
             clear_stencil: u8 = 0,
 
@@ -2228,8 +2228,8 @@ pub fn GraphicsController(
                 return DepthTarget{};
             }
 
-            pub fn to_sdl(self: DepthTarget, controller: *const Controller) SDL3.GPU_DepthStencilTargetInfo {
-                return SDL3.GPU_DepthStencilTargetInfo{
+            pub fn to_sdl(self: DepthTarget, controller: *const Controller) SDL3.GpuDepthStencilTargetInfo {
+                return SDL3.GpuDepthStencilTargetInfo{
                     .texture = if (self.texture) |t| controller.get_texture(t) else null,
                     .clear_depth = self.clear_depth,
                     .load_op = self.load_op,
@@ -2277,8 +2277,8 @@ pub fn GraphicsController(
         pub const BlitInfo = struct {
             source: BlitRegion,
             destination: BlitRegion,
-            load_op: SDL3.GPU_LoadOp = .LOAD,
-            clear_color: SDL3.Color_RGBA_f32 = SDL3.Color_RGBA_f32.new(.{ .R = 0, .G = 0, .B = 0, .A = 1 }),
+            load_op: SDL3.GpuLoadOp = .LOAD,
+            clear_color: SDL3.FColor = SDL3.FColor.new(.{ .R = 0, .G = 0, .B = 0, .A = 1 }),
             flip_mode: SDL3.FlipMode = .NONE,
             filter: GPU_FilterMode = .LINEAR,
             cycle: bool = false,
@@ -3577,7 +3577,7 @@ pub fn GraphicsController(
                     if (sdl_target.texture == null) return null;
                     targets[t] = sdl_target;
                 }
-                const depth: ?SDL3.GPU_DepthStencilTargetInfo = if (opt_depth_target) |depth_target| depth_target.to_sdl(self.controller) else null;
+                const depth: ?SDL3.GpuDepthStencilTargetInfo = if (opt_depth_target) |depth_target| depth_target.to_sdl(self.controller) else null;
                 const sdl_pass = try self.controller.sdl_cmd_buf.begin_render_pass(targets[0..color_targets.len], depth);
                 self.controller.sdl_render_pass = sdl_pass;
                 self.controller.sdl_render_pass.bind_graphics_pipeline(self.controller.get_render_pipeline(pipeline));
@@ -3683,7 +3683,7 @@ pub fn GraphicsController(
         pub const RenderPass = struct {
             controller: *Controller,
 
-            pub fn set_viewport(self: RenderPass, viewport: SDL3.GPU_Viewport) void {
+            pub fn set_viewport(self: RenderPass, viewport: SDL3.GpuViewport) void {
                 self.controller.stage.assert(.RENDER_PASS, @src());
                 self.controller.sdl_render_pass.set_viewport(viewport);
             }
@@ -3691,7 +3691,7 @@ pub fn GraphicsController(
                 self.controller.stage.assert(.RENDER_PASS, @src());
                 self.controller.sdl_render_pass.clear_viewport();
             }
-            pub fn set_scissor(self: RenderPass, scissor_rect: SDL3.Rect_c_int) void {
+            pub fn set_scissor(self: RenderPass, scissor_rect: SDL3.Rect) void {
                 self.controller.stage.assert(.RENDER_PASS, @src());
                 self.controller.sdl_render_pass.set_scissor(scissor_rect);
             }
@@ -3699,7 +3699,7 @@ pub fn GraphicsController(
                 self.controller.stage.assert(.RENDER_PASS, @src());
                 self.controller.sdl_render_pass.clear_scissor();
             }
-            pub fn set_blend_constants(self: RenderPass, blend_constants: SDL3.Color_RGBA_f32) void {
+            pub fn set_blend_constants(self: RenderPass, blend_constants: SDL3.FColor) void {
                 self.controller.stage.assert(.RENDER_PASS, @src());
                 self.controller.sdl_render_pass.set_blend_constants(blend_constants);
             }
@@ -3769,7 +3769,7 @@ pub fn GraphicsController(
                 const len: u32 = @intCast(all_vert_buffer_defs.len);
                 if (len > 0) {
                     const all_vert_buffer_names_for_pipeline = INTERNAL.allowed_vertex_buffer_names_for_pipeline(self.controller.current_render_pipeline);
-                    var vertex_buffer_bindings: [INTERNAL.LONGEST_VERTEX_BUFFER_SET]SDL3.GPU_BufferBinding = undefined;
+                    var vertex_buffer_bindings: [INTERNAL.LONGEST_VERTEX_BUFFER_SET]SDL3.GpuBufferBinding = undefined;
                     for (all_vert_buffer_names_for_pipeline, 0..) |name, i| {
                         vertex_buffer_bindings[i].buffer = self.controller.get_vertex_buffer(name);
                         vertex_buffer_bindings[i].offset = default_offset;
@@ -3787,9 +3787,9 @@ pub fn GraphicsController(
                 const info = INTERNAL.get_render_pipeline_info(self.controller.current_render_pipeline);
                 const allowed_vert = INTERNAL.allowed_sample_pairs_for_vert_shaders(info.vertex);
                 if (allowed_vert.len > 0) {
-                    var vert_bindings: [INTERNAL.LONGEST_SAMPLE_PAIR_SET_VERT]SDL3.GPU_TextureSamplerBinding = undefined;
+                    var vert_bindings: [INTERNAL.LONGEST_SAMPLE_PAIR_SET_VERT]SDL3.GpuTextureSamplerBinding = undefined;
                     for (allowed_vert, 0..) |vert, v| {
-                        vert_bindings[v] = SDL3.GPU_TextureSamplerBinding{
+                        vert_bindings[v] = SDL3.GpuTextureSamplerBinding{
                             .sampler = self.controller.get_sampler(vert.sampler),
                             .texture = self.controller.get_texture(vert.texture),
                         };
@@ -3799,9 +3799,9 @@ pub fn GraphicsController(
                 }
                 const allowed_frag = INTERNAL.allowed_sample_pairs_for_frag_shaders(info.fragment);
                 if (allowed_frag.len > 0) {
-                    var frag_bindings: [INTERNAL.LONGEST_SAMPLE_PAIR_SET_FRAG]SDL3.GPU_TextureSamplerBinding = undefined;
+                    var frag_bindings: [INTERNAL.LONGEST_SAMPLE_PAIR_SET_FRAG]SDL3.GpuTextureSamplerBinding = undefined;
                     for (allowed_frag, 0..) |frag, f| {
-                        frag_bindings[f] = SDL3.GPU_TextureSamplerBinding{
+                        frag_bindings[f] = SDL3.GpuTextureSamplerBinding{
                             .sampler = self.controller.get_sampler(frag.sampler),
                             .texture = self.controller.get_texture(frag.texture),
                         };
@@ -3816,7 +3816,7 @@ pub fn GraphicsController(
                 const info = INTERNAL.get_render_pipeline_info(self.controller.current_render_pipeline);
                 const allowed_vert = INTERNAL.allowed_storage_textures_for_vert_shaders(info.vertex);
                 if (allowed_vert.len > 0) {
-                    var vert_bindings: [INTERNAL.LONGEST_STORAGE_TEXTURE_SET_VERT]*SDL3.GPU_Texture = undefined;
+                    var vert_bindings: [INTERNAL.LONGEST_STORAGE_TEXTURE_SET_VERT]*SDL3.GpuTexture = undefined;
                     for (allowed_vert, 0..) |vert, v| {
                         vert_bindings[v] = self.controller.get_texture(vert.texture);
                     }
@@ -3825,7 +3825,7 @@ pub fn GraphicsController(
                 }
                 const allowed_frag = INTERNAL.allowed_storage_textures_for_frag_shaders(info.fragment);
                 if (allowed_frag.len > 0) {
-                    var frag_bindings: [INTERNAL.LONGEST_STORAGE_TEXTURE_SET_FRAG]*SDL3.GPU_Texture = undefined;
+                    var frag_bindings: [INTERNAL.LONGEST_STORAGE_TEXTURE_SET_FRAG]*SDL3.GpuTexture = undefined;
                     for (allowed_frag, 0..) |frag, f| {
                         frag_bindings[f] = self.controller.get_texture(frag.texture);
                     }
@@ -3839,7 +3839,7 @@ pub fn GraphicsController(
                 const info = INTERNAL.get_render_pipeline_info(self.controller.current_render_pipeline);
                 const allowed_vert = INTERNAL.allowed_storage_buffers_for_vert_shaders(info.vertex);
                 if (allowed_vert.len > 0) {
-                    var vert_bindings: [INTERNAL.LONGEST_STORAGE_BUFFER_SET_VERT]*SDL3.GPU_Buffer = undefined;
+                    var vert_bindings: [INTERNAL.LONGEST_STORAGE_BUFFER_SET_VERT]*SDL3.GpuBuffer = undefined;
                     for (allowed_vert, 0..) |vert, v| {
                         vert_bindings[v] = self.controller.get_storage_buffer(vert.buffer);
                     }
@@ -3848,7 +3848,7 @@ pub fn GraphicsController(
                 }
                 const allowed_frag = INTERNAL.allowed_storage_buffers_for_frag_shaders(info.fragment);
                 if (allowed_frag.len > 0) {
-                    var frag_bindings: [INTERNAL.LONGEST_STORAGE_BUFFER_SET_FRAG]*SDL3.GPU_Buffer = undefined;
+                    var frag_bindings: [INTERNAL.LONGEST_STORAGE_BUFFER_SET_FRAG]*SDL3.GpuBuffer = undefined;
                     for (allowed_frag, 0..) |frag, f| {
                         frag_bindings[f] = self.controller.get_storage_buffer(frag.buffer);
                     }
@@ -4146,15 +4146,15 @@ pub fn GraphicsController(
                 const idx = @backingInt(pipeline);
                 return ALLOWED_VERTEX_BUFFER_NAMES_FOR_PIPELINE_FLAT[VERTEX_BUFFER_NAMES_DEFS_START_LOCS[idx]..VERTEX_BUFFER_NAMES_DEFS_START_LOCS[idx + 1]];
             }
-            pub inline fn allowed_vertex_buffer_defs_for_pipeline(pipeline: RenderPipelineName) []const SDL3.GPU_VertexBufferDescription {
+            pub inline fn allowed_vertex_buffer_defs_for_pipeline(pipeline: RenderPipelineName) []const SDL3.GpuVertexBufferDescription {
                 const idx = @backingInt(pipeline);
                 return ALLOWED_VERTEX_BUFFER_DEFS_FOR_PIPELINE_FLAT[VERTEX_BUFFER_NAMES_DEFS_START_LOCS[idx]..VERTEX_BUFFER_NAMES_DEFS_START_LOCS[idx + 1]];
             }
-            pub inline fn allowed_vertex_buffer_attributes_for_pipeline(pipeline: RenderPipelineName) []const SDL3.GPU_VertexAttribute {
+            pub inline fn allowed_vertex_buffer_attributes_for_pipeline(pipeline: RenderPipelineName) []const SDL3.GpuVertexAttribute {
                 const idx = @backingInt(pipeline);
                 return ALLOWED_VERTEX_ATTRIBUTES_FOR_PIPELINE_FLAT[VERTEX_ATTRIBUTE_START_LOCS[idx]..VERTEX_ATTRIBUTE_START_LOCS[idx + 1]];
             }
-            pub fn vertex_buffer_def_for_buffer_name_for_pipeline(pipeline: RenderPipelineName, name: VertexBufferName) ?SDL3.GPU_VertexBufferDescription {
+            pub fn vertex_buffer_def_for_buffer_name_for_pipeline(pipeline: RenderPipelineName, name: VertexBufferName) ?SDL3.GpuVertexBufferDescription {
                 if (vertex_buffer_local_index_for_pipeline(pipeline, name)) |idx| {
                     const allowed = allowed_vertex_buffer_defs_for_pipeline(pipeline);
                     return allowed[idx];

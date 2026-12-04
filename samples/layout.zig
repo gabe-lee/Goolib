@@ -31,8 +31,8 @@ const Goolib = @import("Goolib");
 const SDL = Goolib.SDL3;
 const AABB = Goolib.AABB2.define_aabb2_type(f32);
 const Rect = Goolib.Rect2.define_rect2_type(f32);
-const FVec: type = SDL.Vec_f32;
-const IVec: type = SDL.Vec_c_int;
+const FVec: type = SDL.Vec2f;
+const IVec: type = SDL.Vec2i;
 const Cast = Goolib.Cast;
 const c_strings_equal = Goolib.Utils.c_strings_equal;
 const ANSI = Goolib.ANSI;
@@ -102,7 +102,7 @@ var manager = LayoutManager.new(.empty_allow_realloc(alloc), .empty_allow_reallo
 
 const UIElement = struct {
     self_idx: u32,
-    color: SDL.Color_RGBA_u8,
+    color: SDL.Color,
     size: Size,
     grow_x: bool,
     grow_y: bool,
@@ -160,7 +160,7 @@ const UIElement = struct {
         const dy = (ty - y) / dt;
         return UIElement{
             .self_idx = self_idx,
-            .color = .new_rgba(r, g, b, 0xff),
+            .color = .new(.{ .R = r, .G = g, .B = b, .A = 0xff }),
             .size = .new(x, y),
             .grow_x = gx,
             .grow_y = gy,
@@ -364,7 +364,7 @@ pub fn app_init(appstate: ?*?*anyopaque, arg_count: c_int, arg_list: ?[*:null]?[
     )});
     write_buf.clear();
 
-    SDL.App.set_hint(SDL.HINT.RENDER_VSYNC, "1") catch {};
+    SDL.App.set_hint(SDL.Hint.RENDER_VSYNC, "1") catch {};
 
     window = try SDL.Window.create(.{ .title = "Layout Sample", .size = window_size });
     errdefer window.destroy();
@@ -441,7 +441,7 @@ fn app_update(appstate: ?*anyopaque) !SDL.AppResult {
 
     // Draw.
     {
-        const CLEAR_COLOR = SDL.Color_RGBA_u8.new(0x00, 0x00, 0x00, 0xff);
+        const CLEAR_COLOR = SDL.Color.new(.{ .R = 0x00, .G = 0x00, .B = 0x00, .A = 0xff });
         try renderer.set_draw_color(CLEAR_COLOR);
         try renderer.draw_clear_fill();
 

@@ -87,7 +87,6 @@ pub const Rect2 = @import("./Rect2.zig");
 pub const RectPacker = @import("./RectPacker.zig");
 // pub const Result = @import("./Result.zig");
 pub const SDL3 = if (CONFIG.INCLUDE_SDL) @import("./SDL3.zig") else struct {};
-pub const SDL3_new = if (CONFIG.INCLUDE_SDL) @import("./SDL3_new.zig") else struct {};
 pub const Serializer = @import("./Serializer.zig");
 pub const Shape = @import("./Shape.zig");
 pub const SlabBucketAllocator = @import("./SlabBucketAllocator.zig");
@@ -162,8 +161,6 @@ comptime {
         _ = @import("./RectPacker.zig");
         // _ = @import("./Result.zig");
         _ = if (CONFIG.INCLUDE_SDL) @import("./SDL3.zig") else struct {};
-        _ = if (CONFIG.INCLUDE_SDL) @import("./SDL3_new.zig") else struct {};
-        _ = if (CONFIG.INCLUDE_SDL) @import("./SDL3_new_Tests.zig") else struct {};
         _ = @import("./Serializer.zig");
         _ = @import("./Shape.zig");
         _ = @import("./SlabBucketAllocator.zig");

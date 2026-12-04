@@ -7,7 +7,7 @@
 //!
 //! For compatibility reasons, types that are not 32 bits wide are only supported with 'packed' types and must be
 //! unpacked on the GPU side either using a provided function or manually. Some platforms allow native 'double' and 'half',
-//! types, but those are nut supported by this API.
+//! types, but those are not supported by this API.
 //!
 //! The `GPU_bool` type takes a `Bool32` enum with `.TRUE` and `.FALSE`
 //! tags to guarantee compatibility with the expected 32-bit gpu bool
@@ -15,7 +15,6 @@
 //! Matrices are not directly supported for vertex buffers, but you
 //! can pack and unpack one yourself, if you so choose
 //!
-//! //TODO Documentation
 //! #### License: Zlib
 
 // zlib license
@@ -62,7 +61,7 @@ const Sort = Root.Sort.InsertionSort;
 const QuickWriter = Root.QuickWriter;
 const IncludeOffests = Common.IncludeOffests;
 const SDL3 = Root.SDL3;
-const GPU_VertexElementFormat = SDL3.GPU_VertexElementFormat;
+const GPU_VertexElementFormat = SDL3.GpuVertexElementFormat;
 const InterfaceSignature = Types.InterfaceSignature;
 const MethodDefinition = Types.MethodDefinition;
 const SourceLocation = std.lang.SourceLocation;
@@ -2735,8 +2734,8 @@ pub fn VertexShaderInputStruct(
         }
 
         /// Returns vertex buffer descriptions for SDL3/GPU pipeline creation
-        pub fn get_sdl_vertex_buffer_descriptions() [NUM_ACTIVE_SLOTS]SDL3.GPU_VertexBufferDescription {
-            var descs: [NUM_ACTIVE_SLOTS]SDL3.GPU_VertexBufferDescription = undefined;
+        pub fn get_sdl_vertex_buffer_descriptions() [NUM_ACTIVE_SLOTS]SDL3.GpuVertexBufferDescription {
+            var descs: [NUM_ACTIVE_SLOTS]SDL3.GpuVertexBufferDescription = undefined;
             inline for (0..NUM_ACTIVE_SLOTS) |s| {
                 descs[s] = .{
                     .slot = ACTIVE_SLOT_INDICES[s],
@@ -2749,8 +2748,8 @@ pub fn VertexShaderInputStruct(
         }
 
         /// Returns vertex attributes for SDL3/GPU pipeline creation
-        pub fn get_sdl_vertex_attributes() [NUM_LOCATIONS]SDL3.GPU_VertexAttribute {
-            var attrs: [NUM_LOCATIONS]SDL3.GPU_VertexAttribute = undefined;
+        pub fn get_sdl_vertex_attributes() [NUM_LOCATIONS]SDL3.GpuVertexAttribute {
+            var attrs: [NUM_LOCATIONS]SDL3.GpuVertexAttribute = undefined;
             inline for (0..NUM_LOCATIONS) |l| {
                 attrs[l] = .{
                     .location = @intCast(l),
@@ -2798,10 +2797,10 @@ pub fn AnyVertexShaderInputStruct(comptime INNER: type, comptime VERTEX_BUFFER_N
         pub fn write_hlsl_vertex_stub(writer: *std.Io.Writer) std.Io.Writer.Error!void {
             _ = try writer.writeAll(INNER.HLSL_VERTEX_STUB[0..]);
         }
-        pub fn get_sdl_vertex_attributes() [NUM_ATTRIBUTES]SDL3.GPU_VertexAttribute {
+        pub fn get_sdl_vertex_attributes() [NUM_ATTRIBUTES]SDL3.GpuVertexAttribute {
             return INNER.get_sdl_vertex_attributes();
         }
-        pub fn get_sdl_vertex_buffer_descriptions() [NUM_BUFFER_SLOTS]SDL3.GPU_VertexBufferDescription {
+        pub fn get_sdl_vertex_buffer_descriptions() [NUM_BUFFER_SLOTS]SDL3.GpuVertexBufferDescription {
             return INNER.get_sdl_vertex_buffer_descriptions();
         }
     };

@@ -35,8 +35,8 @@ const Goolib = @import("Goolib");
 const SDL = Goolib.SDL3;
 const AABB = Goolib.AABB2.define_aabb2_type(f32);
 const Rect = Goolib.Rect2.define_rect2_type(f32);
-const FVec: type = SDL.Vec_f32;
-const IVec: type = SDL.Vec_c_int;
+const FVec: type = SDL.Vec2f;
+const IVec: type = SDL.Vec2i;
 const Cast = Goolib.Cast;
 const c_strings_equal = Goolib.Utils.c_strings_equal;
 const ANSI = Goolib.ANSI;
@@ -49,7 +49,7 @@ var fully_initialized = false;
 const window_size: IVec = IVec.new(640, 480);
 var window: *SDL.Window = undefined;
 var renderer: *SDL.Renderer = undefined;
-var sprite_texture: *SDL.SimpleTexture = undefined;
+var sprite_texture: *SDL.Texture = undefined;
 var sounds: SDL.WaveAudio = undefined;
 var audio_device: SDL.AudioDeviceID = undefined;
 var audio_streams_buf: [8]*SDL.AudioStream = undefined;
@@ -72,7 +72,7 @@ var won = false;
 var records_need_save = false;
 
 var score: u32 = undefined;
-var score_color: SDL.Color_RGBA_u8 = undefined;
+var score_color: SDL.Color = undefined;
 
 var attempts: u32 = 0;
 
@@ -124,7 +124,7 @@ pub fn app_init(appstate: ?*?*anyopaque, arg_count: c_int, arg_list: ?[*:null]?[
         SDL.Audio.get_audio_driver,
     )});
 
-    SDL.App.set_hint(SDL.HINT.RENDER_VSYNC, "1") catch {};
+    SDL.App.set_hint(SDL.Hint.RENDER_VSYNC, "1") catch {};
 
     window = try SDL.Window.create(.{ .title = "Breakout Sample", .size = window_size });
     errdefer window.destroy();
@@ -140,7 +140,7 @@ pub fn app_init(appstate: ?*?*anyopaque, arg_count: c_int, arg_list: ?[*:null]?[
     )});
 
     {
-        const stream = try SDL.IOStream.from_const_mem(Sprites.bmp[0..Sprites.bmp.len]);
+        const stream = try SDL.IoStream.from_const_mem(Sprites.bmp);
         const surface = try stream.save_bmp_to_new_surface(true);
         defer surface.destroy();
 
@@ -150,7 +150,7 @@ pub fn app_init(appstate: ?*?*anyopaque, arg_count: c_int, arg_list: ?[*:null]?[
     errdefer sprite_texture.destroy();
 
     {
-        const stream = try SDL.IOStream.from_const_mem(Sounds.wav[0..Sounds.wav.len]);
+        const stream = try SDL.IoStream.from_const_mem(Sounds.wav);
         sounds = try stream.load_wav(true);
         errdefer comptime unreachable;
     }
@@ -199,21 +199,21 @@ const Sprites = struct {
     const bmp = @embedFile("sprites.bmp");
 
     // zig fmt: off
-    const brick_2x1_purple = SDL.Rect_f32{ .pos = .{.x =   1, .y =  1}, .size = .{.x = 64, .y = 32} };
-    const brick_1x1_purple = SDL.Rect_f32{ .pos = .{.x =  67, .y =  1}, .size = .{.x = 32, .y = 32} };
-    const brick_2x1_red    = SDL.Rect_f32{ .pos = .{.x = 101, .y =  1}, .size = .{.x = 64, .y = 32} };
-    const brick_1x1_red    = SDL.Rect_f32{ .pos = .{.x = 167, .y =  1}, .size = .{.x = 32, .y = 32} };
-    const brick_2x1_yellow = SDL.Rect_f32{ .pos = .{.x =   1, .y = 35}, .size = .{.x = 64, .y = 32} };
-    const brick_1x1_yellow = SDL.Rect_f32{ .pos = .{.x =  67, .y = 35}, .size = .{.x = 32, .y = 32} };
-    const brick_2x1_green  = SDL.Rect_f32{ .pos = .{.x = 101, .y = 35}, .size = .{.x = 64, .y = 32} };
-    const brick_1x1_green  = SDL.Rect_f32{ .pos = .{.x = 167, .y = 35}, .size = .{.x = 32, .y = 32} };
-    const brick_2x1_blue   = SDL.Rect_f32{ .pos = .{.x =   1, .y = 69}, .size = .{.x = 64, .y = 32} };
-    const brick_1x1_blue   = SDL.Rect_f32{ .pos = .{.x =  67, .y = 69}, .size = .{.x = 32, .y = 32} };
-    const brick_2x1_gray   = SDL.Rect_f32{ .pos = .{.x = 101, .y = 69}, .size = .{.x = 64, .y = 32} };
-    const brick_1x1_gray   = SDL.Rect_f32{ .pos = .{.x = 167, .y = 69}, .size = .{.x = 32, .y = 32} };
+    const brick_2x1_purple = SDL.RectF{ .pos = .{.x =   1, .y =  1}, .size = .{.x = 64, .y = 32} };
+    const brick_1x1_purple = SDL.RectF{ .pos = .{.x =  67, .y =  1}, .size = .{.x = 32, .y = 32} };
+    const brick_2x1_red    = SDL.RectF{ .pos = .{.x = 101, .y =  1}, .size = .{.x = 64, .y = 32} };
+    const brick_1x1_red    = SDL.RectF{ .pos = .{.x = 167, .y =  1}, .size = .{.x = 32, .y = 32} };
+    const brick_2x1_yellow = SDL.RectF{ .pos = .{.x =   1, .y = 35}, .size = .{.x = 64, .y = 32} };
+    const brick_1x1_yellow = SDL.RectF{ .pos = .{.x =  67, .y = 35}, .size = .{.x = 32, .y = 32} };
+    const brick_2x1_green  = SDL.RectF{ .pos = .{.x = 101, .y = 35}, .size = .{.x = 64, .y = 32} };
+    const brick_1x1_green  = SDL.RectF{ .pos = .{.x = 167, .y = 35}, .size = .{.x = 32, .y = 32} };
+    const brick_2x1_blue   = SDL.RectF{ .pos = .{.x =   1, .y = 69}, .size = .{.x = 64, .y = 32} };
+    const brick_1x1_blue   = SDL.RectF{ .pos = .{.x =  67, .y = 69}, .size = .{.x = 32, .y = 32} };
+    const brick_2x1_gray   = SDL.RectF{ .pos = .{.x = 101, .y = 69}, .size = .{.x = 64, .y = 32} };
+    const brick_1x1_gray   = SDL.RectF{ .pos = .{.x = 167, .y = 69}, .size = .{.x = 32, .y = 32} };
  
-    const ball             = SDL.Rect_f32{ .pos = .{.x =  2, .y = 104}, .size = .{.x =  22, .y = 22} };
-    const paddle           = SDL.Rect_f32{ .pos = .{.x = 27, .y = 103}, .size = .{.x = 104, .y = 24} };
+    const ball             = SDL.RectF{ .pos = .{.x =  2, .y = 104}, .size = .{.x =  22, .y = 22} };
+    const paddle           = SDL.RectF{ .pos = .{.x = 27, .y = 103}, .size = .{.x = 104, .y = 24} };
     // zig fmt: on
 };
 
@@ -404,7 +404,7 @@ const Ball = struct {
     box: Rect,
     vel: FVec,
     launched: bool,
-    src_rect: *const SDL.Rect_f32,
+    src_rect: *const SDL.RectF,
 
     fn get_paddle_bounce_angle(ball_: Ball, paddle_: Paddle) f32 {
         const min_x = paddle_.box.pos.x - ball_.box.size.x;
@@ -418,7 +418,7 @@ const Ball = struct {
 
 const Brick = struct {
     box: Rect,
-    src_rect: *const SDL.Rect_f32,
+    src_rect: *const SDL.RectF,
 };
 
 fn fmt_sdl_drivers(write_buf: *BoundedArray(u8, 250), current_driver: [*:0]const u8, num_drivers: c_int, get_driver: *const fn (c_int) SDL.Error![*:0]const u8) anyerror![]const u8 {
@@ -453,7 +453,7 @@ fn load_records() !void {
     storage.read_file_into_buffer(records_storage_file_name, buf[0..8]) catch {
         @memcpy(buf[4..8], default_best_score_le[0..4]);
     };
-    var stream = try SDL.IOStream.from_mem(buf[0..8]);
+    var stream = try SDL.IoStream.from_mem(buf[0..8 :0]);
     defer stream.close() catch {};
     attempts = try stream.read_u32_le();
     best_win = try stream.read_u32_le();
@@ -475,7 +475,7 @@ fn save_records() !void {
 
     const new_best_win = if (won and score < best_win) score else best_win;
     var buf: [8:0]u8 = undefined;
-    const stream = try SDL.IOStream.from_mem(buf[0..8]);
+    const stream = try SDL.IoStream.from_mem(buf[0..8 :0]);
     defer stream.close() catch {};
     try stream.write_u32_le(attempts);
     try stream.write_u32_le(new_best_win);
@@ -522,7 +522,7 @@ fn reset_game() !void {
         const x = Cast.num_cast(window_size.x, f32) * 0.5;
         const h = Sprites.brick_1x1_gray.size.y;
         const gap = 5;
-        for ([_][2]*const SDL.Rect_f32{
+        for ([_][2]*const SDL.RectF{
             .{ &Sprites.brick_1x1_purple, &Sprites.brick_2x1_purple },
             .{ &Sprites.brick_1x1_red, &Sprites.brick_2x1_red },
             .{ &Sprites.brick_1x1_yellow, &Sprites.brick_2x1_yellow },
@@ -570,7 +570,7 @@ fn reset_game() !void {
     }
 
     score = 0;
-    score_color = SDL.Color_RGBA_u8.new_rgba(0xff, 0xff, 0xff, 0xff);
+    score_color = SDL.Color.new(.{ .R = 0xff, .G = 0xff, .B = 0xff, .A = 0xff });
 }
 
 fn app_update(appstate: ?*anyopaque) !SDL.AppResult {
@@ -820,9 +820,9 @@ fn app_update(appstate: ?*anyopaque) !SDL.AppResult {
                 }
             }
             if (score <= best_win and bricks.len == 0) {
-                score_color = SDL.Color_RGBA_u8.new_rgba(0x52, 0xcc, 0x73, 0xff);
+                score_color = SDL.Color.new(.{ .R = 0x52, .G = 0xcc, .B = 0x73, .A = 0xff });
             } else if (ball.box.pos.y >= window_size.y or score > best_win) {
-                score_color = SDL.Color_RGBA_u8.new_rgba(0xcc, 0x5c, 0x52, 0xff);
+                score_color = SDL.Color.new(.{ .R = 0xcc, .G = 0x5c, .B = 0x52, .A = 0xff });
             }
         }
     }
@@ -866,7 +866,7 @@ fn app_update(appstate: ?*anyopaque) !SDL.AppResult {
 
     // Draw.
     {
-        const CLEAR_COLOR = SDL.Color_RGBA_u8.new(0x47, 0x5b, 0x8d, 0xff);
+        const CLEAR_COLOR = SDL.Color.new(.{ .R = 0x47, .G = 0x5b, .B = 0x8d, .A = 0xff });
         try renderer.set_draw_color(CLEAR_COLOR);
         try renderer.draw_clear_fill();
 
@@ -883,7 +883,7 @@ fn app_update(appstate: ?*anyopaque) !SDL.AppResult {
             try renderer.draw_debug_text(FVec.new(8, 8), text.ptr);
             time = @min(@as(f32, @floatFromInt(best_win)) / Timekeeper.updates_per_s, 999.999);
             text = try std.fmt.bufPrintSentinel(&buf, "BEST {d: >7.3}", .{time}, 0);
-            try renderer.set_draw_color(SDL.Color_RGBA_u8.ONE);
+            try renderer.set_draw_color(SDL.Color.MAX);
             try renderer.draw_debug_text(FVec.new(window_size.x / 2 - 8 * 12, 8), text.ptr);
         }
         try renderer.set_render_scale(FVec.new(1, 1));

@@ -38,15 +38,15 @@ const Goolib = @import("Goolib");
 const SDL = Goolib.SDL3;
 const AABB = Goolib.AABB2.define_aabb2_type(f32);
 const Rect = Goolib.Rect2.define_rect2_type(f32);
-const FVec: type = SDL.Vec_f32;
-const IVec: type = SDL.Vec_c_int;
+const FVec: type = SDL.Vec2f;
+const IVec: type = SDL.Vec2i;
 const Cast = Goolib.Cast;
 const c_strings_equal = Goolib.Utils.c_strings_equal;
 const ANSI = Goolib.ANSI;
 const ListSlice = Goolib.ListSlice;
-const ListU16 = ListSlice.ListFullDefinition(u16, u16, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED);
-const ListFVec = ListSlice.ListFullDefinition(FVec, u16, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED);
-const ListU32 = ListSlice.ListFullDefinition(u32, u16, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED);
+const ListU16 = ListSlice.ListFullDefinition(u16, u16, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
+const ListFVec = ListSlice.ListFullDefinition(FVec, u16, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
+const ListU32 = ListSlice.ListFullDefinition(u32, u16, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
 const Allocator = std.mem.Allocator;
 const alloc = std.heap.smp_allocator;
 
@@ -143,7 +143,7 @@ const AppState = struct {
     won: bool = false,
     records_need_save: bool = false,
     score: u32 = undefined,
-    score_color: SDL.Color_RGBA_u8 = undefined,
+    score_color: SDL.Color = undefined,
     attempts: u32 = 0,
     index_buffer: ListU16 = .{},
     position_buffer: ListFVec = .{},
@@ -230,10 +230,10 @@ pub fn app_init(app_opq: ?*?*anyopaque, arg_count: c_int, arg_list: ?[*:null]?[*
         SDL.Audio.get_audio_driver,
     )});
 
-    SDL.App.set_hint(SDL.HINT.RENDER_VSYNC, "1") catch {};
+    SDL.App.set_hint(SDL.Hint.RENDER_VSYNC, "1") catch {};
 
     const rgba_bmp_surface = make: {
-        const bmp_stream = try SDL.IOStream.from_const_mem(Sprites.bmp[0..]);
+        const bmp_stream = try SDL.IoStream.from_const_mem(Sprites.bmp);
         const bmp_surface = try SDL.Surface.load_from_bmp_iostream(bmp_stream, true);
         const rgba_bmp_surface = try bmp_surface.convert_to_format(.RGBA_32);
         bmp_surface.destroy();
@@ -340,8 +340,8 @@ pub fn app_init(app_opq: ?*?*anyopaque, arg_count: c_int, arg_list: ?[*:null]?[*
     sdl_log.debug("SDL render drivers: {s}", .{try fmt_sdl_drivers(
         &write_buf,
         try app.graphics.gpu.get_driver_name(),
-        SDL.GPU_Device.get_num_drivers(),
-        SDL.GPU_Device.get_driver_name_by_index,
+        SDL.GpuDevice.get_num_drivers(),
+        SDL.GpuDevice.get_driver_name_by_index,
     )});
     {
         const verify_rgba_surface = try rgba_bmp_surface.duplicate();
@@ -359,7 +359,7 @@ pub fn app_init(app_opq: ?*?*anyopaque, arg_count: c_int, arg_list: ?[*:null]?[*
         assert_with_reason(std.mem.eql(u8, std.mem.sliceAsBytes(verify_sprite_data[0..]), std.mem.sliceAsBytes(Sprites.tex_coords[0..])), @src(), "sprite data did not transfer correctly", .{});
     }
     {
-        const stream = try SDL.IOStream.from_const_mem(Sounds.wav[0..Sounds.wav.len]);
+        const stream = try SDL.IoStream.from_const_mem(Sounds.wav);
         app.sounds = try stream.load_wav(true);
         errdefer comptime unreachable;
     }
@@ -788,7 +788,7 @@ fn load_records() !void {
     storage.read_file_into_buffer(records_storage_file_name, buf[0..8]) catch {
         @memcpy(buf[4..8], default_best_score_le[0..4]);
     };
-    var stream = try SDL.IOStream.from_mem(buf[0..8]);
+    var stream = try SDL.IoStream.from_mem(buf[0..8 :0]);
     defer stream.close() catch {};
     app.attempts = try stream.read_u32_le();
     app.best_win = try stream.read_u32_le();
@@ -810,7 +810,7 @@ fn save_records() !void {
 
     const new_best_win = if (app.won and app.score < app.best_win) app.score else app.best_win;
     var buf: [8:0]u8 = undefined;
-    const stream = try SDL.IOStream.from_mem(buf[0..8]);
+    const stream = try SDL.IoStream.from_mem(buf[0..8 :0]);
     defer stream.close() catch {};
     try stream.write_u32_le(app.attempts);
     try stream.write_u32_le(new_best_win);
@@ -905,7 +905,7 @@ fn reset_game() !void {
     }
 
     app.score = 0;
-    app.score_color = SDL.Color_RGBA_u8.new_rgba(0xff, 0xff, 0xff, 0xff);
+    app.score_color = SDL.Color.new(.{ .R = 0xff, .G = 0xff, .B = 0xff, .A = 0xff });
 }
 
 fn app_update(appstate: ?*anyopaque) !SDL.AppResult {
@@ -1155,9 +1155,9 @@ fn app_update(appstate: ?*anyopaque) !SDL.AppResult {
                 }
             }
             if (app.score <= app.best_win and app.bricks.len == 0) {
-                app.score_color = SDL.Color_RGBA_u8.new_rgba(0x52, 0xcc, 0x73, 0xff);
+                app.score_color = SDL.Color.new(.{ .R = 0x52, .G = 0xcc, .B = 0x73, .A = 0xff });
             } else if (app.ball.box.pos.y >= window_size.y or app.score > app.best_win) {
-                app.score_color = SDL.Color_RGBA_u8.new_rgba(0xcc, 0x5c, 0x52, 0xff);
+                app.score_color = SDL.Color.new(.{ .R = 0xcc, .G = 0x5c, .B = 0x52, .A = 0xff });
             }
         }
     }
@@ -1201,7 +1201,7 @@ fn app_update(appstate: ?*anyopaque) !SDL.AppResult {
 
     // Draw.
     {
-        const CLEAR_COLOR = SDL.Color_RGBA_u8.new(0x47, 0x5b, 0x8d, 0xff).change_component_type_normalized(f32);
+        const CLEAR_COLOR = SDL.Color.new(.{ .R = 0x47, .G = 0x5b, .B = 0x8d, .A = 0xff }).get_float_norm_color();
         app.clear_vert_buffers();
         for (app.bricks.slice()) |brick| {
             app.append_vertices(brick.box, brick.sprite, alloc);

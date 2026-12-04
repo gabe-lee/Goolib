@@ -28,13 +28,13 @@ const Goolib = @import("Goolib");
 const SDL = Goolib.SDL3;
 const AABB = Goolib.AABB2.define_aabb2_type(f32);
 const Rect = Goolib.Rect2.define_rect2_type(f32);
-const FVec: type = SDL.Vec_f32;
-const IVec: type = SDL.Vec_c_int;
+const FVec: type = SDL.Vec2f;
+const IVec: type = SDL.Vec2i;
 const Cast = Goolib.Cast;
 const c_strings_equal = Goolib.Utils.c_strings_equal;
 const ANSI = Goolib.ANSI;
 
-const GPU_IndexTypeSize = SDL.GPU_IndexTypeSize;
+const GPU_IndexTypeSize = SDL.GpuIndexTypeSize;
 
 pub const GraphicsControllerModule = Goolib.SDL3.GraphicsController;
 pub const ShaderUtilsModule = Goolib.SDL3.ShaderUtils;
@@ -93,8 +93,8 @@ pub const FRAGMENT_SHADER_NAMES = enum(u8) {
 pub const RENDER_PIPELINE_NAMES = enum(u8) {
     MAIN_PIPELINE,
 };
-pub const MAIN_PIPE_COLOR_TARGETS = [_]SDL.GPU_ColorTargetDescription{
-    SDL.GPU_ColorTargetDescription{
+pub const MAIN_PIPE_COLOR_TARGETS = [_]SDL.GpuColorTargetDescription{
+    SDL.GpuColorTargetDescription{
         .format = .B8G8R8A8_UNORM,
         .blend_state = .{
             .enable_blend = true,
