@@ -1,0 +1,1 @@
+zig build breakout_advanced -Dinclude-sdl
