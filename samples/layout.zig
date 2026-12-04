@@ -384,11 +384,9 @@ pub fn app_init(appstate: ?*?*anyopaque, arg_count: c_int, arg_list: ?[*:null]?[
     for (0..NUM_ELEMS_LEVEL_1) |_| {
         const lv_1_child, const lv_1_child_idx = elem_list.append_new();
         lv_1_child.* = .init(lv_1_child_idx, root_idx, 1);
-        root_elem.last_child = lv_1_child_idx;
         for (0..NUM_ELEMS_LEVEL_2) |_| {
             const lv_2_child, const lv_2_child_idx = elem_list.append_new();
             lv_2_child.* = .init(lv_2_child_idx, lv_1_child_idx, 2);
-            lv_1_child.last_child = lv_2_child_idx;
         }
     }
 

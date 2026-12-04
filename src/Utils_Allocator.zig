@@ -518,22 +518,24 @@ fn smart_alloc_internal(alloc_: Allocator, comptime T: type, old_ptr: [*]T, old_
             continue :next_stage .MEMSET_OLD_AND_NEW;
         },
         .MEMSET_OLD_AND_NEW => {
-            const old_mem_bytes_ptr: [*]u8 = @ptrCast(old_ptr);
-            const old_mem_bytes: []u8 = old_mem_bytes_ptr[0..old_byte_cap];
-            switch (CLEAR_OLD) {
-                .MEMSET_OLD_UNDEFINED => {
-                    @memset(old_mem_bytes, undefined);
-                },
-                .FORCE_MEMSET_OLD_UNDEFINED => {
-                    Utils.Mem.secure_memset_undefined(u8, old_mem_bytes);
-                },
-                .MEMSET_OLD_ZERO => {
-                    @memset(old_mem_bytes, 0);
-                },
-                .FORCE_MEMSET_OLD_ZERO => {
-                    Utils.Mem.secure_zero(u8, old_mem_bytes);
-                },
-                .DONT_MEMSET_OLD => {},
+            if (!remap) {
+                const old_mem_bytes_ptr: [*]u8 = @ptrCast(old_ptr);
+                const old_mem_bytes: []u8 = old_mem_bytes_ptr[0..old_byte_cap];
+                switch (CLEAR_OLD) {
+                    .MEMSET_OLD_UNDEFINED => {
+                        @memset(old_mem_bytes, undefined);
+                    },
+                    .FORCE_MEMSET_OLD_UNDEFINED => {
+                        Utils.Mem.secure_memset_undefined(u8, old_mem_bytes);
+                    },
+                    .MEMSET_OLD_ZERO => {
+                        @memset(old_mem_bytes, 0);
+                    },
+                    .FORCE_MEMSET_OLD_ZERO => {
+                        Utils.Mem.secure_zero(u8, old_mem_bytes);
+                    },
+                    .DONT_MEMSET_OLD => {},
+                }
             }
             if (new_byte_cap > old_byte_cap) {
                 switch (INIT_NEW) {
@@ -561,7 +563,7 @@ fn smart_alloc_internal(alloc_: Allocator, comptime T: type, old_ptr: [*]T, old_
             continue :next_stage .FREE_OLD;
         },
         .FREE_OLD => {
-            if (old_byte_cap > 0) {
+            if (!remap and old_byte_cap > 0) {
                 alloc_.rawFree(old_byte_slice, .fromByteUnits(OLD_ALIGN), @returnAddress());
             }
             continue :next_stage .EVAL_DEBUG;

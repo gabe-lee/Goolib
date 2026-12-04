@@ -449,11 +449,11 @@ fn load_records() !void {
     const default_best: u32 = 1000 * Timekeeper.updates_per_s;
     const default_best_score_le: [4]u8 = @bitCast(std.mem.nativeToLittle(u32, default_best));
 
-    var buf: [8:0]u8 = @splat(0);
-    storage.read_file_into_buffer(records_storage_file_name, buf[0..8]) catch {
+    var buf: [8]u8 = @splat(0);
+    storage.read_file_into_buffer(records_storage_file_name, buf[0..]) catch {
         @memcpy(buf[4..8], default_best_score_le[0..4]);
     };
-    var stream = try SDL.IoStream.from_mem(buf[0..8 :0]);
+    var stream = try SDL.IoStream.from_mem(buf[0..]);
     defer stream.close() catch {};
     attempts = try stream.read_u32_le();
     best_win = try stream.read_u32_le();
@@ -474,12 +474,12 @@ fn save_records() !void {
     records_need_save = false;
 
     const new_best_win = if (won and score < best_win) score else best_win;
-    var buf: [8:0]u8 = undefined;
-    const stream = try SDL.IoStream.from_mem(buf[0..8 :0]);
+    var buf: [8]u8 = undefined;
+    const stream = try SDL.IoStream.from_mem(buf[0..]);
     defer stream.close() catch {};
     try stream.write_u32_le(attempts);
     try stream.write_u32_le(new_best_win);
-    try storage.write_file_from_buffer(records_storage_file_name, buf[0..8]);
+    try storage.write_file_from_buffer(records_storage_file_name, buf[0..]);
     app_log.debug("saved records:\n\tattempts = {d}\n\tbest win: {d}", .{ attempts, new_best_win });
 }
 
