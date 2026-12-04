@@ -55,7 +55,8 @@ pub fn ptr_align_cast(in: anytype, comptime OUT: type) OUT {
 }
 
 pub fn c_non_opaque_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type {
-    assert_with_reason(@sizeOf(ZIG_TYPE) == @sizeOf(C_TYPE), @src(), "zig type {s} does not have the same size as C type {s}", .{ @typeName(ZIG_TYPE), @typeName(C_TYPE) });
+    assert_with_reason(@sizeOf(ZIG_TYPE) == @sizeOf(C_TYPE), @src(), "Zig wrapper {s} is {d} bytes but C type {s} is {d} bytes", .{ @typeName(ZIG_TYPE), @sizeOf(ZIG_TYPE), @typeName(C_TYPE), @sizeOf(C_TYPE) });
+    assert_with_reason(@alignOf(ZIG_TYPE) == @alignOf(C_TYPE), @src(), "Zig wrapper {s} has alignment {d} but C type {s} has alignment {d}", .{ @typeName(ZIG_TYPE), @alignOf(ZIG_TYPE), @typeName(C_TYPE), @alignOf(C_TYPE) });
     const DIRECT_INT = (Types.type_is_enum(ZIG_TYPE) or Types.type_is_packed_struct(ZIG_TYPE) or Types.type_is_packed_union(ZIG_TYPE)) and Types.type_is_int(C_TYPE);
     return struct {
         pub fn to_c(self: ZIG_TYPE) C_TYPE {

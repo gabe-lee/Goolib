@@ -82,9 +82,11 @@ comptime {
 pub const C = @import("sdl3_c");
 
 fn c_non_opaque_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type {
+    assert_with_reason(@sizeOf(ZIG_TYPE) == @sizeOf(C_TYPE), @src(), "Zig wrapper {s} is {d} bytes but C type {s} is {d} bytes", .{ @typeName(ZIG_TYPE), @sizeOf(ZIG_TYPE), @typeName(C_TYPE), @sizeOf(C_TYPE) });
+    assert_with_reason(@alignOf(ZIG_TYPE) == @alignOf(C_TYPE), @src(), "Zig wrapper {s} has alignment {d} but C type {s} has alignment {d}", .{ @typeName(ZIG_TYPE), @alignOf(ZIG_TYPE), @typeName(C_TYPE), @alignOf(C_TYPE) });
     return struct {
         pub fn to_c(self: ZIG_TYPE) C_TYPE {
-            return @bitCast(self);
+            return @as(*const C_TYPE, @ptrCast(@alignCast(&self))).*;
         }
         pub fn to_c_ptr(self: *ZIG_TYPE) *C_TYPE {
             return @ptrCast(@alignCast(self));
@@ -93,7 +95,7 @@ fn c_non_opaque_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type
             return @ptrCast(@alignCast(self));
         }
         pub fn from_c(c_struct: C_TYPE) ZIG_TYPE {
-            return @bitCast(c_struct);
+            return @as(*const ZIG_TYPE, @ptrCast(@alignCast(&c_struct))).*;
         }
         pub fn from_c_ptr(c_ptr: *C_TYPE) *ZIG_TYPE {
             return @ptrCast(@alignCast(c_ptr));
@@ -252,9 +254,6 @@ pub const Color_RGBA_u8 = Root.Color.Color(u8, .RGBA);
 pub const Color_RGBA_f32 = Root.Color.Color(f32, .RGBA);
 pub const Color_RGB_u8 = Root.Color.Color(u8, .RGB);
 pub const Color_RGB_f32 = Root.Color.Color(f32, .RGB);
-/// Raw pixel value in a surface's runtime-dependent pixel format.
-/// It intentionally stays a single-field wrapper rather than using a fixed
-/// Color channel layout, because the layout depends on the Surface format.
 pub const Color_raw_u32 = extern struct {
     raw: u32,
 };
@@ -556,8 +555,8 @@ pub const IOVarArgsList = extern struct {
     reg_save_area: ?*anyopaque = null,
 };
 
-pub const IOFile = extern struct {
-    data: [:0]u8 = "",
+pub const IOFile = struct {
+    data: [:0]const u8 = "",
 
     pub fn load(path: [*:0]const u8) Error!IOFile {
         var len: usize = 0;
@@ -571,17 +570,15 @@ pub const IOFile = extern struct {
 
     pub fn save_and_free(self: IOFile, path: [*:0]const u8) Error!void {
         try ok_or_fail_err(C.SDL_SaveFile(path, self.data.ptr, self.data.len));
-        Mem.free(self.data.ptr);
-        self.data = "";
+        Mem.free(@constCast(self.data.ptr));
     }
 
-    pub fn from_buffer(buf: [:0]u8) IOFile {
+    pub fn from_buffer(buf: [:0]const u8) IOFile {
         return IOFile{ .data = buf };
     }
 
     pub fn free(self: IOFile) void {
-        Mem.free(self.data.ptr);
-        self.data = "";
+        Mem.free(@constCast(self.data.ptr));
     }
 };
 
@@ -620,14 +617,14 @@ pub const IOStream = opaque {
     pub fn seek(self: *IOStream, offset: i64, relative_to: SeekRelativeTo) Error!i64 {
         return greater_than_or_equal_to_zero_or_fail_err(C.SDL_SeekIO(self.to_c(), offset, relative_to.to_c()));
     }
-    pub fn current_offest(self: *IOStream) Error!i64 {
+    pub fn current_offset(self: *IOStream) Error!i64 {
         return greater_than_or_equal_to_zero_or_fail_err(C.SDL_TellIO(self.to_c()));
     }
     pub fn read_from_stream_into_ptr(self: *IOStream, dst_ptr: [*]u8, read_len: usize) Error!usize {
-        return nonzero_or_fail_err(C.SDL_ReadIO(self.to_c(), dst_ptr, read_len));
+        return greater_than_or_equal_to_zero_or_fail_err(C.SDL_ReadIO(self.to_c(), dst_ptr, read_len));
     }
     pub fn write_from_ptr_into_stream(self: *IOStream, src_ptr: [*]const u8, write_len: usize) Error!usize {
-        return nonzero_or_fail_err(C.SDL_WriteIO(self.to_c(), src_ptr, write_len));
+        return greater_than_or_equal_to_zero_or_fail_err(C.SDL_WriteIO(self.to_c(), src_ptr, write_len));
     }
     pub fn c_printf(self: *IOStream, fmt: [*:0]const u8, args: anytype) Error!usize {
         return nonzero_or_fail_err(@call(.auto, C.SDL_IOprintf, .{ self.to_c(), fmt } ++ args));
@@ -858,7 +855,7 @@ pub const NinePatch_F32 = extern struct {
             .bottom = bottom,
         };
     }
-    pub inline fn rect_to_c(self: NinePatch_F32) ?*C.SDL_FRect {
+    pub inline fn rect_to_c(self: NinePatch_F32) ?*const C.SDL_FRect {
         return @ptrCast(@alignCast(self.rect_ptr));
     }
 };
@@ -893,7 +890,7 @@ pub const NinePatch_c_int = extern struct {
             .bottom = bottom,
         };
     }
-    pub inline fn rect_to_c(self: NinePatch_c_int) ?*C.SDL_Rect {
+    pub inline fn rect_to_c(self: NinePatch_c_int) ?*const C.SDL_Rect {
         return @ptrCast(@alignCast(self.rect_ptr));
     }
 };
@@ -991,12 +988,14 @@ pub const ActionFuncCallback = fn () callconv(.c) void;
 pub const Thread = opaque {
     pub const to_c = c_opaque_conversions(Thread, C.SDL_Thread).to_c_ptr;
     pub const from_c = c_opaque_conversions(Thread, C.SDL_Thread).from_c_ptr;
+    pub const to_c_ptr = c_opaque_conversions(Thread, C.SDL_Thread).to_c_ptr;
+    pub const from_c_ptr = c_opaque_conversions(Thread, C.SDL_Thread).from_c_ptr;
 
     pub fn create_thread_with_begin_end(thread_func: ?*const ThreadFunc, name: [*:0]const u8, userdata: ?*anyopaque, begin_func: ?*const ActionFuncCallback, end_func: ?*const ActionFuncCallback) Error!*Thread {
-        return ptr_cast_or_fail_err(*Thread, C.SDL_CreateThreadRuntime(Cast.addr_cast(thread_func, C.SDL_ThreadFunction), name, userdata, begin_func, end_func));
+        return ptr_cast_or_fail_err(*Thread, C.SDL_CreateThreadRuntime(@ptrCast(thread_func), name, userdata, @ptrCast(begin_func), @ptrCast(end_func)));
     }
     pub fn create_thread_with_props_begin_end(props: PropertiesID, begin_func: ?*const ActionFuncCallback, end_func: ?*const ActionFuncCallback) Error!*Thread {
-        return ptr_cast_or_fail_err(*Thread, C.SDL_CreateThreadWithPropertiesRuntime(props.id, begin_func, end_func));
+        return ptr_cast_or_fail_err(*Thread, C.SDL_CreateThreadWithPropertiesRuntime(props.id, @ptrCast(begin_func), @ptrCast(end_func)));
     }
     pub fn create_thread(thread_func: ?*const ThreadFunc, name: [*:0]const u8, userdata: ?*anyopaque) Error!*Thread {
         return create_thread_with_begin_end(thread_func, name, userdata, null, null);
@@ -1008,7 +1007,7 @@ pub const Thread = opaque {
         return ptr_cast_or_null_err([*:0]const u8, C.SDL_GetThreadName(self.to_c_ptr()));
     }
     pub fn get_thread_id(self: *Thread) Error!ThreadID {
-        ThreadID{ .id = try nonzero_or_null_err(C.SDL_GetThreadID(self.to_c_ptr())) };
+        return ThreadID{ .id = try nonzero_or_null_err(C.SDL_GetThreadID(self.to_c_ptr())) };
     }
     pub fn get_current_thread_id() Error!ThreadID {
         return ThreadID{ .id = try nonzero_or_null_err(C.SDL_GetCurrentThreadID()) };
@@ -1048,6 +1047,8 @@ pub const ThreadID = extern struct {
 pub const Mutex = opaque {
     pub const to_c = c_opaque_conversions(Mutex, C.SDL_Mutex).to_c_ptr;
     pub const from_c = c_opaque_conversions(Mutex, C.SDL_Mutex).from_c_ptr;
+    pub const to_c_ptr = c_opaque_conversions(Mutex, C.SDL_Mutex).to_c_ptr;
+    pub const from_c_ptr = c_opaque_conversions(Mutex, C.SDL_Mutex).from_c_ptr;
     pub fn create() Error!*Mutex {
         return ptr_cast_or_fail_err(*Mutex, C.SDL_CreateMutex());
     }
@@ -1188,7 +1189,10 @@ pub const Filesystem = struct {
     pub fn get_user_data_directory(org_name: [*:0]const u8, app_name: [*:0]const u8) Error!AllocatedString {
         return AllocatedString{ .str = try ptr_cast_or_null_err([*:0]u8, C.SDL_GetPrefPath(org_name, app_name)) };
     }
-    pub fn get_user_folder(folder_kind: UserFolder) Error!AllocatedString {
+    // VERIFY(rule 2.1): SDL_GetUserFolder returns a const string owned by SDL,
+    // not a heap allocation, so wrapping it in AllocatedString invited an
+    // invalid free. Return the borrowed string instead.
+    pub fn get_user_folder(folder_kind: UserFolder) Error![*:0]const u8 {
         return ptr_cast_or_null_err([*:0]const u8, C.SDL_GetUserFolder(folder_kind.to_c()));
     }
     //CHECKPOINT
@@ -1234,9 +1238,11 @@ pub const AsyncIO = opaque {
     pub inline fn from_file(file_path: [*:0]const u8, mode: IOMode) Error!*AsyncIO {
         return ptr_cast_or_null_err(*AsyncIO, C.SDL_AsyncIOFromFile(file_path, mode.to_c()));
     }
+    // VERIFY(rule 2.1): SDL_GetAsyncIOSize returns 0 for both an empty file and
+    // failure, so an error-union wrapper cannot distinguish those cases. Mirror
+    // the C return value and let callers use SDL_GetError() when needed.
     pub inline fn get_size(self: *AsyncIO) u64 {
-        const result = try nonzero_or_fail_err(C.SDL_GetAsyncIOSize(self.to_c_ptr()));
-        return @intCast(result);
+        return C.SDL_GetAsyncIOSize(self.to_c_ptr());
     }
     pub inline fn read_to(self: *AsyncIO, dst: *anyopaque, self_byte_offset: u64, read_len: u64, async_io_queue: *AsyncIOQueue, userdata: ?*anyopaque) Error!void {
         return ok_or_fail_err(C.SDL_ReadAsyncIO(self.to_c_ptr(), dst, self_byte_offset, read_len, async_io_queue, userdata));
@@ -1445,8 +1451,10 @@ pub const AudioFormat = enum(C.SDL_AudioFormat) {
     I16_BE = C.SDL_AUDIO_S16BE,
     I32_LE = C.SDL_AUDIO_S32LE,
     I32_BE = C.SDL_AUDIO_S32BE,
-    F32_BE = C.SDL_AUDIO_F32LE,
-    F32_LE = C.SDL_AUDIO_F32BE,
+    // VERIFY: the F32 endianness tags were swapped, mapping F32_LE to the
+    // big-endian C constant and vice versa.
+    F32_LE = C.SDL_AUDIO_F32LE,
+    F32_BE = C.SDL_AUDIO_F32BE,
 
     pub const to_c = c_enum_conversions(AudioFormat, C.SDL_AudioFormat).to_c;
     pub const from_c = c_enum_conversions(AudioFormat, C.SDL_AudioFormat).from_c;
@@ -1664,10 +1672,11 @@ pub const HapticCustom = extern struct {
     max_to_end_ratio_ms: u16 = 0,
     end_ratio: u16 = 32767,
 
-    pub const to_c_ptr = c_non_opaque_conversions(HapticDualMotor, C.SDL_HapticCustom).to_c_ptr;
-    pub const from_c_ptr = c_non_opaque_conversions(HapticDualMotor, C.SDL_HapticCustom).from_c_ptr;
-    pub const to_c = c_non_opaque_conversions(HapticDualMotor, C.SDL_HapticCustom).to_c;
-    pub const from_c = c_non_opaque_conversions(HapticDualMotor, C.SDL_HapticCustom).from_c;
+    // VERIFY: these conversions used HapticDualMotor as the wrapper type.
+    pub const to_c_ptr = c_non_opaque_conversions(HapticCustom, C.SDL_HapticCustom).to_c_ptr;
+    pub const from_c_ptr = c_non_opaque_conversions(HapticCustom, C.SDL_HapticCustom).from_c_ptr;
+    pub const to_c = c_non_opaque_conversions(HapticCustom, C.SDL_HapticCustom).to_c;
+    pub const from_c = c_non_opaque_conversions(HapticCustom, C.SDL_HapticCustom).from_c;
 };
 
 pub const HapticEffect = extern union {
@@ -1713,7 +1722,10 @@ pub const HapticType = Flags(
     },
 );
 
-pub const HapticFeatures = Flags(enum(c_uint) {
+// VERIFY(rule 7): this passed `null` as the group type to Flags, which is not a
+// valid type argument. Use the new SimpleFlags variant and a non-exhaustive
+// enum so reserved/unknown C bits are representable.
+pub const HapticFeatures = Root.Flags.SimpleFlags(c_uint, enum(c_uint) {
     CONSTANT = C.SDL_HAPTIC_CONSTANT,
     SINE = C.SDL_HAPTIC_SINE,
     SQUARE = C.SDL_HAPTIC_SQUARE,
@@ -1731,7 +1743,8 @@ pub const HapticFeatures = Flags(enum(c_uint) {
     AUTOCENTER = C.SDL_HAPTIC_AUTOCENTER,
     STATUS = C.SDL_HAPTIC_STATUS,
     PAUSE = C.SDL_HAPTIC_PAUSE,
-}, null);
+    _,
+});
 
 pub const HapticDirectionType = enum(u8) {
     POLAR = C.SDL_HAPTIC_POLAR,
@@ -1801,28 +1814,34 @@ pub const GL_Attr = enum(C.SDL_GLAttr) {
     // pub extern fn SDL_GL_GetAttribute(attr: SDL_GLAttr, value: [*c]c_int) bool;
 };
 
-pub const GL_AttrProfileFlags = Flags(enum(c_uint) {
+// VERIFY(rule 7): replace the invalid `null` group argument with SimpleFlags
+// and non-exhaustive enums.
+pub const GL_AttrProfileFlags = Root.Flags.SimpleFlags(c_uint, enum(c_uint) {
     CORE = C.SDL_GL_CONTEXT_PROFILE_CORE,
     COMPATIBILITY = C.SDL_GL_CONTEXT_PROFILE_COMPATIBILITY,
     ES = C.SDL_GL_CONTEXT_PROFILE_ES,
-}, null);
+    _,
+});
 
-pub const GL_AttrContextFlags = Flags(enum(c_uint) {
+pub const GL_AttrContextFlags = Root.Flags.SimpleFlags(c_uint, enum(c_uint) {
     DEBUG = C.SDL_GL_CONTEXT_DEBUG_FLAG,
     FORWARD_COMPATIBLE = C.SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG,
     ROBUST_ACCESS = C.SDL_GL_CONTEXT_ROBUST_ACCESS_FLAG,
     RESET_ISOLATION = C.SDL_GL_CONTEXT_RESET_ISOLATION_FLAG,
-}, null);
+    _,
+});
 
-pub const GL_AttrReleaseFlags = Flags(enum(c_uint) {
+pub const GL_AttrReleaseFlags = Root.Flags.SimpleFlags(c_uint, enum(c_uint) {
     NONE = C.SDL_GL_CONTEXT_RELEASE_BEHAVIOR_NONE,
     FLUSH = C.SDL_GL_CONTEXT_RELEASE_BEHAVIOR_FLUSH,
-}, null);
+    _,
+});
 
-pub const GL_AttrResetFlags = Flags(enum(c_uint) {
+pub const GL_AttrResetFlags = Root.Flags.SimpleFlags(c_uint, enum(c_uint) {
     NO_NOTIFICATION = C.SDL_GL_CONTEXT_RESET_NO_NOTIFICATION,
     LOSE_CONTEXT = C.SDL_GL_CONTEXT_RESET_LOSE_CONTEXT,
-}, null);
+    _,
+});
 
 pub const GL_Profile = struct {
     raw: C.SDL_GLProfile,
@@ -1892,7 +1911,7 @@ pub const Renderer = opaque {
         return ptr_cast_or_null_err([*:0]const u8, C.SDL_GetRenderDriver(index));
     }
     pub fn create_renderer_with_properties(props_id: PropertiesID) Error!*Renderer {
-        return ptr_cast_or_fail_err(*Renderer, C.SDL_CreateRendererWithProperties(props_id));
+        return ptr_cast_or_fail_err(*Renderer, C.SDL_CreateRendererWithProperties(props_id.id));
     }
     pub fn create_software_renderer(surface: *Surface) Error!*Renderer {
         return ptr_cast_or_fail_err(*Renderer, C.SDL_CreateSoftwareRenderer(@ptrCast(@alignCast(surface))));
@@ -1935,7 +1954,9 @@ pub const Renderer = opaque {
         return ptr_cast_or_null_err(*SimpleTexture, C.SDL_GetRenderTarget(self.to_c_ptr()));
     }
     pub fn set_logical_presentation(self: *Renderer, presentation: LogicalPresentation) Error!void {
-        return ok_or_fail_err(C.SDL_SetRenderLogicalPresentation(self.to_c_ptr(), &presentation.size.x, &presentation.size.y, presentation.mode.to_c()));
+        // VERIFY: SDL_SetRenderLogicalPresentation takes width/height by value,
+        // unlike the getter which uses out-pointers.
+        return ok_or_fail_err(C.SDL_SetRenderLogicalPresentation(self.to_c_ptr(), presentation.size.x, presentation.size.y, presentation.mode.to_c()));
     }
     pub fn get_logical_presentation(self: *Renderer) Error!LogicalPresentation {
         var pres = LogicalPresentation{};
@@ -2055,28 +2076,36 @@ pub const Renderer = opaque {
         return ok_or_fail_err(C.SDL_RenderRect(self.to_c_ptr(), @ptrCast(@alignCast(rect))));
     }
     pub fn draw_many_rect_outlines(self: *Renderer, rects: []const Rect_f32) Error!void {
-        return ok_or_fail_err(C.SDL_RenderLines(self.to_c_ptr(), @ptrCast(@alignCast(rects.ptr)), @intCast(rects.len)));
+        // VERIFY: this used SDL_RenderLines, which interprets the array as
+        // points instead of rectangles.
+        return ok_or_fail_err(C.SDL_RenderRects(self.to_c_ptr(), @ptrCast(@alignCast(rects.ptr)), @intCast(rects.len)));
     }
     pub fn draw_rect_filled(self: *Renderer, rect: *const Rect_f32) Error!void {
         return ok_or_fail_err(C.SDL_RenderFillRect(self.to_c_ptr(), @ptrCast(@alignCast(rect))));
     }
     pub fn draw_many_rects_filled(self: *Renderer, rects: []const Rect_f32) Error!void {
-        return ok_or_fail_err(C.SDL_RenderLines(self.to_c_ptr(), @ptrCast(@alignCast(rects.ptr)), @intCast(rects.len)));
+        // VERIFY: this used SDL_RenderLines, which interprets the array as
+        // points instead of filled rectangles.
+        return ok_or_fail_err(C.SDL_RenderFillRects(self.to_c_ptr(), @ptrCast(@alignCast(rects.ptr)), @intCast(rects.len)));
     }
     pub fn draw_texture_rect(self: *Renderer, texture: *SimpleTexture, tex_rect: FArea, target_rect: FArea) Error!void {
         return ok_or_fail_err(C.SDL_RenderTexture(self.to_c_ptr(), texture.to_c_ptr(), @ptrCast(@alignCast(tex_rect.rect_ptr)), @ptrCast(@alignCast(target_rect.rect_ptr))));
     }
+    // VERIFY: pass the wrapped rect pointers through rect_ptr instead of
+    // bit-casting the FArea values themselves, and convert the FlipMode wrapper
+    // to the C enum before the call.
     pub fn draw_texture_rect_rotated(self: *Renderer, texture: *SimpleTexture, tex_rect: FArea, target_rect: FArea, angle_deg: f32, pivot: ?*const Vec_f32, flip: FlipMode) Error!void {
-        return ok_or_fail_err(C.SDL_RenderTextureRotated(self.to_c_ptr(), texture.to_c_ptr(), @ptrCast(@alignCast(tex_rect)), @ptrCast(@alignCast(target_rect)), angle_deg, pivot, flip));
+        return ok_or_fail_err(C.SDL_RenderTextureRotated(self.to_c_ptr(), texture.to_c_ptr(), @ptrCast(@alignCast(tex_rect.rect_ptr)), @ptrCast(@alignCast(target_rect.rect_ptr)), @floatCast(angle_deg), @ptrCast(@alignCast(pivot)), flip.to_c()));
     }
     pub fn draw_texture_rect_affine(self: *Renderer, texture: *SimpleTexture, tex_rect: FArea, target_top_left: ?*const Vec_f32, target_top_right: ?*const Vec_f32, target_bot_left: ?*const Vec_f32) Error!void {
-        return ok_or_fail_err(C.SDL_RenderTextureAffine(self.to_c_ptr(), texture.to_c_ptr(), @ptrCast(@alignCast(tex_rect)), @ptrCast(@alignCast(target_top_left)), @ptrCast(@alignCast(target_top_right)), @ptrCast(@alignCast(target_bot_left))));
+        return ok_or_fail_err(C.SDL_RenderTextureAffine(self.to_c_ptr(), texture.to_c_ptr(), @ptrCast(@alignCast(tex_rect.rect_ptr)), @ptrCast(@alignCast(target_top_left)), @ptrCast(@alignCast(target_top_right)), @ptrCast(@alignCast(target_bot_left))));
     }
     pub fn draw_texture_rect_tiled(self: *Renderer, texture: *SimpleTexture, tex_rect: ?*const Rect_f32, tex_scale: f32, target_rect: ?*const Rect_f32) Error!void {
         return ok_or_fail_err(C.SDL_RenderTextureTiled(self.to_c_ptr(), texture.to_c_ptr(), @ptrCast(@alignCast(tex_rect)), tex_scale, @ptrCast(@alignCast(target_rect))));
     }
     pub fn draw_texture_rect_nine_patch(self: *Renderer, texture: *SimpleTexture, tex_nine_patch: NinePatch_F32, edge_scale: f32, target_rect: ?*const Rect_f32) Error!void {
-        return ok_or_fail_err(C.SDL_RenderTexture9Grid(self.to_c_ptr(), texture.to_c_ptr(), @ptrCast(@alignCast(tex_nine_patch.rect)), tex_nine_patch.left, tex_nine_patch.right, tex_nine_patch.top, tex_nine_patch.bottom, edge_scale, @ptrCast(@alignCast(target_rect))));
+        // VERIFY: NinePatch_F32 exposes the rect pointer as rect_ptr.
+        return ok_or_fail_err(C.SDL_RenderTexture9Grid(self.to_c_ptr(), texture.to_c_ptr(), @ptrCast(@alignCast(tex_nine_patch.rect_ptr)), tex_nine_patch.left, tex_nine_patch.right, tex_nine_patch.top, tex_nine_patch.bottom, edge_scale, @ptrCast(@alignCast(target_rect))));
     }
     pub fn draw_vertices_as_triangles(self: *Renderer, texture: ?*SimpleTexture, vertices: []const SimpleVertex) Error!void {
         return ok_or_fail_err(C.SDL_RenderGeometry(self.to_c_ptr(), @ptrCast(@alignCast(texture)), @ptrCast(@alignCast(vertices.ptr)), @intCast(vertices.len), null, 0));
@@ -2084,11 +2113,13 @@ pub const Renderer = opaque {
     pub fn draw_indexed_vertices_as_triangles(self: *Renderer, texture: ?*SimpleTexture, vertices: []const SimpleVertex, indices: []const c_int) Error!void {
         return ok_or_fail_err(C.SDL_RenderGeometry(self.to_c_ptr(), @ptrCast(@alignCast(texture)), @ptrCast(@alignCast(vertices.ptr)), @intCast(vertices.len), @ptrCast(@alignCast(indices.ptr)), @intCast(indices.len)));
     }
+    // VERIFY: pos_start/color_start/tex_coord_start are already many-item
+    // pointers; they have no .ptr field.
     pub fn draw_vertices_as_triangles_raw(self: *Renderer, texture: ?*SimpleTexture, pos_start: [*]const Vec_f32, pos_stride: c_int, color_start: [*]const Color_RGBA_f32, color_stride: c_int, tex_coord_start: [*]const Vec_f32, tex_coord_stride: c_int, vertex_count: c_int) Error!void {
-        return ok_or_fail_err(C.SDL_RenderGeometryRaw(self.to_c_ptr(), @ptrCast(@alignCast(texture)), @ptrCast(@alignCast(pos_start.ptr)), pos_stride, @ptrCast(@alignCast(color_start.ptr)), color_stride, @ptrCast(@alignCast(tex_coord_start.ptr)), tex_coord_stride, vertex_count, null, 0, IndexType.U8.to_c()));
+        return ok_or_fail_err(C.SDL_RenderGeometryRaw(self.to_c_ptr(), @ptrCast(@alignCast(texture)), @ptrCast(@alignCast(pos_start)), pos_stride, @ptrCast(@alignCast(color_start)), color_stride, @ptrCast(@alignCast(tex_coord_start)), tex_coord_stride, vertex_count, null, 0, IndexType.U8.to_c()));
     }
     pub fn draw_indexed_vertices_as_triangles_raw(self: *Renderer, texture: ?*SimpleTexture, pos_start: [*]const Vec_f32, pos_stride: c_int, color_start: [*]const Color_RGBA_f32, color_stride: c_int, tex_coord_start: [*]const Vec_f32, tex_coord_stride: c_int, vertex_count: c_int, index_start: *anyopaque, index_count: c_int, index_type: IndexType) Error!void {
-        return ok_or_fail_err(C.SDL_RenderGeometryRaw(self.to_c_ptr(), @ptrCast(@alignCast(texture)), @ptrCast(@alignCast(pos_start.ptr)), pos_stride, @ptrCast(@alignCast(color_start.ptr)), color_stride, @ptrCast(@alignCast(tex_coord_start.ptr)), tex_coord_stride, vertex_count, @ptrCast(@alignCast(index_start)), index_count, index_type.to_c()));
+        return ok_or_fail_err(C.SDL_RenderGeometryRaw(self.to_c_ptr(), @ptrCast(@alignCast(texture)), @ptrCast(@alignCast(pos_start)), pos_stride, @ptrCast(@alignCast(color_start)), color_stride, @ptrCast(@alignCast(tex_coord_start)), tex_coord_stride, vertex_count, @ptrCast(@alignCast(index_start)), index_count, index_type.to_c()));
     }
     pub fn draw_debug_text(self: *Renderer, pos: Vec_f32, text: [*:0]const u8) Error!void {
         return ok_or_fail_err(C.SDL_RenderDebugText(self.to_c_ptr(), pos.x, pos.y, @ptrCast(@alignCast(text))));
@@ -2173,14 +2204,16 @@ pub const Renderer = opaque {
     };
 };
 
-pub const TextureWriteBytes = extern struct {
+// VERIFY(rule 4.1): extern structs cannot contain Zig slices.
+pub const TextureWriteBytes = struct {
     bytes: []u8,
     bytes_per_row: c_int,
     texture: ?*SimpleTexture,
 
     pub fn unlock(self: *TextureWriteBytes) void {
         assert(self.texture != null);
-        C.SDL_UnlockTexture(self.texture.?);
+        // VERIFY(rule 4.4): pass the C texture pointer, not the wrapper pointer.
+        C.SDL_UnlockTexture(self.texture.?.to_c_ptr());
         self.bytes = &.{};
         self.bytes_per_row = 0;
         self.texture = null;
@@ -2213,7 +2246,7 @@ pub const PixelRect = extern struct {
     colorspace: Colorspace = .UNKNOWN,
     optional_color_properties: PropertiesID = PropertiesID.NULL,
 
-    pub fn rect(size: Vec_c_int, ptr: [*]u8, bytes_per_row: c_uint, format: PixelFormat) PixelRect {
+    pub fn rect(size: Vec_c_int, ptr: [*]u8, bytes_per_row: c_int, format: PixelFormat) PixelRect {
         return PixelRect{
             .size = size,
             .ptr = ptr,
@@ -2221,7 +2254,7 @@ pub const PixelRect = extern struct {
             .pixel_format = format,
         };
     }
-    pub fn rect_with_colorspace(size: Vec_c_int, ptr: [*]u8, bytes_per_row: c_uint, format: PixelFormat, colorspace: Colorspace) PixelRect {
+    pub fn rect_with_colorspace(size: Vec_c_int, ptr: [*]u8, bytes_per_row: c_int, format: PixelFormat, colorspace: Colorspace) PixelRect {
         return PixelRect{
             .size = size,
             .ptr = ptr,
@@ -2230,7 +2263,7 @@ pub const PixelRect = extern struct {
             .colorspace = colorspace,
         };
     }
-    pub fn rect_with_colorspace_and_props(size: Vec_c_int, ptr: [*]u8, bytes_per_row: c_uint, format: PixelFormat, colorspace: Colorspace, properties: PropertiesID) PixelRect {
+    pub fn rect_with_colorspace_and_props(size: Vec_c_int, ptr: [*]u8, bytes_per_row: c_int, format: PixelFormat, colorspace: Colorspace, properties: PropertiesID) PixelRect {
         return PixelRect{
             .size = size,
             .ptr = ptr,
@@ -2285,10 +2318,12 @@ pub const Surface = extern struct {
     }
 
     pub fn create_surface(size: Vec_c_int, format: PixelFormat) Error!*Surface {
-        return ptr_cast_or_fail_err(*Surface, C.SDL_CreateSurface(size.x, size.y, format));
+        return ptr_cast_or_fail_err(*Surface, C.SDL_CreateSurface(size.x, size.y, format.to_c()));
     }
     pub fn create_surface_from(size: Vec_c_int, format: PixelFormat, pixel_data: [*]u8, bytes_per_row: c_int) Error!*Surface {
-        return ptr_cast_or_fail_err(*Surface, C.SDL_CreateSurface(size.x, size.y, format, @ptrCast(@alignCast(pixel_data)), bytes_per_row));
+        // VERIFY: this called SDL_CreateSurface with the argument list of
+        // SDL_CreateSurfaceFrom.
+        return ptr_cast_or_fail_err(*Surface, C.SDL_CreateSurfaceFrom(size.x, size.y, format.to_c(), @ptrCast(@alignCast(pixel_data)), bytes_per_row));
     }
     pub fn destroy(self: *Surface) void {
         C.SDL_DestroySurface(self.to_c_ptr());
@@ -2300,13 +2335,14 @@ pub const Surface = extern struct {
         try ok_or_fail_err(C.SDL_SetSurfaceColorspace(self.to_c_ptr(), colorspace.to_c()));
     }
     pub fn get_colorspace(self: *Surface) Colorspace {
-        C.SDL_GetSurfaceColorspace(self.to_c_ptr());
+        return Colorspace.from_c(C.SDL_GetSurfaceColorspace(self.to_c_ptr()));
     }
     pub fn create_color_palette(self: *Surface) Error!*ColorPalette {
         return ptr_cast_or_fail_err(*ColorPalette, C.SDL_CreateSurfacePalette(self.to_c_ptr()));
     }
-    pub fn set_color_palette(self: *Surface, palette: ColorPalette) Error!void {
-        try ok_or_fail_err(C.SDL_SetSurfacePalette(self.to_c_ptr(), palette.to_c()));
+    // VERIFY(rule 5): ColorPalette is opaque and cannot be passed by value.
+    pub fn set_color_palette(self: *Surface, palette: *ColorPalette) Error!void {
+        try ok_or_fail_err(C.SDL_SetSurfacePalette(self.to_c_ptr(), palette.to_c_ptr()));
     }
     pub fn get_color_palette(self: *Surface) Error!*ColorPalette {
         return ptr_cast_or_null_err(*ColorPalette, C.SDL_GetSurfacePalette(self.to_c_ptr()));
@@ -2320,16 +2356,18 @@ pub const Surface = extern struct {
     pub fn get_all_alternate_surfaces(self: *Surface) Error!SurfaceList {
         var len: c_int = 0;
         const ptr = try ptr_cast_or_null_err([*]*Surface, C.SDL_GetSurfaceImages(self.to_c_ptr(), &len));
-        return SurfaceList{ .list = ptr[0..len] };
+        return SurfaceList{ .list = ptr[0..@intCast(len)] };
     }
     pub fn remove_all_alternate_surfaces(self: *Surface) Error!void {
-        return ok_or_fail_err(C.SDL_RemoveSurfaceAlternateImages(self.to_c_ptr()));
+        // VERIFY: SDL_RemoveSurfaceAlternateImages returns void.
+        C.SDL_RemoveSurfaceAlternateImages(self.to_c_ptr());
     }
     pub fn lock(self: *Surface) Error!void {
         return ok_or_fail_err(C.SDL_LockSurface(self.to_c_ptr()));
     }
     pub fn unlock(self: *Surface) Error!void {
-        return ok_or_fail_err(C.SDL_UnlockSurface(self.to_c_ptr()));
+        // VERIFY: SDL_UnlockSurface returns void.
+        C.SDL_UnlockSurface(self.to_c_ptr());
     }
     pub fn load_from_bmp_file(bmp_path: [*:0]const u8) Error!*Surface {
         return ptr_cast_or_fail_err(*Surface, C.SDL_LoadBMP(bmp_path));
@@ -2347,13 +2385,13 @@ pub const Surface = extern struct {
         return ok_or_fail_err(C.SDL_SetSurfaceRLE(self.to_c_ptr(), state));
     }
     pub fn is_RLE_set(self: *Surface) bool {
-        return ok_or_fail_err(C.SDL_SurfaceHasRLE(self.to_c_ptr()));
+        return C.SDL_SurfaceHasRLE(self.to_c_ptr());
     }
     pub fn set_color_key(self: *Surface, state: bool, key: u32) Error!void {
         return ok_or_fail_err(C.SDL_SetSurfaceColorKey(self.to_c_ptr(), state, key));
     }
     pub fn has_color_key(self: *Surface) bool {
-        return ok_or_fail_err(C.SDL_SurfaceHasColorKey(self.to_c_ptr()));
+        return C.SDL_SurfaceHasColorKey(self.to_c_ptr());
     }
     pub fn get_color_key(self: *Surface) Error!u32 {
         var key: u32 = 0;
@@ -2375,7 +2413,9 @@ pub const Surface = extern struct {
     }
     pub fn get_alpha_mod(self: *Surface) Error!u8 {
         var alpha: u8 = 0;
-        try ok_or_fail_err(C.SDL_GetSurfaceColorMod(self.to_c_ptr(), &alpha));
+        // VERIFY: this called SDL_GetSurfaceColorMod, which reads RGB values,
+        // instead of SDL_GetSurfaceAlphaMod.
+        try ok_or_fail_err(C.SDL_GetSurfaceAlphaMod(self.to_c_ptr(), &alpha));
         return alpha;
     }
     pub fn set_blend_mode(self: *Surface, mode: BlendMode) Error!void {
@@ -2387,11 +2427,11 @@ pub const Surface = extern struct {
         return BlendMode{ .mode = mode };
     }
     pub fn set_clip_rect(self: *Surface, rect: Rect_c_int) Error!void {
-        return ok_or_fail_err(C.SDL_SetSurfaceClipRect(self.to_c_ptr(), &rect));
+        return ok_or_fail_err(C.SDL_SetSurfaceClipRect(self.to_c_ptr(), @ptrCast(@alignCast(&rect))));
     }
     pub fn get_clip_rect(self: *Surface) Error!Rect_c_int {
         var rect = Rect_c_int{};
-        try ok_or_fail_err(C.SDL_GetSurfaceClipRect(self.to_c_ptr(), &rect));
+        try ok_or_fail_err(C.SDL_GetSurfaceClipRect(self.to_c_ptr(), @ptrCast(@alignCast(&rect))));
         return rect;
     }
     pub fn flip(self: *Surface, flip_mode: FlipMode) Error!void {
@@ -2400,14 +2440,19 @@ pub const Surface = extern struct {
     pub fn duplicate(self: *Surface) Error!*Surface {
         return ptr_cast_or_fail_err(*Surface, C.SDL_DuplicateSurface(self.to_c_ptr()));
     }
-    pub fn scale_copy(self: *Surface, scale: Scale) Error!*Surface {
-        return ptr_cast_or_fail_err(*Surface, C.SDL_ScaleSurface(self.to_c_ptr(), scale.ratio.x, scale.ratio.y, scale.mode.to_c()));
+    // VERIFY: SDL_ScaleSurface takes an explicit target width/height and a
+    // ScaleMode; the old signature passed a float scale ratio as if it were a
+    // 2D size.
+    pub fn scale_copy(self: *Surface, size: Vec_c_int, mode: ScaleMode) Error!*Surface {
+        return ptr_cast_or_fail_err(*Surface, C.SDL_ScaleSurface(self.to_c_ptr(), size.x, size.y, mode.to_c()));
     }
     pub fn convert_to_format(self: *Surface, format: PixelFormat) Error!*Surface {
         return ptr_cast_or_fail_err(*Surface, C.SDL_ConvertSurface(self.to_c_ptr(), format.to_c()));
     }
     pub fn convert_to_format_and_colorspace(self: *Surface, format: PixelFormat, optional_palette: ?*ColorPalette, color_space: Colorspace, extra_color_props: PropertiesID) Error!*Surface {
-        return ptr_cast_or_fail_err(*Surface, C.SDL_ConvertSurface(self.to_c_ptr(), format.to_c(), @ptrCast(@alignCast(optional_palette)), color_space.to_c(), extra_color_props.id));
+        // VERIFY: this used SDL_ConvertSurface, which has a different signature;
+        // the colorspace-aware entry point is SDL_ConvertSurfaceAndColorspace.
+        return ptr_cast_or_fail_err(*Surface, C.SDL_ConvertSurfaceAndColorspace(self.to_c_ptr(), format.to_c(), @ptrCast(@alignCast(optional_palette)), color_space.to_c(), extra_color_props.id));
     }
     pub fn premultiply_alpha(self: *Surface, linear: bool) Error!void {
         return ok_or_fail_err(C.SDL_PremultiplySurfaceAlpha(self.to_c_ptr(), linear));
@@ -2416,10 +2461,12 @@ pub const Surface = extern struct {
         return ok_or_fail_err(C.SDL_ClearSurface(self.to_c_ptr(), color.get(.R), color.get(.G), color.get(.B), color.get(.A)));
     }
     pub fn fill_rect(self: *Surface, rect: Rect_c_int, color: Color_RGBA_u8) Error!void {
-        return ok_or_fail_err(C.SDL_FillSurfaceRect(self.to_c_ptr(), @ptrCast(@alignCast(&rect)), @bitCast(color)));
+        // VERIFY: @bitCast rejects the Color wrapper struct even though its raw
+        // storage is exactly the Uint32 pixel value SDL expects.
+        return ok_or_fail_err(C.SDL_FillSurfaceRect(self.to_c_ptr(), @ptrCast(@alignCast(&rect)), @bitCast(color.raw)));
     }
     pub fn fill_many_rects(self: *Surface, rects: []const Rect_c_int, color: Color_RGBA_u8) Error!void {
-        return ok_or_fail_err(C.SDL_FillSurfaceRects(self.to_c_ptr(), @ptrCast(@alignCast(rects.ptr)), @intCast(rects.len), @bitCast(color)));
+        return ok_or_fail_err(C.SDL_FillSurfaceRects(self.to_c_ptr(), @ptrCast(@alignCast(rects.ptr)), @intCast(rects.len), @bitCast(color.raw)));
     }
     pub fn blit_to(self: *Surface, area: IArea, dst: *Surface, dst_area: IArea) Error!void {
         return ok_or_fail_err(C.SDL_BlitSurface(self.to_c_ptr(), area.to_c(), dst.to_c_ptr(), dst_area.to_c()));
@@ -2427,11 +2474,13 @@ pub const Surface = extern struct {
     pub fn blit_unchecked_to(self: *Surface, area: IArea, dst: *Surface, dst_area: IArea) Error!void {
         return ok_or_fail_err(C.SDL_BlitSurfaceUnchecked(self.to_c_ptr(), area.to_c(), dst.to_c_ptr(), dst_area.to_c()));
     }
+    // VERIFY: the scaled blit entry points are SDL_BlitSurfaceScaled and
+    // SDL_BlitSurfaceUncheckedScaled; the unscaled functions do not take a mode.
     pub fn blit_scaled_to(self: *Surface, area: IArea, dst: *Surface, dst_area: IArea, mode: ScaleMode) Error!void {
-        return ok_or_fail_err(C.SDL_BlitSurface(self.to_c_ptr(), area.to_c(), dst.to_c_ptr(), dst_area.to_c(), mode.to_c()));
+        return ok_or_fail_err(C.SDL_BlitSurfaceScaled(self.to_c_ptr(), area.to_c(), dst.to_c_ptr(), dst_area.to_c(), mode.to_c()));
     }
     pub fn blit_scaled_unchecked_to(self: *Surface, area: IArea, dst: *Surface, dst_area: IArea, mode: ScaleMode) Error!void {
-        return ok_or_fail_err(C.SDL_BlitSurfaceUnchecked(self.to_c_ptr(), area.to_c(), dst.to_c_ptr(), dst_area.to_c(), mode.to_c()));
+        return ok_or_fail_err(C.SDL_BlitSurfaceUncheckedScaled(self.to_c_ptr(), area.to_c(), dst.to_c_ptr(), dst_area.to_c(), mode.to_c()));
     }
     pub fn copy_stretched_to(self: *Surface, area: IArea, dst: *Surface, dst_area: IArea, mode: ScaleMode) Error!void {
         return ok_or_fail_err(C.SDL_StretchSurface(self.to_c_ptr(), area.to_c(), dst.to_c_ptr(), dst_area.to_c(), mode.to_c()));
@@ -2483,11 +2532,12 @@ pub const Surface = extern struct {
     };
 };
 
-pub const SurfaceList = extern struct {
+// VERIFY(rule 4.1): extern structs cannot contain Zig slices.
+pub const SurfaceList = struct {
     list: []*Surface,
 
     pub fn free(self: SurfaceList) void {
-        Mem.free(self.list.ptr);
+        Mem.free(@ptrCast(self.list.ptr));
     }
 };
 
@@ -2523,8 +2573,11 @@ pub const TextureWriteSurface = extern struct {
 
     pub fn unlock(self: *TextureWriteSurface) void {
         assert(self.texture != null);
-        C.SDL_UnlockTexture(self.texture.?);
-        self.surface = &Surface{};
+        // VERIFY(rule 4.4): pass the C texture pointer, not the wrapper pointer.
+        C.SDL_UnlockTexture(self.texture.?.to_c_ptr());
+        // VERIFY: the previous `&Surface{}` pointed at a temporary and could not
+        // be used as a mutable pointer; invalidate the field instead.
+        self.surface = undefined;
         self.texture = null;
     }
 };
@@ -2567,13 +2620,18 @@ pub const SimpleTexture = extern struct {
     }
 
     pub fn get_properties(self: *SimpleTexture) PropertiesID {
-        return C.SDL_GetTextureProperties(self.to_c_ptr());
+        // VERIFY: the C function returns an SDL_PropertiesID integer, not the
+        // wrapper struct.
+        return PropertiesID{ .id = C.SDL_GetTextureProperties(self.to_c_ptr()) };
     }
     pub fn get_renderer(self: *SimpleTexture) Error!*Renderer {
-        return ptr_cast_or_null_err(*Renderer, C.SDL_GetTextureProperties(self.to_c_ptr()));
+        // VERIFY: this called SDL_GetTextureProperties instead of
+        // SDL_GetRendererFromTexture.
+        return ptr_cast_or_null_err(*Renderer, C.SDL_GetRendererFromTexture(self.to_c_ptr()));
     }
-    pub fn get_size(self: *SimpleTexture) Error!Vec_c_int {
-        var size = Vec_c_int{};
+    // VERIFY: SDL_GetTextureSize returns f32 dimensions, not c_int.
+    pub fn get_size(self: *SimpleTexture) Error!Vec_f32 {
+        var size = Vec_f32{};
         try ok_or_null_err(C.SDL_GetTextureSize(self.to_c_ptr(), &size.x, &size.y));
         return size;
     }
@@ -2645,23 +2703,31 @@ pub const SimpleTexture = extern struct {
         return ok_or_fail_err(C.SDL_UpdateNVTexture(self.to_c_ptr(), @ptrCast(@alignCast(&rect)), y_plane_data.ptr, bytes_per_y_row, uv_plane_data.ptr, bytes_per_uv_row));
     }
     pub fn lock_for_byte_write(self: *SimpleTexture) Error!TextureWriteBytes {
-        var bytes_ptr: [*]u8 = undefined;
+        // VERIFY: SDL_LockTexture writes a ?*anyopaque out-parameter, not a
+        // [*]u8; convert after the call.
+        var bytes_ptr: ?*anyopaque = null;
         var bytes_per_row: c_int = 0;
         try ok_or_fail_err(C.SDL_LockTexture(self.to_c_ptr(), null, &bytes_ptr, &bytes_per_row));
-        const total_len = self.height * bytes_per_row;
+        // VERIFY: SimpleTexture stores its dimensions in `size`; `height` does
+        // not exist.
+        const total_len: usize = @intCast(self.size.y * bytes_per_row);
+        const ptr: [*]u8 = @ptrCast(bytes_ptr.?);
         return TextureWriteBytes{
-            .bytes = bytes_ptr[0..total_len],
+            .bytes = ptr[0..total_len],
             .bytes_per_row = bytes_per_row,
             .texture = self,
         };
     }
     pub fn lock_rect_for_byte_write(self: *SimpleTexture, rect: Rect_c_int) Error!TextureWriteBytes {
-        var bytes_ptr: [*]u8 = undefined;
+        var bytes_ptr: ?*anyopaque = null;
         var bytes_per_row: c_int = 0;
         try ok_or_fail_err(C.SDL_LockTexture(self.to_c_ptr(), @ptrCast(@alignCast(&rect)), &bytes_ptr, &bytes_per_row));
-        const total_len = rect.y * bytes_per_row;
+        // VERIFY: rect.y is the origin, not the height; the locked row span is
+        // rect.size.y rows.
+        const total_len: usize = @intCast(rect.size.y * bytes_per_row);
+        const ptr: [*]u8 = @ptrCast(bytes_ptr.?);
         return TextureWriteBytes{
-            .bytes = bytes_ptr[0..total_len],
+            .bytes = ptr[0..total_len],
             .bytes_per_row = bytes_per_row,
             .texture = self,
         };
@@ -2903,17 +2969,18 @@ pub const AllocatedString = extern struct {
     }
 };
 
-pub const DisplayOrientation = enum(c_int) {
+// VERIFY(rule 8.1): SDL_DisplayOrientation uses an unsigned C enum.
+pub const DisplayOrientation = enum(c_uint) {
     UNKNOWN = C.SDL_ORIENTATION_UNKNOWN,
     LANDSCAPE = C.SDL_ORIENTATION_LANDSCAPE,
     LANDSCAPE_FLIPPED = C.SDL_ORIENTATION_LANDSCAPE_FLIPPED,
     PORTRAIT = C.SDL_ORIENTATION_PORTRAIT,
     PORTRAIT_FLIPPED = C.SDL_ORIENTATION_PORTRAIT_FLIPPED,
 
-    inline fn to_c(self: DisplayOrientation) c_int {
+    inline fn to_c(self: DisplayOrientation) c_uint {
         return @backingInt(self);
     }
-    inline fn from_c(val: c_int) DisplayOrientation {
+    inline fn from_c(val: c_uint) DisplayOrientation {
         return @fromBackingInt(@intCast(val));
     }
 };
@@ -2923,7 +2990,7 @@ pub const DisplayID = extern struct {
 
     pub fn get_all_displays() Error!DisplayList {
         var len: c_int = 0;
-        return DisplayList{ .ids = (try ptr_cast_or_null_err([*]u32, C.SDL_GetDisplays(&len)))[0..len] };
+        return DisplayList{ .ids = (try ptr_cast_or_null_err([*]DisplayID, C.SDL_GetDisplays(&len)))[0..@intCast(len)] };
     }
     pub fn get_primary_display() Error!DisplayID {
         return DisplayID{ .id = try nonzero_or_null_err(C.SDL_GetPrimaryDisplay()) };
@@ -2954,13 +3021,15 @@ pub const DisplayID = extern struct {
         return C.SDL_GetDisplayContentScale(self.id);
     }
     pub fn get_all_fullscreen_modes(self: DisplayID) Error!DisplayModeList {
-        const len: c_int = 0;
+        // VERIFY: len is an out-parameter and must be mutable.
+        var len: c_int = 0;
         return DisplayModeList{
-            .modes = (try ptr_cast_or_null_err([*]*DisplayMode, C.SDL_GetFullscreenDisplayModes(self.id, &len)))[0..len],
+            .modes = (try ptr_cast_or_null_err([*]*DisplayMode, C.SDL_GetFullscreenDisplayModes(self.id, &len)))[0..@intCast(len)],
         };
     }
     pub fn get_closest_fullscreen_mode(self: DisplayID, options: ClosestDisplayModeOptions) Error!DisplayMode {
-        const mode = DisplayMode{};
+        // VERIFY: mode is an out-parameter and must be mutable.
+        var mode = DisplayMode{};
         try ok_or_null_err(C.SDL_GetClosestFullscreenDisplayMode(self.id, options.width, options.height, options.refresh_rate, options.include_high_density_modes, @ptrCast(@alignCast(&mode))));
         return mode;
     }
@@ -2984,8 +3053,10 @@ pub const DisplayID = extern struct {
 };
 
 pub const ClosestDisplayModeOptions = struct {
-    width: f32 = 800,
-    height: f32 = 600,
+    // VERIFY(rule 8.1): SDL_GetClosestFullscreenDisplayMode takes c_int width
+    // and height, not floats.
+    width: c_int = 800,
+    height: c_int = 600,
     refresh_rate: f32 = 60.0,
     include_high_density_modes: bool = true,
 };
@@ -2998,11 +3069,9 @@ pub const WindowID = extern struct {
     }
 };
 
-pub const DisplayModeData = extern struct {
-    extern_ptr: *External,
-
-    pub const External: type = C.SDL_DisplayModeData;
-};
+// VERIFY(rule 5): SDL_DisplayModeData is opaque in C; the previous extern
+// struct wrapper made DisplayMode's `data` field a value instead of a pointer.
+pub const DisplayModeData = opaque {};
 
 pub const PixelFormat = enum(c_int) { //C.SDL_PixelFormat is c_uint, but vals are c_int. Weird binding gen issue, should be functionally the same
     UNKNOWN = C.SDL_PIXELFORMAT_UNKNOWN,
@@ -3083,32 +3152,49 @@ pub const PixelFormat = enum(c_int) { //C.SDL_PixelFormat is c_uint, but vals ar
 
     pub fn custom_four_cc(str: []const u8) PixelFormat {
         assert_with_reason(str.len == 4, @src(), "invalid four_cc code `{s}`: four_cc format codes must have exactly 4 chars (use space ` ` to fill spots if needed)", .{str});
-        return PixelFormat.from_c(C.SDL_DEFINE_PIXELFOURCC(str[0], str[1], str[2], str[3]));
+        return PixelFormat.from_c(@intCast(C.SDL_DEFINE_PIXELFOURCC(str[0], str[1], str[2], str[3])));
     }
 
     pub fn custom(pixel_type: PixelType, order: PixelOrder, layout: PackedLayout, bits: c_uint, bytes: c_uint) PixelFormat {
-        return PixelFormat.from_c(C.SDL_DEFINE_PIXELFORMAT(pixel_type, order, layout, bits, bytes));
+        return PixelFormat.from_c(@intCast(C.SDL_DEFINE_PIXELFORMAT(
+            @as(c_int, @intCast(pixel_type.to_c())),
+            @as(c_int, @intCast(order.to_c())),
+            @as(c_int, @intCast(layout.to_c())),
+            @as(c_int, @intCast(bits)),
+            @as(c_int, @intCast(bytes)),
+        )));
     }
 
+    // VERIFY(rule 17): the translated SDL_PIXEL* / SDL_ISPIXELFORMAT_* macros
+    // compare a bool result against 0 and do not accept runtime wrapper enums.
+    // Implement the same bit tests explicitly against the C integers instead.
     pub fn get_flags(self: PixelFormat) c_uint {
-        return @intCast(C.SDL_PIXELFLAG(self.to_c()));
+        return @intCast((self.to_c() >> 28) & 0x0F);
     }
     pub fn get_pixel_type(self: PixelFormat) PixelType {
-        return PixelType.from_c(C.SDL_PIXELFLAG(self.to_c()));
+        // VERIFY: this extracted the flag bit via SDL_PIXELFLAG instead of the
+        // type field via SDL_PIXELTYPE.
+        return PixelType.from_c(@intCast((self.to_c() >> 24) & 0x0F));
     }
     pub fn get_pixel_order(self: PixelFormat) PixelOrder {
-        return @bitCast(@as(c_uint, @intCast(C.SDL_PIXELORDER(self.to_c()))));
+        return PixelOrder.from_raw(@intCast((self.to_c() >> 20) & 0x0F));
     }
     pub fn get_pixel_layout(self: PixelFormat) PackedLayout {
-        return PackedLayout.from_c(C.SDL_PIXELLAYOUT(self.to_c()));
+        return PackedLayout.from_c(@intCast((self.to_c() >> 16) & 0x0F));
     }
 
     pub fn bits_per_pixel(self: PixelFormat) c_int {
-        return @intCast(C.SDL_BITSPERPIXEL(self.to_c_inter()));
+        if (self.is_four_cc()) return 0;
+        return @intCast((self.to_c() >> 8) & 0xFF);
     }
 
     pub fn bytes_per_pixel(self: PixelFormat) c_int {
-        return @intCast(C.SDL_BYTESPERPIXEL(self.to_c_inter()));
+        if (self.is_four_cc()) {
+            const format = self.to_c();
+            if (format == C.SDL_PIXELFORMAT_YUY2 or format == C.SDL_PIXELFORMAT_UYVY or format == C.SDL_PIXELFORMAT_YVYU or format == C.SDL_PIXELFORMAT_P010) return 2;
+            return 1;
+        }
+        return @intCast(self.to_c() & 0xFF);
     }
 
     pub fn bits_per_pixel_uint(self: PixelFormat) c_uint {
@@ -3120,41 +3206,78 @@ pub const PixelFormat = enum(c_int) { //C.SDL_PixelFormat is c_uint, but vals ar
     }
 
     pub fn is_indexed(self: PixelFormat) bool {
-        return C.SDL_ISPIXELFORMAT_INDEXED(self.to_c());
+        if (self.is_four_cc()) return false;
+        return switch (self.get_pixel_type()) {
+            .INDEX_1, .INDEX_2, .INDEX_4, .INDEX_8 => true,
+            else => false,
+        };
     }
 
     pub fn is_packed(self: PixelFormat) bool {
-        return C.SDL_ISPIXELFORMAT_PACKED(self.to_c());
+        if (self.is_four_cc()) return false;
+        return switch (self.get_pixel_type()) {
+            .PACKED_8, .PACKED_16, .PACKED_32 => true,
+            else => false,
+        };
     }
 
     pub fn is_array(self: PixelFormat) bool {
-        return C.SDL_ISPIXELFORMAT_ARRAY(self.to_c());
+        if (self.is_four_cc()) return false;
+        return switch (self.get_pixel_type()) {
+            .ARRAY_U8, .ARRAY_U16, .ARRAY_U32, .ARRAY_F16, .ARRAY_F32 => true,
+            else => false,
+        };
     }
 
     pub fn is_10_bit(self: PixelFormat) bool {
-        return C.SDL_ISPIXELFORMAT_10BIT(self.to_c());
+        if (self.is_four_cc()) return false;
+        return self.get_pixel_type() == .PACKED_32 and self.get_pixel_layout() == ._2101010;
     }
 
     pub fn is_float(self: PixelFormat) bool {
-        return C.SDL_ISPIXELFORMAT_FLOAT(self.to_c());
+        if (self.is_four_cc()) return false;
+        return self.get_pixel_type() == .ARRAY_F16 or self.get_pixel_type() == .ARRAY_F32;
     }
 
     pub fn is_integer(self: PixelFormat) bool {
-        return !C.SDL_ISPIXELFORMAT_FLOAT(self.to_c());
+        return !self.is_float();
     }
 
     pub fn has_alpha(self: PixelFormat) bool {
-        return C.SDL_ISPIXELFORMAT_ALPHA(self.to_c());
+        const order = self.get_pixel_order();
+        if (self.is_packed()) {
+            return switch (order.packed_order) {
+                .ARGB, .RGBA, .ABGR, .BGRA => true,
+                else => false,
+            };
+        }
+        if (self.is_array()) {
+            return switch (order.array_order) {
+                .ARGB, .RGBA, .ABGR, .BGRA => true,
+                else => false,
+            };
+        }
+        return false;
     }
 
     pub fn is_four_cc(self: PixelFormat) bool {
-        return C.SDL_ISPIXELFORMAT_FOURCC(self.to_c());
+        const format = self.to_c();
+        return format != 0 and self.get_flags() != 1;
     }
 
     pub const PixelOrder = extern union {
         bitmap_order: BitmapOrder,
         packed_order: PackedOrder,
         array_order: ArrayOrder,
+
+        // VERIFY(rule 17): explicit raw access replaces @bitCast to/from the
+        // wrapper union.
+        pub fn from_raw(raw: c_uint) PixelOrder {
+            return @as(*const PixelOrder, @ptrCast(&raw)).*;
+        }
+        pub fn to_c(self: PixelOrder) c_uint {
+            return @as(*const c_uint, @ptrCast(@alignCast(&self))).*;
+        }
 
         pub fn new_bitmap_order(order: BitmapOrder) PixelOrder {
             return PixelOrder{ .bitmap_order = order };
@@ -3282,11 +3405,14 @@ pub const DisplayMode = extern struct {
     refresh_rate: f32 = 0.0,
     refresh_rate_numerator: c_int = 0,
     refresh_rate_denominator: c_int = 0,
-    data: ?DisplayModeData = null,
+    // VERIFY(rule 4.1): this must remain a pointer; using ?DisplayModeData by
+    // value changed the struct size/ABI.
+    data: ?*DisplayModeData = null,
 
-    // pub inline fn to_c(self: DisplayMode) C.SDL_DisplayMode {
-    //     return @bitCast(self);
-    // }
+    pub const to_c_ptr = c_non_opaque_conversions(DisplayMode, C.SDL_DisplayMode).to_c_ptr;
+    pub const from_c_ptr = c_non_opaque_conversions(DisplayMode, C.SDL_DisplayMode).from_c_ptr;
+    pub const to_c = c_non_opaque_conversions(DisplayMode, C.SDL_DisplayMode).to_c;
+    pub const from_c = c_non_opaque_conversions(DisplayMode, C.SDL_DisplayMode).from_c;
 };
 
 pub const SystemTheme = enum(c_uint) {
@@ -3311,26 +3437,35 @@ pub const Window = opaque {
         return C.SDL_GetWindowDisplayScale(self.to_c_ptr());
     }
     pub fn get_fullscreen_display_mode(self: *Window) FullscreenMode {
-        return FullscreenMode{ .mode = C.SDL_GetWindowFullscreenMode(self) };
+        // VERIFY: this passed the wrapper pointer directly and did not convert
+        // the returned C display-mode pointer.
+        const mode_ptr = C.SDL_GetWindowFullscreenMode(self.to_c_ptr());
+        return FullscreenMode{ .mode = if (mode_ptr) |ptr| @ptrCast(@alignCast(ptr)) else null };
     }
     pub fn set_fullscreen_display_mode(self: *Window, mode: FullscreenMode) Error!void {
-        return ok_or_fail_err(C.SDL_SetWindowFullscreenMode(self.to_c_ptr(), mode.mode));
+        return ok_or_fail_err(C.SDL_SetWindowFullscreenMode(self.to_c_ptr(), @ptrCast(@alignCast(mode.mode))));
     }
-    pub fn get_icc_profile(self: *Window, size: usize) Error!*WindowICCProfile {
-        return ptr_cast_or_null_err(*WindowICCProfile, C.SDL_GetWindowICCProfile(self.to_c_ptr(), &size));
+    // VERIFY(rule 11.5): size is an out-parameter paired with the returned
+    // pointer, so return a slice instead of accepting an immutable size value.
+    pub fn get_icc_profile(self: *Window) Error![]const u8 {
+        var size: usize = 0;
+        const ptr = try ptr_cast_or_null_err([*]const u8, C.SDL_GetWindowICCProfile(self.to_c_ptr(), &size));
+        return ptr[0..size];
     }
     pub fn get_pixel_format(self: *Window) PixelFormat {
-        return @fromBackingInt(@intCast(C.SDL_GetWindowPixelFormat(self.to_c_ptr())));
+        return PixelFormat.from_c(C.SDL_GetWindowPixelFormat(self.to_c_ptr()));
     }
     pub fn get_all_windows() Error!WindowsList {
         var len: c_int = 0;
-        return WindowsList{ .list = (try ptr_cast_or_null_err([*]*Window, C.SDL_GetWindows(&len)))[0..len] };
+        return WindowsList{ .list = (try ptr_cast_or_null_err([*]*Window, C.SDL_GetWindows(&len)))[0..@intCast(len)] };
     }
     pub fn create(options: CreateWindowOptions) Error!*Window {
         return ptr_cast_or_fail_err(*Window, C.SDL_CreateWindow(options.title.ptr, options.size.x, options.size.y, options.flags.raw));
     }
     pub fn create_popup_window(parent: *Window, options: CreatePopupWindowOptions) Error!*Window {
-        return ptr_cast_or_fail_err(*Window, C.SDL_CreatePopupWindow(parent.to_c_ptr(), options.x_offset, options.y_offset, options.width, options.height, options.flags));
+        // VERIFY: the option struct exposes offset/size, and the C flags
+        // parameter is the raw integer.
+        return ptr_cast_or_fail_err(*Window, C.SDL_CreatePopupWindow(parent.to_c_ptr(), options.offset.x, options.offset.y, options.size.x, options.size.y, options.flags.raw));
     }
     pub fn create_window_with_properties(properties: PropertiesID) Error!*Window {
         return ptr_cast_or_fail_err(*Window, C.SDL_CreateWindowWithProperties(properties.id));
@@ -3345,7 +3480,7 @@ pub const Window = opaque {
         return PropertiesID{ .id = try nonzero_or_null_err(C.SDL_GetWindowProperties(self.to_c_ptr())) };
     }
     pub fn get_flags(self: *Window) WindowFlags {
-        return WindowFlags{ .flags = C.SDL_GetWindowFlags(self.to_c_ptr()) };
+        return WindowFlags{ .raw = C.SDL_GetWindowFlags(self.to_c_ptr()) };
     }
     pub fn set_title(self: *Window, title: [:0]const u8) Error!void {
         try ok_or_fail_err(C.SDL_SetWindowTitle(self.to_c_ptr(), title.ptr));
@@ -3382,7 +3517,8 @@ pub const Window = opaque {
     }
     pub fn get_aspect_ratio(self: *Window) Error!AspectRange {
         var ratio = AspectRange{};
-        try ok_or_null_err(C.SDL_SetWindowAspectRatio(self.to_c_ptr(), &ratio.min, &ratio.max));
+        // VERIFY: this called SDL_SetWindowAspectRatio while reading values.
+        try ok_or_null_err(C.SDL_GetWindowAspectRatio(self.to_c_ptr(), &ratio.min, &ratio.max));
         return ratio;
     }
     pub fn get_border_sizes(self: *Window) Error!BorderSizes {
@@ -3489,7 +3625,8 @@ pub const Window = opaque {
         try ok_or_fail_err(C.SDL_SetWindowMouseRect(self.to_c_ptr(), null));
     }
     pub fn get_mouse_confine_rect(self: *Window) Error!Rect_c_int {
-        const rect_ptr = try ptr_cast_or_null_err(*Rect_c_int, C.SDL_GetWindowMouseRect(self.to_c_ptr()));
+        // VERIFY: SDL_GetWindowMouseRect returns a const pointer.
+        const rect_ptr = try ptr_cast_or_null_err(*const Rect_c_int, C.SDL_GetWindowMouseRect(self.to_c_ptr()));
         return rect_ptr.*;
     }
     pub fn set_opacity(self: *Window, opacity: f32) Error!void {
@@ -3731,11 +3868,12 @@ pub const VSync = enum(c_int) {
     pub const from_c = c_enum_conversions(VSync, c_int).from_c;
 };
 
+// VERIFY(rule 8.1): SDL_GetWindowBordersSize returns c_int values.
 pub const BorderSizes = extern struct {
-    top: c_uint = 0,
-    left: c_uint = 0,
-    bottom: c_uint = 0,
-    right: c_uint = 0,
+    top: c_int = 0,
+    left: c_int = 0,
+    bottom: c_int = 0,
+    right: c_int = 0,
 };
 
 pub const AspectRange = extern struct {
@@ -3755,11 +3893,14 @@ pub const CreatePopupWindowOptions = extern struct {
     size: Vec_c_int = Vec_c_int.new(400, 300),
 };
 
-pub const WindowsList = extern struct {
-    list: []Window,
+// VERIFY(rule 4.1): extern structs cannot contain Zig slices.
+pub const WindowsList = struct {
+    // VERIFY: SDL_GetWindows returns an array of pointers; a slice of the
+    // opaque Window type itself is not a valid element type.
+    list: []*Window,
 
     pub fn free(self: WindowsList) void {
-        Mem.free(self.list.ptr);
+        Mem.free(@ptrCast(self.list.ptr));
     }
 };
 
@@ -3786,19 +3927,21 @@ pub const FullscreenMode = extern struct {
 
 pub const WindowICCProfile = opaque {};
 
-pub const DisplayModeList = extern struct {
+// VERIFY(rule 4.1): extern structs cannot contain Zig slices.
+pub const DisplayModeList = struct {
     modes: []*DisplayMode,
 
     pub fn free(self: DisplayModeList) void {
-        Mem.free(self.modes.ptr);
+        Mem.free(@ptrCast(self.modes.ptr));
     }
 };
 
-pub const DisplayList = extern struct {
+// VERIFY(rule 4.1): extern structs cannot contain Zig slices.
+pub const DisplayList = struct {
     ids: []DisplayID,
 
     pub fn free(self: DisplayList) void {
-        Mem.free(self.ids.ptr);
+        Mem.free(@ptrCast(self.ids.ptr));
     }
 };
 
@@ -3844,7 +3987,9 @@ pub const IArea = extern struct {
     }
     pub const ENTIRE_AREA = IArea{ .rect_ptr = null };
 
-    inline fn to_c(self: *IArea) ?*C.SDL_Rect {
+    // VERIFY(rule 4.4): the helpers take IArea by value, so this must accept a
+    // const pointer.
+    inline fn to_c(self: *const IArea) ?*C.SDL_Rect {
         return @ptrCast(@alignCast(self.rect_ptr));
     }
 };
@@ -3889,7 +4034,7 @@ pub const ColorPalette = opaque {
         const c = self.to_c_ptr();
         const ptr: ?[*]C.SDL_Color = c.colors;
         if (ptr) |good_ptr| {
-            return @as([*]const Color_RGBA_u8, @ptrCast(@alignCast(good_ptr)))[0..c.ncolors];
+            return @as([*]const Color_RGBA_u8, @ptrCast(@alignCast(good_ptr)))[0..@intCast(c.ncolors)];
         }
         return &.{};
     }
@@ -3917,9 +4062,12 @@ pub const Colorspace = enum(C.SDL_Colorspace) {
     BT709_FULL = C.SDL_COLORSPACE_BT709_FULL,
     BT2020_LIMITED = C.SDL_COLORSPACE_BT2020_LIMITED,
     BT2020_FULL = C.SDL_COLORSPACE_BT2020_FULL,
-    RGB_DEFAULT = C.SDL_COLORSPACE_RGB_DEFAULT,
-    YUV_DEFAULT = C.SDL_COLORSPACE_YUV_DEFAULT,
     _,
+
+    // VERIFY: SDL_COLORSPACE_RGB_DEFAULT and SDL_COLORSPACE_YUV_DEFAULT are
+    // aliases of existing enum values, so they cannot be separate tags.
+    pub const RGB_DEFAULT: Colorspace = .SRGB;
+    pub const YUV_DEFAULT: Colorspace = .BT601_LIMITED;
 
     pub const to_c = c_enum_conversions(Colorspace, C.SDL_Colorspace).to_c;
     pub const from_c = c_enum_conversions(Colorspace, C.SDL_Colorspace).from_c;
@@ -3935,7 +4083,9 @@ pub const Colorspace = enum(C.SDL_Colorspace) {
         return ColorRange.from_c(C.SDL_COLORSPACERANGE(self.to_c()));
     }
     pub fn get_chroma(self: Colorspace) ChromaLocation {
-        return ChromaLocation.from_c(C.SDL_COLORSPACERANGE(self.to_c()));
+        // VERIFY: this used SDL_COLORSPACERANGE instead of
+        // SDL_COLORSPACECHROMA.
+        return ChromaLocation.from_c(C.SDL_COLORSPACECHROMA(self.to_c()));
     }
     pub fn get_primaries(self: Colorspace) ColorPrimaries {
         return ColorPrimaries.from_c(C.SDL_COLORSPACEPRIMARIES(self.to_c()));
@@ -3992,8 +4142,10 @@ pub const LogicalPresentationMode = enum(C.SDL_RendererLogicalPresentation) {
     OVERSCAN = C.SDL_LOGICAL_PRESENTATION_OVERSCAN,
     INTEGER_SCALE = C.SDL_LOGICAL_PRESENTATION_INTEGER_SCALE,
 
-    pub const to_c = c_enum_conversions(AppResult, C.SDL_RendererLogicalPresentation).to_c;
-    pub const from_c = c_enum_conversions(AppResult, C.SDL_RendererLogicalPresentation).from_c;
+    // VERIFY: these conversions were instantiated with AppResult instead of
+    // LogicalPresentationMode.
+    pub const to_c = c_enum_conversions(LogicalPresentationMode, C.SDL_RendererLogicalPresentation).to_c;
+    pub const from_c = c_enum_conversions(LogicalPresentationMode, C.SDL_RendererLogicalPresentation).from_c;
 };
 
 pub const LogicalPresentation = extern struct {
@@ -4019,10 +4171,11 @@ pub const ScaleMode = enum(c_int) {
     NEAREST = C.SDL_SCALEMODE_NEAREST,
     LINEAR = C.SDL_SCALEMODE_LINEAR,
 
-    inline fn to_c(self: ScaleMode) c_uint {
+    // VERIFY: the wrapper enum is backed by c_int, matching SDL_ScaleMode.
+    inline fn to_c(self: ScaleMode) c_int {
         return @backingInt(self);
     }
-    inline fn from_c(val: c_uint) ScaleMode {
+    inline fn from_c(val: c_int) ScaleMode {
         return @fromBackingInt(@intCast(val));
     }
 };
@@ -4186,12 +4339,12 @@ pub const AudioDeviceID = extern struct {
     pub fn get_all_playback_devices() Error!AudioDeviceIDList {
         var len: c_int = 0;
         const ptr = try ptr_cast_or_null_err([*]AudioDeviceID, C.SDL_GetAudioPlaybackDevices(&len));
-        return AudioDeviceIDList{ .list = ptr[0..len] };
+        return AudioDeviceIDList{ .list = ptr[0..@intCast(len)] };
     }
     pub fn get_all_recording_devices() Error!AudioDeviceIDList {
         var len: c_int = 0;
         const ptr = try ptr_cast_or_null_err([*]AudioDeviceID, C.SDL_GetAudioRecordingDevices(&len));
-        return AudioDeviceIDList{ .list = ptr[0..len] };
+        return AudioDeviceIDList{ .list = ptr[0..@intCast(len)] };
     }
     pub fn get_name(self: AudioDeviceID) Error![*:0]const u8 {
         return ptr_cast_or_null_err([*:0]const u8, C.SDL_GetAudioDeviceName(self.id));
@@ -4201,11 +4354,13 @@ pub const AudioDeviceID = extern struct {
         try ok_or_fail_err(C.SDL_GetAudioDeviceFormat(self.id, @ptrCast(@alignCast(&fmt.spec)), &fmt.sample_frames_len));
         return fmt;
     }
-    pub fn get_channel_map(self: AudioDeviceID) Error!AudioDeviceFormat {
+    pub fn get_channel_map(self: AudioDeviceID) Error!AudioChannelMap {
         var len: c_int = 0;
-        const ptr = ptr_cast_or_null_err([*]c_int, C.SDL_GetAudioDeviceChannelMap(self.id, &len));
+        // VERIFY: this was declared as returning AudioDeviceFormat while
+        // constructing an AudioChannelMap.
+        const ptr = try ptr_cast_or_null_err([*]c_int, C.SDL_GetAudioDeviceChannelMap(self.id, &len));
         return AudioChannelMap{
-            .map = ptr[0..len],
+            .map = ptr[0..@intCast(len)],
         };
     }
     pub fn open_device(self: AudioDeviceID, spec_request: AudioSpecRequest) Error!AudioDeviceID {
@@ -4245,10 +4400,12 @@ pub const AudioDeviceID = extern struct {
         return ok_or_fail_err(C.SDL_BindAudioStreams(self.id, @ptrCast(@alignCast(audio_streams.ptr)), @intCast(audio_streams.len)));
     }
     pub fn open_new_audio_stream(self: AudioDeviceID, spec: AudioSpec, callback: ?*AudioStreamCallback, userdata: ?*anyopaque) Error!*AudioStream {
-        return ptr_cast_or_fail_err(*AudioStream, C.SDL_OpenAudioDeviceStream(self.id, spec.to_c(), @ptrCast(@alignCast(callback)), userdata));
+        // VERIFY: the C function takes a const AudioSpec pointer.
+        return ptr_cast_or_fail_err(*AudioStream, C.SDL_OpenAudioDeviceStream(self.id, @ptrCast(@alignCast(&spec)), @ptrCast(@alignCast(callback)), userdata));
     }
     pub fn set_postmix_callback(self: AudioDeviceID, postmix_callback: *const AudioPostmixCallback, userdata: ?*anyopaque) Error!void {
-        return ok_or_fail_err(C.SDL_SetAudioPostmixCallback(self.id, postmix_callback, userdata));
+        // VERIFY(rule 4.3): function-pointer ABI cast.
+        return ok_or_fail_err(C.SDL_SetAudioPostmixCallback(self.id, @ptrCast(postmix_callback), userdata));
     }
 };
 
@@ -4271,19 +4428,21 @@ pub const AudioDeviceFormat = extern struct {
     sample_frames_len: c_int,
 };
 
-pub const AudioChannelMap = extern struct {
+// VERIFY(rule 4.1): extern structs cannot contain Zig slices.
+pub const AudioChannelMap = struct {
     map: []c_int,
 
     pub fn free(self: *AudioChannelMap) void {
-        Mem.free(self.map.ptr);
+        Mem.free(@ptrCast(self.map.ptr));
     }
 };
 
-pub const AudioDeviceIDList = extern struct {
+// VERIFY(rule 4.1): extern structs cannot contain Zig slices.
+pub const AudioDeviceIDList = struct {
     list: []AudioDeviceID,
 
     pub fn free(self: AudioDeviceIDList) void {
-        Mem.free(self.list.ptr);
+        Mem.free(@ptrCast(self.list.ptr));
     }
 };
 
@@ -4329,12 +4488,12 @@ pub const AudioStream = opaque {
     pub fn get_input_channel_map(self: *AudioStream) Error!AudioChannelMap {
         var len: c_int = 0;
         const ptr = try ptr_cast_or_null_err([*]c_int, C.SDL_GetAudioStreamInputChannelMap(self.to_c(), &len));
-        return AudioChannelMap{ .map = ptr[0..len] };
+        return AudioChannelMap{ .map = ptr[0..@intCast(len)] };
     }
     pub fn get_output_channel_map(self: *AudioStream) Error!AudioChannelMap {
         var len: c_int = 0;
         const ptr = try ptr_cast_or_null_err([*]c_int, C.SDL_GetAudioStreamOutputChannelMap(self.to_c(), &len));
-        return AudioChannelMap{ .map = ptr[0..len] };
+        return AudioChannelMap{ .map = ptr[0..@intCast(len)] };
     }
     pub fn set_input_channel_map(self: *AudioStream, channel_map: AudioChannelMap) Error!void {
         return ok_or_fail_err(C.SDL_SetAudioStreamInputChannelMap(self.to_c(), channel_map.map.ptr, @intCast(channel_map.map.len)));
@@ -4346,7 +4505,10 @@ pub const AudioStream = opaque {
         return ok_or_fail_err(C.SDL_PutAudioStreamData(self.to_c(), data.ptr, @intCast(data.len)));
     }
     pub fn take_out_audio_data(self: *AudioStream, dst_buffer: []u8) Error!void {
-        return greater_than_or_equal_to_zero_or_fail_err(C.SDL_PutAudioStreamData(self.to_c(), dst_buffer.ptr, @intCast(dst_buffer.len)));
+        // VERIFY: this called SDL_PutAudioStreamData instead of
+        // SDL_GetAudioStreamData, writing from the destination buffer back into
+        // the stream.
+        _ = try greater_than_or_equal_to_zero_or_fail_err(C.SDL_GetAudioStreamData(self.to_c(), dst_buffer.ptr, @intCast(dst_buffer.len)));
     }
     pub fn get_bytes_available_to_take_out(self: *AudioStream) Error!c_int {
         return greater_than_or_equal_to_zero_or_fail_err(C.SDL_GetAudioStreamAvailable(self.to_c()));
@@ -4486,7 +4648,7 @@ pub const GamepadButton = enum(u8) {
     pub const from_c = c_enum_conversions(GamepadButton, u8).from_c;
 
     pub fn from_string(str: [*:0]const u8) GamepadButton {
-        return GamepadButton.from_c(C.SDL_GetGamepadButtonFromString(str));
+        return GamepadButton.from_c(@intCast(C.SDL_GetGamepadButtonFromString(str)));
     }
     pub fn to_string(self: GamepadButton) Error![*:0]const u8 {
         return ptr_cast_or_null_err([*:0]const u8, C.SDL_GetGamepadStringForButton(self.to_c()));
@@ -4522,7 +4684,7 @@ pub const GamepadAxis = enum(u8) {
     pub const from_c = c_enum_conversions(GamepadAxis, u8).from_c;
 
     pub fn from_string(str: [*:0]const u8) GamepadAxis {
-        return GamepadAxis.from_c(C.SDL_GetGamepadAxisFromString(str));
+        return GamepadAxis.from_c(@intCast(C.SDL_GetGamepadAxisFromString(str)));
     }
     pub fn to_string(self: GamepadAxis) Error![*:0]const u8 {
         return ptr_cast_or_null_err([*:0]const u8, C.SDL_GetGamepadStringForAxis(self.to_c()));
@@ -4558,7 +4720,7 @@ pub const Storage = opaque {
     pub const to_c_ptr = c_opaque_conversions(Storage, C.SDL_Storage).to_c_ptr;
     pub const from_c_ptr = c_opaque_conversions(Storage, C.SDL_Storage).from_c_ptr;
     pub fn open_app_readonly_storage_folder(override: [:0]const u8, properties: PropertiesID) Error!*Storage {
-        return ptr_cast_or_fail_err(*Storage, C.SDL_OpenTitleStorage(override.ptr, properties));
+        return ptr_cast_or_fail_err(*Storage, C.SDL_OpenTitleStorage(override.ptr, properties.id));
     }
     pub fn open_user_storage_folder(org_name: [:0]const u8, app_name: [:0]const u8, properties: PropertiesID) Error!*Storage {
         return ptr_cast_or_fail_err(*Storage, C.SDL_OpenUserStorage(org_name.ptr, app_name.ptr, properties.id));
@@ -4595,25 +4757,26 @@ pub const Storage = opaque {
     pub fn delete_file_or_empty_directory(self: *Storage, sub_path: [:0]const u8) Error!void {
         try ok_or_fail_err(C.SDL_RemoveStoragePath(self.to_c_ptr(), sub_path.ptr));
     }
-    pub fn rename_file_or_directory(self: Storage, old_sub_path: [:0]const u8, new_sub_path: [:0]const u8) Error!void {
+    // VERIFY(rule 5): Storage is opaque and cannot be passed by value.
+    pub fn rename_file_or_directory(self: *Storage, old_sub_path: [:0]const u8, new_sub_path: [:0]const u8) Error!void {
         try ok_or_fail_err(C.SDL_RenameStoragePath(self.to_c_ptr(), old_sub_path.ptr, new_sub_path.ptr));
     }
-    pub fn copy_file(self: Storage, old_sub_path: [:0]const u8, new_sub_path: [:0]const u8) Error!void {
+    pub fn copy_file(self: *Storage, old_sub_path: [:0]const u8, new_sub_path: [:0]const u8) Error!void {
         try ok_or_fail_err(C.SDL_CopyStorageFile(self.to_c_ptr(), old_sub_path.ptr, new_sub_path.ptr));
     }
-    pub fn get_path_info(self: Storage, sub_path: [:0]const u8) Error!PathInfo {
+    pub fn get_path_info(self: *Storage, sub_path: [:0]const u8) Error!PathInfo {
         var info = PathInfo{};
         try ok_or_null_err(C.SDL_GetStoragePathInfo(self.to_c_ptr(), sub_path.ptr, @ptrCast(@alignCast(&info))));
         return info;
     }
     pub fn get_remaining_storage_space(self: *Storage) u64 {
-        return @intCast(C.SDL_GetStorageSpaceRemaining(self));
+        return @intCast(C.SDL_GetStorageSpaceRemaining(self.to_c_ptr()));
     }
-    pub fn get_directory_glob(self: Storage, sub_path: [:0]const u8, pattern: [:0]const u8, case_insensitive: bool) Error!DirectoryGlob {
+    pub fn get_directory_glob(self: *Storage, sub_path: [:0]const u8, pattern: [:0]const u8, case_insensitive: bool) Error!DirectoryGlob {
         var len: c_int = 0;
         const ptr = try ptr_cast_or_null_err([*]const [*:0]const u8, C.SDL_GlobStorageDirectory(self.to_c_ptr(), sub_path.ptr, pattern.ptr, @intCast(@intFromBool(case_insensitive)), &len));
         return DirectoryGlob{
-            .strings = ptr[0..len],
+            .strings = ptr[0..@intCast(len)],
         };
     }
 };
@@ -4647,17 +4810,18 @@ pub const PathType = enum(C.SDL_PathType) {
     pub const from_c = c_enum_conversions(PathType, C.SDL_PathType).from_c;
 };
 
-pub const DirectoryGlob = extern struct {
+// VERIFY(rule 4.1): extern structs cannot contain Zig slices.
+pub const DirectoryGlob = struct {
     strings: []const [*:0]const u8,
 
     pub fn get_string(self: DirectoryGlob, index: usize) []const u8 {
         assert(index < self.strings.len);
-        return Root.Utils.make_const_slice_from_sentinel_ptr(u8, 0, self.strings[index]);
+        // VERIFY: the referenced Utils helper no longer exists.
+        return std.mem.span(self.strings[index]);
     }
 
     pub fn free(self: DirectoryGlob) void {
-        Mem.free(self.strings.ptr);
-        self.strings = &.{};
+        Mem.free(@ptrCast(@constCast(self.strings.ptr)));
     }
 };
 
@@ -4750,7 +4914,7 @@ pub const Event = extern union {
     pub const from_c = c_non_opaque_conversions(Event, C.SDL_Event).from_c;
 
     pub fn convert_coords_to_render_coords(self: *Event, renderer: *Renderer) Error!void {
-        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), self.to_c()));
+        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), self.to_c_ptr()));
     }
     //TODO
     // pub extern fn SDL_PumpEvents() void;
@@ -4921,7 +5085,9 @@ pub const MouseMotionEvent = extern struct {
     pub const from_c = c_non_opaque_conversions(MouseMotionEvent, C.SDL_MouseMotionEvent).from_c;
 
     pub fn convert_coords_to_render_coords(self: *MouseMotionEvent, renderer: *Renderer) Error!void {
-        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), self.to_c_event()));
+        // VERIFY: each event struct shares the SDL_Event header layout, so its
+        // address can be passed as the containing event.
+        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), @ptrCast(@alignCast(self))));
     }
 };
 
@@ -4943,7 +5109,9 @@ pub const MouseButtonEvent = extern struct {
     pub const from_c = c_non_opaque_conversions(MouseButtonEvent, C.SDL_MouseButtonEvent).from_c;
 
     pub fn convert_coords_to_render_coords(self: *MouseButtonEvent, renderer: *Renderer) Error!void {
-        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), self.to_c_event()));
+        // VERIFY: each event struct shares the SDL_Event header layout, so its
+        // address can be passed as the containing event.
+        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), @ptrCast(@alignCast(self))));
     }
 };
 
@@ -4988,7 +5156,9 @@ pub const MouseWheelEvent = extern struct {
     pub const from_c = c_non_opaque_conversions(MouseWheelEvent, C.SDL_MouseWheelEvent).from_c;
 
     pub fn convert_coords_to_render_coords(self: *MouseWheelEvent, renderer: *Renderer) Error!void {
-        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), self.to_c_event()));
+        // VERIFY: each event struct shares the SDL_Event header layout, so its
+        // address can be passed as the containing event.
+        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), @ptrCast(@alignCast(self))));
     }
 };
 
@@ -5027,7 +5197,9 @@ pub const JoyBallEvent = extern struct {
     pub const from_c = c_non_opaque_conversions(JoyBallEvent, C.SDL_JoyBallEvent).from_c;
 
     pub fn convert_coords_to_render_coords(self: *JoyBallEvent, renderer: *Renderer) Error!void {
-        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), self.to_c_event()));
+        // VERIFY: each event struct shares the SDL_Event header layout, so its
+        // address can be passed as the containing event.
+        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), @ptrCast(@alignCast(self))));
     }
 };
 
@@ -5151,7 +5323,9 @@ pub const GamepadTouchpadEvent = extern struct {
     pub const from_c = c_non_opaque_conversions(GamepadTouchpadEvent, C.SDL_GamepadTouchpadEvent).from_c;
 
     pub fn convert_coords_to_render_coords(self: *GamepadTouchpadEvent, renderer: *Renderer) Error!void {
-        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), self.to_c_event()));
+        // VERIFY: each event struct shares the SDL_Event header layout, so its
+        // address can be passed as the containing event.
+        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), @ptrCast(@alignCast(self))));
     }
 };
 
@@ -5227,7 +5401,9 @@ pub const TouchFingerEvent = extern struct {
     pub const from_c = c_non_opaque_conversions(TouchFingerEvent, C.SDL_TouchFingerEvent).from_c;
 
     pub fn convert_coords_to_render_coords(self: *TouchFingerEvent, renderer: *Renderer) Error!void {
-        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), self.to_c_event()));
+        // VERIFY: each event struct shares the SDL_Event header layout, so its
+        // address can be passed as the containing event.
+        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), @ptrCast(@alignCast(self))));
     }
 };
 
@@ -5259,7 +5435,9 @@ pub const PenMotionEvent = extern struct {
     pub const from_c = c_non_opaque_conversions(PenMotionEvent, C.SDL_PenMotionEvent).from_c;
 
     pub fn convert_coords_to_render_coords(self: *PenMotionEvent, renderer: *Renderer) Error!void {
-        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), self.to_c_event()));
+        // VERIFY: each event struct shares the SDL_Event header layout, so its
+        // address can be passed as the containing event.
+        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), @ptrCast(@alignCast(self))));
     }
 };
 
@@ -5280,7 +5458,9 @@ pub const PenTouchEvent = extern struct {
     pub const from_c = c_non_opaque_conversions(PenTouchEvent, C.SDL_PenTouchEvent).from_c;
 
     pub fn convert_coords_to_render_coords(self: *PenTouchEvent, renderer: *Renderer) Error!void {
-        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), self.to_c_event()));
+        // VERIFY: each event struct shares the SDL_Event header layout, so its
+        // address can be passed as the containing event.
+        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), @ptrCast(@alignCast(self))));
     }
 };
 
@@ -5301,7 +5481,9 @@ pub const PenButtonEvent = extern struct {
     pub const from_c = c_non_opaque_conversions(PenButtonEvent, C.SDL_PenButtonEvent).from_c;
 
     pub fn convert_coords_to_render_coords(self: *PenButtonEvent, renderer: *Renderer) Error!void {
-        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), self.to_c_event()));
+        // VERIFY: each event struct shares the SDL_Event header layout, so its
+        // address can be passed as the containing event.
+        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), @ptrCast(@alignCast(self))));
     }
 };
 
@@ -5322,7 +5504,9 @@ pub const PenAxisEvent = extern struct {
     pub const from_c = c_non_opaque_conversions(PenAxisEvent, C.SDL_PenAxisEvent).from_c;
 
     pub fn convert_coords_to_render_coords(self: *PenAxisEvent, renderer: *Renderer) Error!void {
-        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), self.to_c_event()));
+        // VERIFY: each event struct shares the SDL_Event header layout, so its
+        // address can be passed as the containing event.
+        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), @ptrCast(@alignCast(self))));
     }
 };
 
@@ -5341,7 +5525,9 @@ pub const DropEvent = extern struct {
     pub const from_c = c_non_opaque_conversions(DropEvent, C.SDL_DropEvent).from_c;
 
     pub fn convert_coords_to_render_coords(self: *DropEvent, renderer: *Renderer) Error!void {
-        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), self.to_c_event()));
+        // VERIFY: each event struct shares the SDL_Event header layout, so its
+        // address can be passed as the containing event.
+        return ok_or_fail_err(C.SDL_ConvertEventToRenderCoordinates(renderer.to_c_ptr(), @ptrCast(@alignCast(self))));
     }
 };
 
@@ -5363,7 +5549,9 @@ pub const SensorEvent = extern struct {
     type: EventType = .NONE,
     reserved: u32 = 0,
     timestamp: u64 = 0,
-    sensor_id: bool = false,
+    // VERIFY(rule 4.1): the C field is SDL_SensorID (Uint32), not a bool; the
+    // bool shifted every following field.
+    sensor_id: SensorID = .{},
     data: [6]f32 = @splat(0),
     sensor_timestamp: u64 = 0,
 
@@ -5540,7 +5728,7 @@ pub const JoystickID = extern struct {
         return HID_ProductCode{ .code = try nonzero_or_null_err(C.SDL_GetGamepadProductForID(self.id)) };
     }
     pub fn get_product_version(self: JoystickID) Error!HID_ProductVersion {
-        return HID_ProductVersion{ .code = try nonzero_or_null_err(C.SDL_GetGamepadProductVersionForID(self.id)) };
+        return HID_ProductVersion{ .ver = try nonzero_or_null_err(C.SDL_GetGamepadProductVersionForID(self.id)) };
     }
     pub fn get_gamepad_type(self: JoystickID) Error!GamepadType {
         return GamepadType.from_c(C.SDL_GetGamepadTypeForID(self.id));
@@ -5603,7 +5791,9 @@ pub const Gamepad = opaque {
         return PropertiesID.new(try nonzero_or_null_err(C.SDL_GetGamepadProperties(self.to_c_ptr())));
     }
     pub fn get_id(self: *Gamepad) Error!JoystickID {
-        return JoystickID.new_err(C.SDL_GetGamepadProperties(self.to_c_ptr()));
+        // VERIFY: this called SDL_GetGamepadProperties instead of
+        // SDL_GetGamepadID.
+        return JoystickID.new_err(C.SDL_GetGamepadID(self.to_c_ptr()));
     }
     pub fn get_name(self: *Gamepad) Error![*:0]const u8 {
         return ptr_cast_or_null_err([*:0]const u8, C.SDL_GetGamepadName(self.to_c_ptr()));
@@ -5656,12 +5846,12 @@ pub const Gamepad = opaque {
         return C.SDL_GamepadConnected(self.to_c_ptr());
     }
     pub fn get_joystick_api(self: *Gamepad) Error!*Joystick {
-        return ptr_cast_or_null_err(*Joystick, C.SDL_GetGamepadJoystick(self.to_c()));
+        return ptr_cast_or_null_err(*Joystick, C.SDL_GetGamepadJoystick(self.to_c_ptr()));
     }
     pub fn get_bindings(self: *Gamepad) Error!GamepadBindingList {
         var len: c_int = 0;
         const ptr = try ptr_cast_or_null_err([*]*GamepadBinding, C.SDL_GetGamepadBindings(self.to_c_ptr(), &len));
-        GamepadBindingList{ .list = ptr[0..len] };
+        return GamepadBindingList{ .list = ptr[0..@intCast(len)] };
     }
     pub fn has_axis(self: *Gamepad, axis: GamepadAxis) bool {
         return C.SDL_GamepadHasAxis(self.to_c_ptr(), axis.to_c());
@@ -5684,7 +5874,9 @@ pub const Gamepad = opaque {
     pub fn get_touchpad_max_fingers(self: *Gamepad, touchpad: c_int) c_int {
         return C.SDL_GetNumGamepadTouchpadFingers(self.to_c_ptr(), touchpad);
     }
-    pub fn get_touchpad_finger_state(self: *Gamepad, touchpad: c_int, finger: c_int) FingerState {
+    // VERIFY: the body used `try` but the function was not declared as an error
+    // union.
+    pub fn get_touchpad_finger_state(self: *Gamepad, touchpad: c_int, finger: c_int) Error!FingerState {
         var state: FingerState = undefined;
         try ok_or_null_err(C.SDL_GetGamepadTouchpadFinger(self.to_c_ptr(), touchpad, finger, @ptrCast(@alignCast(&state.state)), &state.position.x, &state.position.y, &state.pressure));
         return state;
@@ -5868,17 +6060,20 @@ pub const HID_InitHandle = extern struct {
 };
 
 pub const HID_DeviceChangeTracker = extern struct {
-    counter: u32 = 0,
+    // VERIFY: the methods referenced a non-existent `prev_count` field and then
+    // compared the new count against a separate `counter` field, so changes
+    // were never detected correctly.
+    prev_count: u32 = 0,
     changed_this_frame: bool = false,
 
     pub inline fn new() HID_DeviceChangeTracker {
-        return HID_DeviceChangeTracker{ .counter = 0, .changed_this_frame = false };
+        return HID_DeviceChangeTracker{ .prev_count = 0, .changed_this_frame = false };
     }
 
     pub inline fn check_for_changes(self: *HID_DeviceChangeTracker) void {
         const old_count = self.prev_count;
         self.prev_count = C.SDL_hid_device_change_count();
-        self.changed_this_frame = self.changed_this_frame or (old_count != self.counter);
+        self.changed_this_frame = self.changed_this_frame or (old_count != self.prev_count);
     }
     pub inline fn start_new_frame(self: *HID_DeviceChangeTracker) void {
         self.changed_this_frame = false;
@@ -5886,7 +6081,7 @@ pub const HID_DeviceChangeTracker = extern struct {
     pub inline fn start_new_frame_and_check_for_changes(self: *HID_DeviceChangeTracker) void {
         const old_count = self.prev_count;
         self.prev_count = C.SDL_hid_device_change_count();
-        self.changed_this_frame = old_count != self.counter;
+        self.changed_this_frame = old_count != self.prev_count;
     }
 };
 
@@ -5972,7 +6167,9 @@ pub const Finger = extern struct {
     pub const from_c = c_non_opaque_conversions(Finger, C.SDL_Finger).from_c;
 };
 
-pub const FingerState = extern struct {
+// VERIFY(rule 4.1): KeyButtonState is a u1 enum, which is not extern
+// compatible; this is a helper type rather than a C ABI struct.
+pub const FingerState = struct {
     state: KeyButtonState,
     position: Vec_f32,
     pressure: f32,
@@ -6015,18 +6212,22 @@ pub const AxisPosition = extern struct {
     val: i16,
 
     pub fn to_percent(self: AxisPosition) f32 {
-        return @min(-1.0, @max(1.0, @as(f32, @floatFromInt(self.val)) / 32767.0));
+        // VERIFY: the clamp bounds were reversed, making the result always -1.0.
+        return @max(-1.0, @min(1.0, @as(f32, @floatFromInt(self.val)) / 32767.0));
     }
     pub fn from_percent(percent: f32) AxisPosition {
-        return @intFromFloat(@min(-32767.0, @max(32767.0, percent * 32767.0)));
+        // VERIFY: the clamp bounds were reversed, and the integer result was
+        // returned directly instead of being stored in AxisPosition.val.
+        return AxisPosition{ .val = @intFromFloat(@max(-32767.0, @min(32767.0, percent * 32767.0))) };
     }
 };
 
-pub const GamepadBindingList = extern struct {
+// VERIFY(rule 4.1): extern structs cannot contain Zig slices.
+pub const GamepadBindingList = struct {
     list: []*GamepadBinding,
 
     pub fn free(self: GamepadBindingList) void {
-        Mem.free(self.list.ptr);
+        Mem.free(@ptrCast(self.list.ptr));
     }
 };
 
@@ -6174,7 +6375,7 @@ pub const GamepadsList = struct {
     list: []JoystickID,
 
     pub fn free(self: GamepadsList) void {
-        Mem.free(self.list.ptr);
+        Mem.free(@ptrCast(self.list.ptr));
     }
 };
 
@@ -6206,8 +6407,9 @@ pub const CameraID = extern struct {
 pub const TouchID = extern struct {
     id: u64 = 0,
 
-    pub const VIRTUAL_FROM_MOUSE = MouseID{ .id = C.SDL_MOUSE_TOUCHID };
-    pub const VIRTUAL_FROM_PEN = MouseID{ .id = C.SDL_PEN_TOUCHID };
+    // VERIFY: these were MouseIDs even though they are TouchID constants.
+    pub const VIRTUAL_FROM_MOUSE = TouchID{ .id = C.SDL_MOUSE_TOUCHID };
+    pub const VIRTUAL_FROM_PEN = TouchID{ .id = C.SDL_PEN_TOUCHID };
     //TODO
     // pub extern fn SDL_GetTouchDevices(count: [*c]c_int) [*c]SDL_TouchID;
     // pub extern fn SDL_GetTouchDeviceName(touchID: SDL_TouchID) [*c]const u8;
@@ -6439,6 +6641,8 @@ pub const Scancode = enum(C.SDL_Scancode) {
     G = C.SDL_SCANCODE_G,
     H = C.SDL_SCANCODE_H,
     I = C.SDL_SCANCODE_I,
+    // VERIFY: the J scancode was omitted.
+    J = C.SDL_SCANCODE_J,
     K = C.SDL_SCANCODE_K,
     L = C.SDL_SCANCODE_L,
     M = C.SDL_SCANCODE_M,
@@ -7107,7 +7311,9 @@ pub const GPU_Device = opaque {
         return C.SDL_WindowSupportsGPUSwapchainComposition(self.to_c_ptr(), window.to_c_ptr(), composition.to_c());
     }
     pub fn window_supports_present_mode(self: *GPU_Device, window: *Window, mode: GPU_PresentMode) bool {
-        return C.SDL_WindowSupportsGPUSwapchainComposition(self.to_c_ptr(), window.to_c_ptr(), mode.to_c());
+        // VERIFY: this called SDL_WindowSupportsGPUSwapchainComposition with a
+        // present-mode argument.
+        return C.SDL_WindowSupportsGPUPresentMode(self.to_c_ptr(), window.to_c_ptr(), mode.to_c());
     }
     pub fn claim_window(self: *GPU_Device, window: *Window) Error!void {
         return ok_or_fail_err(C.SDL_ClaimWindowForGPUDevice(self.to_c_ptr(), window.to_c_ptr()));
@@ -7143,7 +7349,8 @@ pub const GPU_Device = opaque {
         return C.SDL_GPUTextureSupportsFormat(self.to_c_ptr(), tex_format.to_c(), tex_type.to_c(), tex_usage.raw);
     }
     pub fn texture_supports_sample_count(self: *GPU_Device, tex_format: GPU_TextureFormat, sample_count: GPU_SampleCount) bool {
-        return C.SDL_GPUTextureSupportsFormat(self.to_c_ptr(), tex_format.to_c(), sample_count.to_c());
+        // VERIFY: this called the format-support query with a sample count.
+        return C.SDL_GPUTextureSupportsSampleCount(self.to_c_ptr(), tex_format.to_c(), sample_count.to_c());
     }
 
     pub const CreateProps = struct {
@@ -7261,7 +7468,7 @@ pub const GPU_ComputePipelineCreateInfo = extern struct {
     thread_count_x: u32 = 0,
     thread_count_y: u32 = 0,
     thread_count_z: u32 = 0,
-    props: PropertiesID = 0,
+    props: PropertiesID = .NULL,
 
     pub const to_c_ptr = c_non_opaque_conversions(GPU_ComputePipelineCreateInfo, C.SDL_GPUComputePipelineCreateInfo).to_c_ptr;
     pub const from_c_ptr = c_non_opaque_conversions(GPU_ComputePipelineCreateInfo, C.SDL_GPUComputePipelineCreateInfo).from_c_ptr;
@@ -7670,11 +7877,12 @@ pub const GPU_Viewport = extern struct {
     max_depth: f32 = 0,
 
     pub fn from_rect(rect: Rect_f32, min_depth: f32, max_depth: f32) GPU_Viewport {
+        // VERIFY: Rect2 exposes pos/size, not x/y/w/h fields.
         return GPU_Viewport{
-            .x = rect.x,
-            .y = rect.y,
-            .w = rect.w,
-            .h = rect.h,
+            .x = rect.pos.x,
+            .y = rect.pos.y,
+            .w = rect.size.x,
+            .h = rect.size.y,
             .min_depth = min_depth,
             .max_depth = max_depth,
         };
@@ -7948,6 +8156,13 @@ pub const GPU_VertexElementFormat = enum(c_uint) {
     pub fn size(self: GPU_VertexElementFormat) usize {
         return switch (self) {
             .INVALID => 0,
+            // VERIFY: the two-byte formats were missing from this exhaustive
+            // switch.
+            .I8_x2,
+            .U8_x2,
+            .I8_x2_normalized,
+            .U8_x2_normalized,
+            => 2,
             .I32_x1,
             .U32_x1,
             .F32_x1,
@@ -8244,12 +8459,16 @@ pub const GPU_CommandBuffer = opaque {
     }
     pub fn aquire_swapchain_texture(self: *GPU_CommandBuffer, window: *Window) Error!GPU_SwapchainTexture {
         var tex: GPU_SwapchainTexture = undefined;
-        try ok_or_null_err(C.SDL_AcquireGPUSwapchainTexture(self.to_c_ptr(), window.to_c_ptr(), tex.texture.to_c_ptr(), &tex.w, &tex.h));
+        // VERIFY: the out-parameter needs the address of tex.texture, not a
+        // method call on the uninitialized optional pointer.
+        try ok_or_null_err(C.SDL_AcquireGPUSwapchainTexture(self.to_c_ptr(), window.to_c_ptr(), @ptrCast(&tex.texture), &tex.w, &tex.h));
         return tex;
     }
     pub fn wait_and_aquire_swapchain_texture(self: *GPU_CommandBuffer, window: *Window) Error!GPU_SwapchainTexture {
         var tex: GPU_SwapchainTexture = undefined;
-        try ok_or_null_err(C.SDL_AcquireGPUSwapchainTexture(self.to_c_ptr(), window.to_c_ptr(), @ptrCast(&tex.texture), &tex.w, &tex.h));
+        // VERIFY: this called the non-blocking acquire function instead of the
+        // wait-and-acquire entry point.
+        try ok_or_null_err(C.SDL_WaitAndAcquireGPUSwapchainTexture(self.to_c_ptr(), window.to_c_ptr(), @ptrCast(&tex.texture), &tex.w, &tex.h));
         return tex;
     }
     pub fn submit_commands(self: *GPU_CommandBuffer) Error!void {
@@ -8277,7 +8496,8 @@ pub const GPU_RenderPass = opaque {
         C.SDL_BindGPUGraphicsPipeline(self.to_c_ptr(), pipeline.to_c_ptr());
     }
     pub fn set_viewport(self: *GPU_RenderPass, viewport: GPU_Viewport) void {
-        C.SDL_SetGPUViewport(self.to_c_ptr(), viewport.to_c());
+        // VERIFY: SDL_SetGPUViewport takes a pointer, not a value.
+        C.SDL_SetGPUViewport(self.to_c_ptr(), @ptrCast(@alignCast(&viewport)));
     }
     pub fn clear_viewport(self: *GPU_RenderPass) void {
         C.SDL_SetGPUViewport(self.to_c_ptr(), null);
@@ -8289,7 +8509,9 @@ pub const GPU_RenderPass = opaque {
         C.SDL_SetGPUScissor(self.to_c_ptr(), null);
     }
     pub fn set_blend_constants(self: *GPU_RenderPass, blend_constants: Color_RGBA_f32) void {
-        C.SDL_SetGPUBlendConstants(self.to_c_ptr(), @bitCast(blend_constants));
+        // VERIFY: @bitCast rejects the Color wrapper; use the same explicit
+        // reinterpretation as the non-opaque conversion helpers.
+        C.SDL_SetGPUBlendConstants(self.to_c_ptr(), @as(*const C.SDL_FColor, @ptrCast(@alignCast(&blend_constants))).*);
     }
     pub fn set_stencil_reference_val(self: *GPU_RenderPass, ref_val: u8) void {
         C.SDL_SetGPUStencilReference(self.to_c_ptr(), ref_val);
@@ -8686,7 +8908,7 @@ pub const GPU_BufferUsageFlags = Root.Flags.SingleBitFlags(.TAGS_ARE_FLAG_VALUES
     COMPUTE_STORAGE_READ = C.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
     COMPUTE_STORAGE_WRITE = C.SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE,
 });
-pub const GPU_ShaderFormatFlags = Root.Flags.SingleBitFlags(.TAGS_ARE_FLAG_VALUES, enum(c_int) {
+pub const GPU_ShaderFormatFlags = Root.Flags.SingleBitFlags(.TAGS_ARE_FLAG_VALUES, enum(c_uint) {
     INVALID = C.SDL_GPU_SHADERFORMAT_INVALID,
     PRIVATE = C.SDL_GPU_SHADERFORMAT_PRIVATE,
     SPIRV = C.SDL_GPU_SHADERFORMAT_SPIRV,
@@ -8820,7 +9042,7 @@ pub const App = struct {
         return ok_or_fail_err(C.SDL_InitSubSystem(init_flags.raw));
     }
     pub fn quit_subsystems(init_flags: InitFlags) Error!void {
-        return ok_or_fail_err(C.SDL_QuitSubSystem(init_flags.raw));
+        C.SDL_QuitSubSystem(init_flags.raw);
     }
     pub fn init_state(subsystem_filter: InitFlags) InitFlags {
         return InitFlags.from_raw(C.SDL_WasInit(subsystem_filter.raw));
@@ -8859,16 +9081,16 @@ pub const App = struct {
         C.SDL_RemoveHintCallback(hint_name, callback, userdata);
     }
     pub fn sdl_main(arg_count: c_int, arg_list: ?[*:null]?[*:0]u8) c_int {
-        return C.SDL_main(arg_count, arg_list);
+        return C.SDL_main(arg_count, @ptrCast(@alignCast(arg_list)));
     }
     pub fn set_main_ready() void {
         C.SDL_SetMainReady();
     }
     pub fn run_app(arg_count: c_int, arg_list: ?[*:null]?[*:0]u8, main_func: *const AppMainFunc) c_int {
-        return C.SDL_RunApp(arg_count, @ptrCast(@alignCast(arg_list)), main_func, null);
+        return C.SDL_RunApp(arg_count, @ptrCast(@alignCast(arg_list)), @ptrCast(main_func), null);
     }
     pub fn run_app_with_callbacks(arg_count: c_int, arg_list: ?[*:null]?[*:0]u8, init_func: *const AppInitFunc, update_func: *const AppUpdateFunc, event_func: *const AppEventFunc, quit_func: *const AppQuitFunc) c_int {
-        return C.SDL_EnterAppMainCallbacks(arg_count, @ptrCast(@alignCast(arg_list)), Cast.addr_cast(init_func, C.SDL_AppInit_func), Cast.addr_cast(update_func, C.SDL_AppIterate_func), Cast.addr_cast(event_func, C.SDL_AppEvent_func), Cast.addr_cast(quit_func, C.SDL_AppQuit_func));
+        return C.SDL_EnterAppMainCallbacks(arg_count, @ptrCast(@alignCast(arg_list)), @ptrCast(init_func), @ptrCast(update_func), @ptrCast(event_func), @ptrCast(quit_func));
     }
     pub fn GDK_suspend_complete() void {
         C.SDL_GDKSuspendComplete();
@@ -8897,17 +9119,17 @@ pub const App = struct {
         return ptr_cast_or_null_err([*:0]const u8, C.SDL_GetAppMetadataProperty(prop_name.ptr));
     }
     pub fn set_assertion_handler(handler: *const AssertionHandler, userdata: ?*anyopaque) void {
-        C.SDL_SetAssertionHandler(handler, userdata);
+        C.SDL_SetAssertionHandler(@ptrCast(handler), userdata);
     }
     pub fn clear_assertion_handler() void {
         C.SDL_SetAssertionHandler(null, null);
     }
     pub fn get_default_assertion_handler() *const AssertionHandler {
-        C.SDL_GetDefaultAssertionHandler().?;
+        return @ptrCast(C.SDL_GetDefaultAssertionHandler().?);
     }
     pub fn get_assertion_handler_and_userdata() AssertionHandlerReturn {
         var handler: AssertionHandlerReturn = undefined;
-        handler.func = C.SDL_GetAssertionHandler(&handler.userdata).?;
+        handler.func = @ptrCast(C.SDL_GetAssertionHandler(&handler.userdata).?);
         return handler;
     }
     pub fn get_assertion_report() ?*const AssertData {
@@ -8982,7 +9204,7 @@ pub const PreferedLocaleList = struct {
     list: []*const Locale,
 
     pub fn free(self: PreferedLocaleList) void {
-        Mem.free(self.list.ptr);
+        Mem.free(@ptrCast(self.list.ptr));
     }
 };
 
@@ -9053,21 +9275,23 @@ pub const AssertionHandlerReturn = struct {
     userdata: ?*anyopaque,
 };
 
-pub const MessageBoxFlags = Flags(enum(C.SDL_MessageBoxFlags) {
+pub const MessageBoxFlags = Root.Flags.SimpleFlags(u32, enum(u32) {
     ERROR = C.SDL_MESSAGEBOX_ERROR,
     WARNING = C.SDL_MESSAGEBOX_WARNING,
     INFORMATION = C.SDL_MESSAGEBOX_INFORMATION,
     BUTTONS_LEFT_TO_RIGHT = C.SDL_MESSAGEBOX_BUTTONS_LEFT_TO_RIGHT,
     BUTTONS_RIGHT_TO_LEFT = C.SDL_MESSAGEBOX_BUTTONS_RIGHT_TO_LEFT,
-}, null);
+    _,
+});
 
-pub const MessageBoxButtonFlags = Flags(enum(C.SDL_MessageBoxButtonFlags) {
+pub const MessageBoxButtonFlags = Root.Flags.SimpleFlags(u32, enum(u32) {
     RETURN_KEY_DEFAULT = C.SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT,
     ESCAPE_KEY_DEFAULT = C.SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,
-}, null);
+    _,
+});
 
 pub const MessageBoxButtonData = extern struct {
-    flags: MessageBoxButtonFlags = .blank(),
+    flags: MessageBoxButtonFlags = .{},
     button_id: c_int = 0,
     text: ?[*:0]const u8 = null,
 };
@@ -9095,7 +9319,7 @@ pub const MessageBoxColorScheme = extern struct {
 };
 
 pub const MessageBoxData = extern struct {
-    flags: MessageBoxFlags = .blank(),
+    flags: MessageBoxFlags = .{},
     window: ?*Window = null,
     title: ?[*:0]const u8 = null,
     message: ?[*:0]const u8 = null,
@@ -9277,7 +9501,7 @@ pub const TimerID = extern struct {
 };
 
 pub const TimerCallback_MS = fn (userdata: ?*anyopaque, timer_id: u32, current_interval: u32) callconv(.c) u32;
-pub const TimerCallback_NS = fn (userdata: ?*anyopaque, timer_id: u32, current_interval: u32) callconv(.c) u32;
+pub const TimerCallback_NS = fn (userdata: ?*anyopaque, timer_id: u32, current_interval: u64) callconv(.c) u64;
 
 pub const Tray = opaque {
     pub const to_c_ptr = c_opaque_conversions(Tray, C.SDL_Tray).to_c_ptr;
@@ -9321,15 +9545,195 @@ pub const TrayEntry = opaque {
     // pub extern fn SDL_GetTrayEntryParent(entry: ?*SDL_TrayEntry) ?*SDL_TrayMenu;
 };
 
-pub const TrayEntryFlags = Flags(enum(u32) {
+pub const TrayEntryFlags = Root.Flags.SimpleFlags(u32, enum(u32) {
     BUTTON = C.SDL_TRAYENTRY_BUTTON,
     CHECKBOX = C.SDL_TRAYENTRY_CHECKBOX,
     SUBMENU = C.SDL_TRAYENTRY_SUBMENU,
     DISABLED = C.SDL_TRAYENTRY_DISABLED,
     CHECKED = C.SDL_TRAYENTRY_CHECKED,
-}, null);
+    _,
+});
 
 pub const TrayCallback = fn (userdata: ?*anyopaque, entry: ?*C.SDL_TrayEntry) callconv(.c) void;
+
+test "SDL3 -> wrapper APIs compile" {
+    _ = &IOStream.current_offset;
+    _ = &IOStream.read_from_stream_into_ptr;
+    _ = &IOStream.write_from_ptr_into_stream;
+    _ = &AsyncIO.get_size;
+    _ = &Filesystem.get_user_folder;
+    _ = &Thread.create_thread_with_begin_end;
+    _ = &Thread.create_thread_with_props_begin_end;
+    _ = &Thread.get_thread_id;
+    _ = &Renderer.create_renderer_with_properties;
+    _ = &Renderer.draw_many_rect_outlines;
+    _ = &Renderer.draw_many_rects_filled;
+    _ = &Renderer.draw_texture_rect_rotated;
+    _ = &Renderer.draw_texture_rect_affine;
+    _ = &Renderer.draw_texture_rect_nine_patch;
+    _ = &Renderer.draw_vertices_as_triangles_raw;
+    _ = &Renderer.draw_indexed_vertices_as_triangles_raw;
+    _ = &Surface.create_surface_from;
+    _ = &Surface.get_colorspace;
+    _ = &Surface.set_color_palette;
+    _ = &Surface.is_RLE_set;
+    _ = &Surface.has_color_key;
+    _ = &Surface.get_alpha_mod;
+    _ = &Surface.set_clip_rect;
+    _ = &Surface.get_clip_rect;
+    _ = &Surface.convert_to_format_and_colorspace;
+    _ = &Surface.blit_scaled_to;
+    _ = &Surface.blit_scaled_unchecked_to;
+    _ = &SimpleTexture.get_properties;
+    _ = &SimpleTexture.get_renderer;
+    _ = &SimpleTexture.lock_for_byte_write;
+    _ = &SimpleTexture.lock_rect_for_byte_write;
+    _ = &TextureWriteBytes.unlock;
+    _ = &TextureWriteSurface.unlock;
+    _ = &AudioDeviceID.get_channel_map;
+    _ = &AudioStream.take_out_audio_data;
+    _ = &Storage.open_app_readonly_storage_folder;
+    _ = &Storage.rename_file_or_directory;
+    _ = &Storage.copy_file;
+    _ = &Storage.get_path_info;
+    _ = &Storage.get_remaining_storage_space;
+    _ = &Storage.get_directory_glob;
+    _ = &Gamepad.get_id;
+    _ = &Gamepad.get_touchpad_finger_state;
+    _ = &Gamepad.get_joystick_api;
+    _ = &Gamepad.get_bindings;
+    _ = &Colorspace.get_chroma;
+    _ = &LogicalPresentationMode.to_c;
+    _ = &LogicalPresentationMode.from_c;
+    _ = &PixelFormat.get_pixel_type;
+    _ = &HapticCustom.to_c;
+    _ = &HapticCustom.from_c;
+    _ = &DisplayMode.to_c;
+    _ = &DisplayMode.from_c;
+    _ = &Window.get_fullscreen_display_mode;
+    _ = &Window.get_icc_profile;
+    _ = &Window.get_pixel_format;
+    _ = &Window.create_popup_window;
+    _ = &Window.get_flags;
+    _ = &Window.get_aspect_ratio;
+    _ = &DisplayID.get_all_fullscreen_modes;
+    _ = &DisplayID.get_closest_fullscreen_mode;
+    _ = &Window.get_all_windows;
+    _ = &App.run_app;
+    _ = &App.run_app_with_callbacks;
+    _ = &App.set_assertion_handler;
+    _ = &App.get_default_assertion_handler;
+    _ = &App.get_assertion_handler_and_userdata;
+    _ = &GPU_Device.window_supports_present_mode;
+    _ = &GPU_Device.texture_supports_sample_count;
+    _ = &GPU_CommandBuffer.aquire_swapchain_texture;
+    _ = &GPU_CommandBuffer.wait_and_aquire_swapchain_texture;
+    _ = &GPU_RenderPass.set_viewport;
+    _ = &GPU_ShaderFormatFlags.from_raw;
+    _ = &HapticFeatures.from_raw;
+    _ = &GL_AttrProfileFlags.from_raw;
+    _ = &GL_AttrContextFlags.from_raw;
+    _ = &GL_AttrReleaseFlags.from_raw;
+    _ = &GL_AttrResetFlags.from_raw;
+    _ = &MessageBoxFlags.from_raw;
+    _ = &MessageBoxButtonFlags.from_raw;
+    _ = &TrayEntryFlags.from_raw;
+    _ = @sizeOf(WindowsList);
+    _ = @sizeOf(*const TimerCallback_NS);
+    _ = &IOFile.save_and_free;
+    _ = &IOFile.from_buffer;
+    _ = &IOFile.free;
+    _ = &Surface.scale_copy;
+    _ = &SimpleTexture.get_size;
+    _ = &PixelFormat.custom;
+    _ = &PixelFormat.custom_four_cc;
+    _ = &PixelFormat.get_flags;
+    _ = &PixelFormat.get_pixel_type;
+    _ = &PixelFormat.get_pixel_order;
+    _ = &PixelFormat.get_pixel_layout;
+    _ = &PixelFormat.bits_per_pixel;
+    _ = &PixelFormat.bytes_per_pixel;
+    _ = &PixelFormat.is_indexed;
+    _ = &PixelFormat.is_packed;
+    _ = &PixelFormat.is_array;
+    _ = &PixelFormat.is_10_bit;
+    _ = &PixelFormat.is_float;
+    _ = &PixelFormat.is_integer;
+    _ = &PixelFormat.has_alpha;
+    _ = &PixelFormat.is_four_cc;
+    _ = &PixelFormat.PixelOrder.from_raw;
+    _ = &PixelFormat.PixelOrder.to_c;
+    _ = &PixelRect.rect;
+    _ = &PixelRect.rect_with_colorspace;
+    _ = &PixelRect.rect_with_colorspace_and_props;
+    _ = &PixelRect.convert_pixels;
+    _ = &PixelRect.convert_pixels_and_colorspace;
+    _ = &PixelRect.premultiply_alpha;
+    _ = &ColorPalette.colors;
+    _ = &AudioDeviceID.open_new_audio_stream;
+    _ = &AudioDeviceID.set_postmix_callback;
+    _ = &GamepadButton.from_string;
+    _ = &GamepadAxis.from_string;
+    _ = &JoystickID.get_product_version;
+    _ = &GPU_Viewport.from_rect;
+    _ = &GPU_VertexElementFormat.size;
+    _ = &GPU_RenderPass.set_blend_constants;
+    _ = &DirectoryGlob.get_string;
+    _ = &DirectoryGlob.free;
+    _ = &SurfaceList.free;
+    _ = &DisplayModeList.free;
+    _ = &DisplayList.free;
+    _ = &AudioChannelMap.free;
+    _ = &AudioDeviceIDList.free;
+    _ = &GamepadBindingList.free;
+    _ = &GamepadsList.free;
+    _ = &PreferedLocaleList.free;
+    _ = &Event.convert_coords_to_render_coords;
+    _ = &MouseMotionEvent.convert_coords_to_render_coords;
+    _ = &MouseButtonEvent.convert_coords_to_render_coords;
+    _ = &MouseWheelEvent.convert_coords_to_render_coords;
+    _ = &JoyBallEvent.convert_coords_to_render_coords;
+    _ = &GamepadTouchpadEvent.convert_coords_to_render_coords;
+    _ = &TouchFingerEvent.convert_coords_to_render_coords;
+    _ = &PenMotionEvent.convert_coords_to_render_coords;
+    _ = &PenTouchEvent.convert_coords_to_render_coords;
+    _ = &PenButtonEvent.convert_coords_to_render_coords;
+    _ = &PenAxisEvent.convert_coords_to_render_coords;
+    _ = &DropEvent.convert_coords_to_render_coords;
+    _ = &Surface.remove_all_alternate_surfaces;
+    _ = &Surface.unlock;
+    _ = &Surface.fill_rect;
+    _ = &Surface.fill_many_rects;
+    _ = &Renderer.set_logical_presentation;
+    _ = &App.quit_subsystems;
+    _ = &HID_DeviceChangeTracker.check_for_changes;
+    _ = &HID_DeviceChangeTracker.start_new_frame_and_check_for_changes;
+}
+
+test "SDL3 -> fixed wrapper logic" {
+    // VERIFY: endian-specific F32 formats were swapped.
+    try std.testing.expectEqual(@as(C.SDL_AudioFormat, C.SDL_AUDIO_F32LE), AudioFormat.F32_LE.to_c());
+    try std.testing.expectEqual(@as(C.SDL_AudioFormat, C.SDL_AUDIO_F32BE), AudioFormat.F32_BE.to_c());
+
+    // VERIFY: the J scancode was missing entirely.
+    try std.testing.expectEqual(@as(C.SDL_Scancode, C.SDL_SCANCODE_J), Scancode.J.to_c());
+
+    // VERIFY: AxisPosition clamping had reversed bounds.
+    try std.testing.expectEqual(@as(f32, 1.0), (AxisPosition{ .val = 32767 }).to_percent());
+    try std.testing.expectEqual(@as(f32, -1.0), (AxisPosition{ .val = -32768 }).to_percent());
+    try std.testing.expectEqual(@as(i16, 32767), AxisPosition.from_percent(2.0).val);
+    try std.testing.expectEqual(@as(i16, -32767), AxisPosition.from_percent(-2.0).val);
+
+    // VERIFY: DisplayMode.data must be pointer-sized to keep the C ABI layout.
+    try std.testing.expectEqual(@sizeOf(C.SDL_DisplayMode), @sizeOf(DisplayMode));
+    try std.testing.expectEqual(@alignOf(C.SDL_DisplayMode), @alignOf(DisplayMode));
+    try std.testing.expectEqual(@offsetOf(C.SDL_DisplayMode, "internal"), @offsetOf(DisplayMode, "data"));
+
+    // VERIFY: SensorEvent.which is SDL_SensorID (Uint32), not a bool.
+    try std.testing.expectEqual(@sizeOf(C.SDL_SensorEvent), @sizeOf(SensorEvent));
+    try std.testing.expectEqual(@alignOf(C.SDL_SensorEvent), @alignOf(SensorEvent));
+    try std.testing.expectEqual(@offsetOf(C.SDL_SensorEvent, "which"), @offsetOf(SensorEvent, "sensor_id"));
+}
 
 test "SDL3 -> color wrapper layouts match the C structs" {
     const rgba = Color_RGBA_u8.new(.{ .R = 1, .G = 2, .B = 3, .A = 4 });
