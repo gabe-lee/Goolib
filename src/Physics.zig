@@ -32,6 +32,7 @@ const DEBUG = std.debug.print;
 
 /// Goolib imports
 const Root = @import("./_root.zig");
+const CONFIG = Root.CONFIG;
 const Cast = Root.Cast;
 const Type = Root.Types;
 const Math = Root.Math;
@@ -51,10 +52,10 @@ const num_cast = Cast.num_cast;
 
 const DEBUG_VAL = Utils.DebugPrint.debug_val;
 
-pub const Box2D = @import("./Physics_Box2D.zig");
+pub const Box2D = if (CONFIG.INCLUDE_BOX2D) @import("./Physics_Box2D.zig") else Common.Empty;
 
 comptime {
     if (build.is_test) {
-        _ = @import("./Physics_Box2D.zig");
+        _ = if (CONFIG.INCLUDE_BOX2D) @import("./Physics_Box2D.zig") else Common.Empty;
     }
 }
