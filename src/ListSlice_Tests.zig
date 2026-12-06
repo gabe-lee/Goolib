@@ -60,6 +60,8 @@ const ListAllocatedAdvanced = GooListSliceModule.ListAllocatedAdvanced;
 const SliceMutableAdvanced = GooListSliceModule.SliceMutableAdvanced;
 const SliceImmutableAdvanced = GooListSliceModule.SliceImmutableAdvanced;
 const ListFullDefinition = GooListSliceModule.ListFullDefinition;
+const FieldLayout = GooListSliceModule.FieldLayout;
+const IndexLayout = GooListSliceModule.IndexLayout;
 
 /// Asserts that `list` contains exactly `expected`.
 fn expectListEqual(
@@ -75,6 +77,60 @@ fn expectListEqual(
     for (expected, 0..) |e, i| {
         try Test.expect_equal_src(list.get(@intCast(i)), e, src, fail_description, fail_args);
     }
+}
+
+/// Asserts that two lists contain the same elements in the same order.
+fn expectListsEqual(
+    comptime A: type,
+    comptime B: type,
+    a: A,
+    b: B,
+    comptime src: std.lang.SourceLocation,
+    comptime fail_description: []const u8,
+    fail_args: anytype,
+) !void {
+    const a_len: usize = @intCast(a.get_len());
+    const b_len: usize = @intCast(b.get_len());
+    try Test.expect_equal_src(a_len, b_len, src, fail_description, fail_args);
+    for (0..a_len) |i| {
+        const a_val = a.get(@intCast(i));
+        const b_val = b.get(@intCast(i));
+        if (!std.meta.eql(a_val, b_val)) {
+            std.debug.print("\nList contents differ at index {d}: A = {any}, B = {any}\n", .{ i, a_val, b_val });
+        }
+        try Test.expect_equal_src(a_val, b_val, src, fail_description, fail_args);
+    }
+}
+
+fn isSortable(comptime ELEM: type) bool {
+    return switch (@typeInfo(ELEM)) {
+        .int, .float, .@"enum" => true,
+        else => false,
+    };
+}
+
+fn randomElement(comptime ELEM: type, rand: Random) ELEM {
+    return switch (@typeInfo(ELEM)) {
+        .int => rand.int(ELEM),
+        .bool => rand.boolean(),
+        .@"struct" => |s| blk: {
+            if (s.layout == .@"packed") {
+                const Bits = @Int(.unsigned, @bitSizeOf(ELEM));
+                break :blk @bitCast(rand.int(Bits));
+            }
+            var val: ELEM = undefined;
+            inline for (s.field_names, 0..) |name, field_i| {
+                @field(val, name) = randomElement(s.field_types[field_i], rand);
+            }
+            break :blk val;
+        },
+        .@"union" => blk: {
+            if (comptime @typeInfo(ELEM).@"union".layout != .@"packed") @compileError("randomElement only supports packed unions");
+            const Bits = @Int(.unsigned, @bitSizeOf(ELEM));
+            break :blk @bitCast(rand.int(Bits));
+        },
+        else => @compileError("randomElement does not support type `" ++ @typeName(ELEM) ++ "`"),
+    };
 }
 
 test "ListSlice -> basic operations (whole structs)" {
@@ -1408,6 +1464,26 @@ test "ListSlice -> ring buffer index layout" {
 
     {
         const Item = struct { a: u32, b: u16 };
+        const LS = ListNotAllocatedAdvanced(Item, .SPLIT_FIELDS, .SERIAL_INDEXES);
+        var sbuf: [12]Item = undefined;
+        var split = LS.from_slice_set_empty(sbuf[0..]);
+        for (0..5) |i| split.append_one_assume_cap(.{ .a = @intCast(i + 1), .b = @intCast(i + 21) });
+        split.set_root_cap(8);
+        for (0..5) |i| {
+            const v = split.get(@intCast(i));
+            try Test.expect_equal_src(v.a, @as(u32, @intCast(i + 1)), @src(), "split serial shrink a {d}", .{i});
+            try Test.expect_equal_src(v.b, @as(u16, @intCast(i + 21)), @src(), "split serial shrink b {d}", .{i});
+        }
+        split.incr_root_cap(4);
+        for (0..5) |i| {
+            const v = split.get(@intCast(i));
+            try Test.expect_equal_src(v.a, @as(u32, @intCast(i + 1)), @src(), "split serial grow a {d}", .{i});
+            try Test.expect_equal_src(v.b, @as(u16, @intCast(i + 21)), @src(), "split serial grow b {d}", .{i});
+        }
+    }
+
+    {
+        const Item = struct { a: u32, b: u16 };
         const LS = ListNotAllocatedAdvanced(Item, .SPLIT_FIELDS, .RING_BUFFER);
         var sbuf: [6]Item = undefined;
         var split = LS.from_slice_set_empty(sbuf[0..]);
@@ -1630,4 +1706,1308 @@ test "ListSlice -> flat tree and pointer helpers" {
     try Test.expect_equal_src(L.cast_many_item_ptr_to_ptr_const(pc).*, 20, @src(), "cast many to one const", .{});
     try Test.expect_equal_src(L.cast_ptr_to_many_item_ptr(list.get_ptr(2))[0], 30, @src(), "cast one to many", .{});
     try Test.expect_equal_src(L.cast_ptr_to_many_item_ptr_const(list.get_ptr_const(2))[0], 30, @src(), "cast one const to many", .{});
+}
+
+fn runAllocatedDifferential(
+    comptime ELEM: type,
+    comptime FIELD_LAYOUT: FieldLayout,
+    comptime INDEX_LAYOUT: IndexLayout,
+    comptime NUM_OPS: usize,
+    seed: u64,
+) !void {
+    const Model = ListAllocatedAdvanced(ELEM, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const Tested = ListAllocatedAdvanced(ELEM, FIELD_LAYOUT, INDEX_LAYOUT);
+    const Src = SliceImmutableAdvanced(ELEM, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const IDX = Model.LIST_DEF.IDX;
+    const alloc = std.testing.allocator;
+
+    var model = Model.allocate_new(7, alloc);
+    defer model.free_if_non_zero(alloc);
+    var tested = Tested.allocate_new(7, alloc);
+    defer tested.free_if_non_zero(alloc);
+
+    var rand_impl = Root.Rand.create_new_default_prng_seeded_from_num(seed);
+    const rand = rand_impl.random();
+    const desc = "allocated differential {s}/{s}/{s} failed at op {d}";
+    const desc_args = .{ @typeName(ELEM), @tagName(FIELD_LAYOUT), @tagName(INDEX_LAYOUT) };
+
+    var op_i: usize = 0;
+    while (op_i < NUM_OPS) : (op_i += 1) {
+        const len: usize = @intCast(model.get_len());
+        const op = rand.intRangeAtMost(u8, 0, 29);
+        switch (op) {
+            0 => {
+                const v = randomElement(ELEM, rand);
+                model.append_one(v, alloc);
+                tested.append_one(v, alloc);
+            },
+            1 => {
+                const v = randomElement(ELEM, rand);
+                model.prepend_one(v, alloc);
+                tested.prepend_one(v, alloc);
+            },
+            2 => {
+                const idx: IDX = @intCast(rand.intRangeAtMost(usize, 0, len));
+                const v = randomElement(ELEM, rand);
+                model.insert_one(idx, v, alloc);
+                tested.insert_one(idx, v, alloc);
+            },
+            3 => if (len > 0) {
+                const idx: IDX = @intCast(rand.intRangeAtMost(usize, 0, len - 1));
+                const a = model.remove_one(idx);
+                const b = tested.remove_one(idx);
+                try Test.expect_equal_src(a, b, @src(), desc, desc_args ++ .{op_i});
+            },
+            4 => if (len > 0) {
+                const idx: IDX = @intCast(rand.intRangeAtMost(usize, 0, len - 1));
+                const a = model.swap_remove_one(idx);
+                const b = tested.swap_remove_one(idx);
+                try Test.expect_equal_src(a, b, @src(), desc, desc_args ++ .{op_i});
+            },
+            5 => if (len > 0) {
+                const idx: IDX = @intCast(rand.intRangeAtMost(usize, 0, len - 1));
+                model.delete_one(idx);
+                tested.delete_one(idx);
+            },
+            6 => if (len > 0) {
+                const start = rand.intRangeAtMost(usize, 0, len - 1);
+                const count = rand.intRangeAtMost(usize, 1, len - start);
+                model.delete_count(@intCast(start), @intCast(count));
+                tested.delete_count(@intCast(start), @intCast(count));
+            },
+            7 => if (len > 0) {
+                const start = rand.intRangeAtMost(usize, 0, len - 1);
+                const count = rand.intRangeAtMost(usize, 1, len - start);
+                model.swap_delete_count(@intCast(start), @intCast(count));
+                tested.swap_delete_count(@intCast(start), @intCast(count));
+            },
+            8 => if (len > 0) {
+                const idx: IDX = @intCast(rand.intRangeAtMost(usize, 0, len - 1));
+                const v = randomElement(ELEM, rand);
+                model.set(idx, v);
+                tested.set(idx, v);
+            },
+            9 => if (len > 0) {
+                const v = randomElement(ELEM, rand);
+                model.set_last(v);
+                tested.set_last(v);
+            },
+            10 => if (len > 0) {
+                const n: IDX = @intCast(rand.intRangeAtMost(usize, 0, len - 1));
+                const v = randomElement(ELEM, rand);
+                model.set_nth_from_end(n, v);
+                tested.set_nth_from_end(n, v);
+            },
+            11 => {
+                model.reverse();
+                tested.reverse();
+            },
+            12 => {
+                const delta = rand.intRangeAtMost(i64, -20, 20);
+                model.rotate(delta);
+                tested.rotate(delta);
+            },
+            13 => if (len > 1) {
+                const start = rand.intRangeAtMost(usize, 0, len - 2);
+                const end = rand.intRangeAtMost(usize, start + 1, len);
+                const count = rand.intRangeAtMost(usize, 0, len * 2);
+                model.rotate_range_right(@intCast(start), @intCast(end), @intCast(count));
+                tested.rotate_range_right(@intCast(start), @intCast(end), @intCast(count));
+            },
+            14 => if (len > 1) {
+                const start = rand.intRangeAtMost(usize, 0, len - 2);
+                const end = rand.intRangeAtMost(usize, start + 1, len);
+                const count = rand.intRangeAtMost(usize, 0, len * 2);
+                model.rotate_range_left(@intCast(start), @intCast(end), @intCast(count));
+                tested.rotate_range_left(@intCast(start), @intCast(end), @intCast(count));
+            },
+            15 => if (len > 1) {
+                const old_idx = rand.intRangeAtMost(usize, 0, len - 1);
+                const new_idx = rand.intRangeAtMost(usize, 0, len - 1);
+                if (old_idx != new_idx) {
+                    model.move_one_displace(@intCast(old_idx), @intCast(new_idx));
+                    tested.move_one_displace(@intCast(old_idx), @intCast(new_idx));
+                }
+            },
+            16 => if (len > 1) {
+                const old_start = rand.intRangeAtMost(usize, 0, len - 1);
+                const block_len = rand.intRangeAtMost(usize, 1, len - old_start);
+                const old_end = old_start + block_len;
+                const new_start = rand.intRangeAtMost(usize, 0, len - block_len);
+                if (new_start != old_start) {
+                    model.move_block_displace(@intCast(old_start), @intCast(old_end), @intCast(new_start));
+                    tested.move_block_displace(@intCast(old_start), @intCast(old_end), @intCast(new_start));
+                }
+            },
+            17 => if (len > 1) {
+                const idx_a = rand.intRangeAtMost(usize, 0, len - 1);
+                const idx_b = rand.intRangeAtMost(usize, 0, len - 1);
+                model.swap(@intCast(idx_a), @intCast(idx_b));
+                tested.swap(@intCast(idx_a), @intCast(idx_b));
+            },
+            18 => {
+                var vals: [8]ELEM = undefined;
+                const n = rand.intRangeAtMost(usize, 0, vals.len);
+                for (vals[0..n]) |*v| v.* = randomElement(ELEM, rand);
+                const src = Src.from_slice_const_keep_data(vals[0..n]);
+                model.append_many(src, alloc);
+                tested.append_many(src, alloc);
+            },
+            19 => {
+                var vals: [8]ELEM = undefined;
+                const n = rand.intRangeAtMost(usize, 0, vals.len);
+                for (vals[0..n]) |*v| v.* = randomElement(ELEM, rand);
+                const src = Src.from_slice_const_keep_data(vals[0..n]);
+                model.prepend_many(src, alloc);
+                tested.prepend_many(src, alloc);
+            },
+            20 => {
+                var vals: [8]ELEM = undefined;
+                const n = rand.intRangeAtMost(usize, 0, vals.len);
+                for (vals[0..n]) |*v| v.* = randomElement(ELEM, rand);
+                const src = Src.from_slice_const_keep_data(vals[0..n]);
+                const idx: IDX = @intCast(rand.intRangeAtMost(usize, 0, len));
+                model.insert_many(idx, src, alloc);
+                tested.insert_many(idx, src, alloc);
+            },
+            21 => if (len > 0) {
+                const start = rand.intRangeAtMost(usize, 0, len);
+                const end = rand.intRangeAtMost(usize, start, len);
+                const v = randomElement(ELEM, rand);
+                model.memset_range(v, @intCast(start), @intCast(end));
+                tested.memset_range(v, @intCast(start), @intCast(end));
+            },
+            22 => {
+                const new_cap = rand.intRangeAtMost(usize, 0, 64);
+                model.resize_capacity_exact(@intCast(new_cap), alloc);
+                tested.resize_capacity_exact(@intCast(new_cap), alloc);
+            },
+            23 => {
+                const new_max_cap = rand.intRangeAtMost(usize, 0, 64);
+                model.shrink_capacity_to_at_most(@intCast(new_max_cap), alloc);
+                tested.shrink_capacity_to_at_most(@intCast(new_max_cap), alloc);
+            },
+            24 => {
+                const n_more = rand.intRangeAtMost(usize, 0, 16);
+                model.grow_capacity_if_needed_for_n_more_elems(@intCast(n_more), .GROW_BY_25_PERCENT, alloc);
+                tested.grow_capacity_if_needed_for_n_more_elems(@intCast(n_more), .GROW_BY_25_PERCENT, alloc);
+            },
+            25 => if (len > 0) {
+                const old_idx: IDX = @intCast(rand.intRangeAtMost(usize, 0, len - 1));
+                const new_idx: IDX = @intCast(rand.intRangeAtMost(usize, 0, len - 1));
+                model.move_one_overwrite(old_idx, new_idx);
+                tested.move_one_overwrite(old_idx, new_idx);
+            },
+            26 => {
+                model.clear();
+                tested.clear();
+            },
+            27 => if (comptime isSortable(ELEM)) {
+                model.insertion_sort_implicit();
+                tested.insertion_sort_implicit();
+            },
+            28 => if (comptime isSortable(ELEM)) {
+                model.quicksort_implicit();
+                tested.quicksort_implicit();
+            },
+            29 => if (comptime isSortable(ELEM)) {
+                model.heapsort_implicit();
+                tested.heapsort_implicit();
+            },
+            else => unreachable,
+        }
+
+        try expectListsEqual(Model, Tested, model, tested, @src(), desc, desc_args ++ .{op_i});
+    }
+}
+
+test "ListSlice -> allocated differential (ring buffer and packed bits)" {
+    @setEvalBranchQuota(1_000_000);
+    const Pair = packed struct { a: u3, b: u2, c: u1 };
+    const SplitItem = struct { a: u32, b: u16, c: u8 };
+    try runAllocatedDifferential(u32, .WHOLE_STRUCTS, .RING_BUFFER, 350, 0x9e3779b97f4a7c15);
+    try runAllocatedDifferential(u32, .WHOLE_STRUCTS, .SERIAL_INDEXES, 150, 0x1234567890abcdef);
+    try runAllocatedDifferential(SplitItem, .SPLIT_FIELDS, .RING_BUFFER, 300, 0xdeadbeefcafebabe);
+    try runAllocatedDifferential(u5, .PACKED_BITS, .SERIAL_INDEXES, 400, 0x0badf00d12345678);
+    try runAllocatedDifferential(u5, .PACKED_BITS, .RING_BUFFER, 400, 0xfeedfacecafebeef);
+    try runAllocatedDifferential(u6, .PACKED_BITS, .SERIAL_INDEXES, 300, 0x6666777788889999);
+    try runAllocatedDifferential(u7, .PACKED_BITS, .RING_BUFFER, 300, 0xaaaabbbbccccdddd);
+    try runAllocatedDifferential(u3, .PACKED_BITS, .RING_BUFFER, 350, 0x1111222233334444);
+    try runAllocatedDifferential(bool, .PACKED_BITS, .SERIAL_INDEXES, 300, 0x5555666677778888);
+    try runAllocatedDifferential(bool, .PACKED_BITS, .RING_BUFFER, 300, 0x9999aaaabbbbcccc);
+    try runAllocatedDifferential(Pair, .PACKED_BITS, .SERIAL_INDEXES, 350, 0xdddd0000eeee1111);
+    try runAllocatedDifferential(Pair, .PACKED_BITS, .RING_BUFFER, 350, 0x2222ffff3333aaaa);
+}
+
+test "ListSlice -> packed bits memset edge cases" {
+    @setEvalBranchQuota(1_000_000);
+    const alloc = std.testing.allocator;
+
+    {
+        const L = ListAllocatedAdvanced(bool, .PACKED_BITS, .SERIAL_INDEXES);
+        var list = L.allocate_new(200, alloc);
+        defer list.free_if_non_zero(alloc);
+        list.set_len_to_cap();
+
+        list.memset_cap(false);
+        for (0..200) |i| {
+            try Test.expect_false_src(list.get(@intCast(i)), @src(), "bool memset_cap false", .{});
+        }
+
+        list.memset_range(true, 0, 137);
+        for (0..137) |i| {
+            try Test.expect_true_src(list.get(@intCast(i)), @src(), "bool memset_range true {d}", .{i});
+        }
+        for (137..200) |i| {
+            try Test.expect_false_src(list.get(@intCast(i)), @src(), "bool memset_range untouched {d}", .{i});
+        }
+
+        list.memset_range(false, 61, 70);
+        for (61..70) |i| {
+            try Test.expect_false_src(list.get(@intCast(i)), @src(), "bool memset_range false {d}", .{i});
+        }
+        try Test.expect_true_src(list.get(60), @src(), "bool memset_range boundary before", .{});
+        try Test.expect_true_src(list.get(70), @src(), "bool memset_range boundary after", .{});
+    }
+
+    {
+        const L = ListAllocatedAdvanced(u2, .PACKED_BITS, .SERIAL_INDEXES);
+        var list = L.allocate_new(150, alloc);
+        defer list.free_if_non_zero(alloc);
+        list.set_len_to_cap();
+
+        list.memset_cap(0);
+        list.memset_range(1, 5, 121);
+        for (0..150) |i| {
+            const expected: u2 = if (i >= 5 and i < 121) 1 else 0;
+            try Test.expect_equal_src(list.get(@intCast(i)), expected, @src(), "u2 bulk memset {d}", .{i});
+        }
+
+        list.memset_range(3, 3, 140);
+        for (0..150) |i| {
+            const expected: u2 = if (i >= 3 and i < 140) 3 else if (i >= 5 and i < 121) 1 else 0;
+            try Test.expect_equal_src(list.get(@intCast(i)), expected, @src(), "u2 bulk memset offset {d}", .{i});
+        }
+    }
+
+    {
+        const L = ListAllocatedAdvanced(u4, .PACKED_BITS, .SERIAL_INDEXES);
+        var list = L.allocate_new(130, alloc);
+        defer list.free_if_non_zero(alloc);
+        list.set_len_to_cap();
+
+        list.memset_cap(0);
+        list.memset_range(0xF, 17, 111);
+        for (0..130) |i| {
+            const expected: u4 = if (i >= 17 and i < 111) 0xF else 0;
+            try Test.expect_equal_src(list.get(@intCast(i)), expected, @src(), "u4 bulk memset {d}", .{i});
+        }
+
+        // Non-divisor widths take the element-wise path.
+        const L5 = ListAllocatedAdvanced(u5, .PACKED_BITS, .SERIAL_INDEXES);
+        var list5 = L5.allocate_new(150, alloc);
+        defer list5.free_if_non_zero(alloc);
+        list5.set_len_to_cap();
+        list5.memset_cap(0);
+        list5.memset_range(17, 3, 120);
+        for (0..150) |i| {
+            const expected: u5 = if (i >= 3 and i < 120) 17 else 0;
+            try Test.expect_equal_src(list5.get(@intCast(i)), expected, @src(), "u5 element-wise memset {d}", .{i});
+        }
+    }
+
+    {
+        // For .PACKED_BITS, `memset_field_*` only accepts the whole element
+        // (the synthetic `$SELF` field).
+        const L = ListAllocatedAdvanced(u5, .PACKED_BITS, .RING_BUFFER);
+        var list = L.allocate_new(40, alloc);
+        defer list.free_if_non_zero(alloc);
+        list.root_offset = 34;
+        list.set_len_to_cap();
+        for (0..40) |i| list.set(@intCast(i), @intCast(i % 32));
+
+        list.memset_field_range(.@"$SELF", 7, 3, 17);
+        for (0..40) |i| {
+            const expected: u5 = if (i >= 3 and i < 17) 7 else @intCast(i % 32);
+            try Test.expect_equal_src(list.get(@intCast(i)), expected, @src(), "packed ring memset_field_range whole element {d}", .{i});
+        }
+
+        list.memset_field_len(.@"$SELF", 9);
+        for (0..40) |i| {
+            try Test.expect_equal_src(list.get(@intCast(i)), @as(u5, 9), @src(), "packed ring memset_field_len whole element {d}", .{i});
+        }
+
+        list.memset_field_cap(.@"$SELF", 1);
+        for (0..40) |i| {
+            try Test.expect_equal_src(list.get(@intCast(i)), @as(u5, 1), @src(), "packed ring memset_field_cap whole element {d}", .{i});
+        }
+    }
+
+    {
+        // A packed union field value can be coerced into the full union value
+        // before doing a whole-element memset.
+        const U = packed union { x: u5, y: u5 };
+        const L = ListAllocatedAdvanced(U, .PACKED_BITS, .RING_BUFFER);
+        var list = L.allocate_new(48, alloc);
+        defer list.free_if_non_zero(alloc);
+        list.root_offset = 44;
+        list.set_len_to_cap();
+        for (0..48) |i| list.set(@intCast(i), .{ .x = @intCast(i % 32) });
+
+        list.memset_field_range(.y, 9, 1, 25);
+        for (0..48) |i| {
+            if (i >= 1 and i < 25) {
+                try Test.expect_equal_src(list.get_field(.y, @intCast(i)), @as(u5, 9), @src(), "packed union memset_field_range {d}", .{i});
+            } else {
+                try Test.expect_equal_src(list.get_field(.x, @intCast(i)), @as(u5, @intCast(i % 32)), @src(), "packed union memset_field_range untouched {d}", .{i});
+            }
+        }
+    }
+
+    {
+        // A packed struct with exactly one field can be memset via that field,
+        // because the field value fully defines the struct value.
+        const One = packed struct { v: u5 };
+        const L = ListAllocatedAdvanced(One, .PACKED_BITS, .RING_BUFFER);
+        var list = L.allocate_new(40, alloc);
+        defer list.free_if_non_zero(alloc);
+        const cap: usize = @intCast(list.get_cap());
+        list.root_offset = @intCast(34 % cap);
+        list.set_len_to_cap();
+        for (0..cap) |i| list.set(@intCast(i), .{ .v = @intCast(i % 32) });
+
+        list.memset_field_range(.v, 7, 3, 17);
+        for (0..cap) |i| {
+            const expected: u5 = if (i >= 3 and i < 17) 7 else @intCast(i % 32);
+            try Test.expect_equal_src(list.get(@intCast(i)).v, expected, @src(), "single-field packed struct memset_field_range {d}", .{i});
+        }
+
+        list.memset_field_len(.v, 9);
+        for (0..cap) |i| {
+            try Test.expect_equal_src(list.get(@intCast(i)).v, @as(u5, 9), @src(), "single-field packed struct memset_field_len {d}", .{i});
+        }
+
+        list.memset_field_cap(.v, 1);
+        for (0..cap) |i| {
+            try Test.expect_equal_src(list.get(@intCast(i)).v, @as(u5, 1), @src(), "single-field packed struct memset_field_cap {d}", .{i});
+        }
+    }
+
+    {
+        // Ring-buffer packing: logical ranges can wrap around the backing storage.
+        // Packed capacities are whole backing blocks, so the bulk block path is valid.
+        const L = ListAllocatedAdvanced(u2, .PACKED_BITS, .RING_BUFFER);
+        const epb = L.IMPL.BACKING_BITS / L.IMPL.BITS;
+        var list = L.allocate_new(80, alloc);
+        defer list.free_if_non_zero(alloc);
+        const cap: usize = @intCast(list.get_cap());
+        try Test.expect_true_src(cap >= 80, @src(), "packed ring capacity covers request", .{});
+        try Test.expect_equal_src(cap % epb, 0, @src(), "packed ring capacity is whole blocks", .{});
+        list.root_offset = @intCast(50 % cap);
+        list.set_len_to_cap();
+        for (0..cap) |i| list.set(@intCast(i), @intCast(i % 4));
+
+        list.memset_range(3, 3, 14);
+        for (0..cap) |i| {
+            const expected: u2 = if (i >= 3 and i < 14) 3 else @intCast(i % 4);
+            try Test.expect_equal_src(list.get(@intCast(i)), expected, @src(), "packed ring memset_range {d}", .{i});
+        }
+
+        list.memset_cap(2);
+        for (0..cap) |i| {
+            try Test.expect_equal_src(list.get(@intCast(i)), @as(u2, 2), @src(), "packed ring memset_cap {d}", .{i});
+        }
+    }
+}
+
+test "ListSlice -> ring buffer wrap and split slices" {
+    const L = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .RING_BUFFER);
+    const S = SliceMutableAdvanced(u32, .WHOLE_STRUCTS, .RING_BUFFER);
+
+    var buf: [12]u32 = @splat(0xAAAAAAAA);
+    var list = L.from_slice_set_empty(buf[0..]);
+    list.root_offset = 9;
+    for (0..12) |i| list.append_one_assume_cap(@intCast(i + 1));
+    try Test.expect_equal_src(list.get_cap(), 12, @src(), "wrapped ring cap", .{});
+    try Test.expect_equal_src(list.root_offset, 9, @src(), "wrapped ring root offset", .{});
+    try expectListEqual(L, list, &.{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 }, @src(), "wrapped ring contents", .{});
+
+    // Physical layout starts at 9 and wraps exactly once.
+    try Test.expect_equal_src(buf[9], 1, @src(), "wrapped ring physical 9", .{});
+    try Test.expect_equal_src(buf[11], 3, @src(), "wrapped ring physical 11", .{});
+    try Test.expect_equal_src(buf[0], 4, @src(), "wrapped ring physical 0", .{});
+    try Test.expect_equal_src(buf[8], 12, @src(), "wrapped ring physical 8", .{});
+
+    const cases = [_][2]u32{
+        .{ 0, 12 },
+        .{ 0, 1 },
+        .{ 0, 11 },
+        .{ 1, 2 },
+        .{ 2, 12 },
+        .{ 3, 10 },
+        .{ 9, 12 },
+        .{ 10, 12 },
+        .{ 11, 12 },
+    };
+    for (cases) |case| {
+        const start = case[0];
+        const end = case[1];
+        const slices = list.zig_split_slices_in_order(start, end);
+        const const_slices = list.zig_split_slices_in_order_const(start, end);
+        var expected_buf: [12]u32 = undefined;
+        var const_expected_buf: [12]u32 = undefined;
+        var n: usize = 0;
+        for (slices[0]) |v| {
+            expected_buf[n] = v;
+            n += 1;
+        }
+        for (slices[1]) |v| {
+            expected_buf[n] = v;
+            n += 1;
+        }
+        var m: usize = 0;
+        for (const_slices[0]) |v| {
+            const_expected_buf[m] = v;
+            m += 1;
+        }
+        for (const_slices[1]) |v| {
+            const_expected_buf[m] = v;
+            m += 1;
+        }
+        try Test.expect_equal_src(n, @as(usize, end - start), @src(), "split slices total len {d}..{d}", .{ start, end });
+        try Test.expect_equal_src(m, n, @src(), "const split slices total len {d}..{d}", .{ start, end });
+        for (0..n) |i| {
+            try Test.expect_equal_src(expected_buf[i], list.get(start + @as(u32, @intCast(i))), @src(), "split slices order {d}..{d} at {d}", .{ start, end, i });
+            try Test.expect_equal_src(const_expected_buf[i], expected_buf[i], @src(), "const split slices order {d}..{d} at {d}", .{ start, end, i });
+        }
+        try Test.expect_equal_src(slices[0].len + slices[1].len, @as(usize, end - start), @src(), "split slices total {d}..{d}", .{ start, end });
+        try Test.expect_equal_src(const_slices[0].len + const_slices[1].len, @as(usize, end - start), @src(), "const split slices total {d}..{d}", .{ start, end });
+    }
+
+    // Slices of a wrapped ring keep logical order and can slide within the storage.
+    {
+        var s = list.slice(3, 9);
+        try expectListEqual(S, s, &.{ 4, 5, 6, 7, 8, 9 }, @src(), "ring slice contents", .{});
+        try Test.expect_equal_src(s.get_cap(), 9, @src(), "ring slice cap", .{});
+        s.set(0, 40);
+        try Test.expect_equal_src(list.get(3), 40, @src(), "ring slice write through", .{});
+        s.incr_slice_start(2);
+        try expectListEqual(S, s, &.{ 6, 7, 8, 9 }, @src(), "ring slice incr start", .{});
+        try Test.expect_equal_src(s.get_cap(), 7, @src(), "ring slice incr start cap", .{});
+        s.decr_slice_start(2);
+        try expectListEqual(S, s, &.{ 40, 5, 6, 7, 8, 9 }, @src(), "ring slice decr start", .{});
+        s.incr_slice_end(1);
+        try expectListEqual(S, s, &.{ 40, 5, 6, 7, 8, 9, 10 }, @src(), "ring slice incr end", .{});
+        s.slide_slice_higher(1);
+        try expectListEqual(S, s, &.{ 5, 6, 7, 8, 9, 10, 11 }, @src(), "ring slice slide higher", .{});
+        try Test.expect_equal_src(s.get_cap(), 8, @src(), "ring slice slide higher cap", .{});
+        s.slide_slice_lower(1);
+        try expectListEqual(S, s, &.{ 40, 5, 6, 7, 8, 9, 10 }, @src(), "ring slice slide lower", .{});
+        s.decr_slice_end(2);
+        try expectListEqual(S, s, &.{ 40, 5, 6, 7, 8 }, @src(), "ring slice decr end", .{});
+    }
+
+    // Front deletes/prepends/inserts around the physical wrap point.
+    {
+        var buf2: [10]u32 = @splat(0);
+        var l = L.from_slice_set_empty(buf2[0..]);
+        l.root_offset = 8;
+        for (0..10) |i| l.append_one_assume_cap(@intCast(i + 1));
+
+        l.delete_range(0, 3);
+        try Test.expect_equal_src(l.root_offset, 1, @src(), "ring delete range wrap root offset", .{});
+        try expectListEqual(L, l, &.{ 4, 5, 6, 7, 8, 9, 10 }, @src(), "ring delete range wrap contents", .{});
+
+        l.delete_one(0);
+        try Test.expect_equal_src(l.root_offset, 2, @src(), "ring delete one wrap root offset", .{});
+        try expectListEqual(L, l, &.{ 5, 6, 7, 8, 9, 10 }, @src(), "ring delete one wrap contents", .{});
+
+        l.prepend_one_assume_cap(0);
+        try Test.expect_equal_src(l.root_offset, 1, @src(), "ring prepend wrap root offset", .{});
+        try expectListEqual(L, l, &.{ 0, 5, 6, 7, 8, 9, 10 }, @src(), "ring prepend wrap contents", .{});
+
+        l.insert_one_assume_cap(2, 99);
+        try expectListEqual(L, l, &.{ 0, 5, 99, 6, 7, 8, 9, 10 }, @src(), "ring insert middle wrapped", .{});
+
+        l.swap_delete_one(1);
+        try expectListEqual(L, l, &.{ 0, 10, 99, 6, 7, 8, 9 }, @src(), "ring swap delete wrapped", .{});
+
+        l.prepend_one_assume_cap(77);
+        l.append_one_assume_cap(88);
+        try expectListEqual(L, l, &.{ 77, 0, 10, 99, 6, 7, 8, 9, 88 }, @src(), "ring prepend/append near full", .{});
+    }
+
+    // Block moves whose source and destination both wrap physically.
+    {
+        var buf3: [10]u32 = @splat(0);
+        var l = L.from_slice_set_empty(buf3[0..]);
+        l.root_offset = 8;
+        for (0..10) |i| l.append_one_assume_cap(@intCast(i + 1));
+
+        l.move_block_displace(0, 3, 7);
+        try expectListEqual(L, l, &.{ 4, 5, 6, 7, 8, 9, 10, 1, 2, 3 }, @src(), "ring wrapped block move right", .{});
+
+        for (0..10) |i| l.set(@intCast(i), @intCast(i + 1));
+        l.move_block_displace(7, 10, 2);
+        try expectListEqual(L, l, &.{ 1, 2, 8, 9, 10, 3, 4, 5, 6, 7 }, @src(), "ring wrapped block move left", .{});
+
+        for (0..10) |i| l.set(@intCast(i), @intCast(i + 1));
+        l.move_one_displace(0, 9);
+        try expectListEqual(L, l, &.{ 2, 3, 4, 5, 6, 7, 8, 9, 10, 1 }, @src(), "ring wrapped move one right", .{});
+
+        for (0..10) |i| l.set(@intCast(i), @intCast(i + 1));
+        l.move_one_displace(9, 0);
+        try expectListEqual(L, l, &.{ 10, 1, 2, 3, 4, 5, 6, 7, 8, 9 }, @src(), "ring wrapped move one left", .{});
+    }
+}
+
+fn runFixedDifferential(
+    comptime ELEM: type,
+    comptime FIELD_LAYOUT: FieldLayout,
+    comptime INDEX_LAYOUT: IndexLayout,
+    comptime CAP: usize,
+    comptime ROOT_OFFSET: usize,
+    comptime NUM_OPS: usize,
+    seed: u64,
+) !void {
+    const Model = ListNotAllocatedAdvanced(ELEM, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const Tested = ListNotAllocatedAdvanced(ELEM, FIELD_LAYOUT, INDEX_LAYOUT);
+    const Src = SliceImmutableAdvanced(ELEM, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const IDX = Model.LIST_DEF.IDX;
+
+    var model_buf: [CAP]ELEM = undefined;
+    var model = Model.from_slice_set_empty(model_buf[0..]);
+
+    var tested_buf: [CAP]ELEM = undefined;
+    const BITS = if (FIELD_LAYOUT == .PACKED_BITS) @bitSizeOf(ELEM) else 1;
+    const BACKING_BITS = if (FIELD_LAYOUT == .PACKED_BITS) @bitSizeOf(Tested.IMPL.BACKING_INT) else 1;
+    const BLOCKS = if (FIELD_LAYOUT == .PACKED_BITS) (CAP * BITS + BACKING_BITS - 1) / BACKING_BITS else 1;
+    var tested_blocks: [BLOCKS]Tested.IMPL.BACKING_INT = undefined;
+    if (comptime FIELD_LAYOUT == .PACKED_BITS) {
+        tested_blocks = @splat(0);
+    }
+    var tested = if (comptime FIELD_LAYOUT == .PACKED_BITS)
+        Tested.from_packed_slice_set_empty(tested_blocks[0..])
+    else
+        Tested.from_slice_set_empty(tested_buf[0..]);
+    if (comptime INDEX_LAYOUT == .RING_BUFFER) {
+        tested.root_offset = @intCast(ROOT_OFFSET % CAP);
+    }
+    try Test.expect_true_src(tested.get_cap() >= CAP, @src(), "fixed test capacity must be at least CAP", .{});
+
+    var rand_impl = Root.Rand.create_new_default_prng_seeded_from_num(seed);
+    const rand = rand_impl.random();
+    const desc = "fixed differential {s}/{s}/{s} failed at op {d}";
+    const desc_args = .{ @typeName(ELEM), @tagName(FIELD_LAYOUT), @tagName(INDEX_LAYOUT) };
+
+    var op_i: usize = 0;
+    while (op_i < NUM_OPS) : (op_i += 1) {
+        const len: usize = @intCast(model.get_len());
+        const op = rand.intRangeAtMost(u8, 0, 21);
+        switch (op) {
+            0 => if (len < CAP) {
+                const v = randomElement(ELEM, rand);
+                model.append_one_assume_cap(v);
+                tested.append_one_assume_cap(v);
+            },
+            1 => if (len < CAP) {
+                const v = randomElement(ELEM, rand);
+                model.prepend_one_assume_cap(v);
+                tested.prepend_one_assume_cap(v);
+            },
+            2 => if (len < CAP) {
+                const idx: IDX = @intCast(rand.intRangeAtMost(usize, 0, len));
+                const v = randomElement(ELEM, rand);
+                model.insert_one_assume_cap(idx, v);
+                tested.insert_one_assume_cap(idx, v);
+            },
+            3 => if (len > 0) {
+                const idx: IDX = @intCast(rand.intRangeAtMost(usize, 0, len - 1));
+                const a = model.remove_one(idx);
+                const b = tested.remove_one(idx);
+                try Test.expect_equal_src(a, b, @src(), desc, desc_args ++ .{op_i});
+            },
+            4 => if (len > 0) {
+                const idx: IDX = @intCast(rand.intRangeAtMost(usize, 0, len - 1));
+                const a = model.swap_remove_one(idx);
+                const b = tested.swap_remove_one(idx);
+                try Test.expect_equal_src(a, b, @src(), desc, desc_args ++ .{op_i});
+            },
+            5 => if (len > 0) {
+                const start = rand.intRangeAtMost(usize, 0, len - 1);
+                const count = rand.intRangeAtMost(usize, 1, len - start);
+                model.delete_count(@intCast(start), @intCast(count));
+                tested.delete_count(@intCast(start), @intCast(count));
+            },
+            6 => if (len > 0) {
+                const start = rand.intRangeAtMost(usize, 0, len - 1);
+                const count = rand.intRangeAtMost(usize, 1, len - start);
+                model.swap_delete_count(@intCast(start), @intCast(count));
+                tested.swap_delete_count(@intCast(start), @intCast(count));
+            },
+            7 => if (len > 0) {
+                const idx: IDX = @intCast(rand.intRangeAtMost(usize, 0, len - 1));
+                const v = randomElement(ELEM, rand);
+                model.set(idx, v);
+                tested.set(idx, v);
+            },
+            8 => {
+                model.reverse();
+                tested.reverse();
+            },
+            9 => {
+                const delta = rand.intRangeAtMost(i64, -20, 20);
+                model.rotate(delta);
+                tested.rotate(delta);
+            },
+            10 => if (len > 1) {
+                const start = rand.intRangeAtMost(usize, 0, len - 2);
+                const end = rand.intRangeAtMost(usize, start + 1, len);
+                const count = rand.intRangeAtMost(usize, 0, len * 2);
+                model.rotate_range_right(@intCast(start), @intCast(end), @intCast(count));
+                tested.rotate_range_right(@intCast(start), @intCast(end), @intCast(count));
+            },
+            11 => if (len > 1) {
+                const old_idx = rand.intRangeAtMost(usize, 0, len - 1);
+                const new_idx = rand.intRangeAtMost(usize, 0, len - 1);
+                if (old_idx != new_idx) {
+                    model.move_one_displace(@intCast(old_idx), @intCast(new_idx));
+                    tested.move_one_displace(@intCast(old_idx), @intCast(new_idx));
+                }
+            },
+            12 => if (len > 1) {
+                const old_start = rand.intRangeAtMost(usize, 0, len - 1);
+                const block_len = rand.intRangeAtMost(usize, 1, len - old_start);
+                const old_end = old_start + block_len;
+                const new_start = rand.intRangeAtMost(usize, 0, len - block_len);
+                if (new_start != old_start) {
+                    model.move_block_displace(@intCast(old_start), @intCast(old_end), @intCast(new_start));
+                    tested.move_block_displace(@intCast(old_start), @intCast(old_end), @intCast(new_start));
+                }
+            },
+            13 => if (len > 1) {
+                const idx_a = rand.intRangeAtMost(usize, 0, len - 1);
+                const idx_b = rand.intRangeAtMost(usize, 0, len - 1);
+                model.swap(@intCast(idx_a), @intCast(idx_b));
+                tested.swap(@intCast(idx_a), @intCast(idx_b));
+            },
+            14 => if (len > 0) {
+                const start = rand.intRangeAtMost(usize, 0, len);
+                const end = rand.intRangeAtMost(usize, start, len);
+                const v = randomElement(ELEM, rand);
+                model.memset_range(v, @intCast(start), @intCast(end));
+                tested.memset_range(v, @intCast(start), @intCast(end));
+            },
+            15 => if (len < CAP) {
+                var vals: [8]ELEM = undefined;
+                const max_n = @min(vals.len, CAP - len);
+                const n = rand.intRangeAtMost(usize, 0, max_n);
+                for (vals[0..n]) |*v| v.* = randomElement(ELEM, rand);
+                const src = Src.from_slice_const_keep_data(vals[0..n]);
+                model.append_many_assume_cap(src);
+                tested.append_many_assume_cap(src);
+            },
+            16 => if (len < CAP) {
+                var vals: [8]ELEM = undefined;
+                const max_n = @min(vals.len, CAP - len);
+                const n = rand.intRangeAtMost(usize, 0, max_n);
+                for (vals[0..n]) |*v| v.* = randomElement(ELEM, rand);
+                const src = Src.from_slice_const_keep_data(vals[0..n]);
+                model.prepend_many_assume_cap(src);
+                tested.prepend_many_assume_cap(src);
+            },
+            17 => if (len < CAP) {
+                var vals: [8]ELEM = undefined;
+                const max_n = @min(vals.len, CAP - len);
+                const n = rand.intRangeAtMost(usize, 0, max_n);
+                for (vals[0..n]) |*v| v.* = randomElement(ELEM, rand);
+                const src = Src.from_slice_const_keep_data(vals[0..n]);
+                const idx: IDX = @intCast(rand.intRangeAtMost(usize, 0, len));
+                model.insert_many_assume_cap(idx, src);
+                tested.insert_many_assume_cap(idx, src);
+            },
+            18 => {
+                model.clear();
+                tested.clear();
+            },
+            19 => if (comptime isSortable(ELEM)) {
+                model.insertion_sort_implicit();
+                tested.insertion_sort_implicit();
+            },
+            20 => if (comptime isSortable(ELEM)) {
+                model.quicksort_implicit();
+                tested.quicksort_implicit();
+            },
+            21 => if (comptime isSortable(ELEM)) {
+                model.heapsort_implicit();
+                tested.heapsort_implicit();
+            },
+            else => unreachable,
+        }
+
+        try expectListsEqual(Model, Tested, model, tested, @src(), desc, desc_args ++ .{op_i});
+    }
+}
+
+test "ListSlice -> fixed-buffer differential (ring wrap and packed ring wrap)" {
+    @setEvalBranchQuota(1_000_000);
+    const SplitItem = struct { a: u32, b: u16, c: u8 };
+    const PackedItem = packed struct { a: u3, b: u2, c: u1 };
+    try runFixedDifferential(u32, .WHOLE_STRUCTS, .RING_BUFFER, 37, 31, 400, 0xabcdef0123456789);
+    try runFixedDifferential(u32, .WHOLE_STRUCTS, .RING_BUFFER, 16, 15, 250, 0x0123456789abcdef);
+    try runFixedDifferential(u32, .WHOLE_STRUCTS, .RING_BUFFER, 16, 0, 250, 0x1111111111111111);
+    try runFixedDifferential(SplitItem, .SPLIT_FIELDS, .RING_BUFFER, 23, 20, 300, 0x2222222222222222);
+    try runFixedDifferential(u5, .PACKED_BITS, .SERIAL_INDEXES, 100, 0, 350, 0x3333333333333333);
+    try runFixedDifferential(u5, .PACKED_BITS, .RING_BUFFER, 100, 97, 400, 0x4444444444444444);
+    try runFixedDifferential(u3, .PACKED_BITS, .RING_BUFFER, 47, 40, 350, 0x5555555555555555);
+    try runFixedDifferential(bool, .PACKED_BITS, .RING_BUFFER, 130, 129, 300, 0x6666666666666666);
+    try runFixedDifferential(PackedItem, .PACKED_BITS, .RING_BUFFER, 70, 67, 300, 0x7777777777777777);
+}
+
+test "ListSlice -> ring buffer capacity changes preserve logical contents" {
+    const L = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .RING_BUFFER);
+    var buf: [16]u32 = @splat(0);
+    var list = L.from_slice_set_empty(buf[0..]);
+    list.set_root_cap(8);
+    list.root_offset = 6;
+    for (0..5) |i| list.append_one_assume_cap(@intCast(i + 1));
+    try expectListEqual(L, list, &.{ 1, 2, 3, 4, 5 }, @src(), "ring cap change setup", .{});
+
+    list.set_root_cap(10);
+    try Test.expect_equal_src(list.get_cap(), 10, @src(), "ring set_root_cap increases cap", .{});
+    try Test.expect_equal_src(list.root_offset, 0, @src(), "ring set_root_cap normalizes offset", .{});
+    try expectListEqual(L, list, &.{ 1, 2, 3, 4, 5 }, @src(), "ring set_root_cap preserves contents", .{});
+
+    list.incr_root_cap(3);
+    try Test.expect_equal_src(list.get_cap(), 13, @src(), "ring incr_root_cap", .{});
+    try expectListEqual(L, list, &.{ 1, 2, 3, 4, 5 }, @src(), "ring incr_root_cap preserves contents", .{});
+
+    list.decr_root_cap(4);
+    try Test.expect_equal_src(list.get_cap(), 9, @src(), "ring decr_root_cap", .{});
+    try expectListEqual(L, list, &.{ 1, 2, 3, 4, 5 }, @src(), "ring decr_root_cap preserves contents", .{});
+
+    {
+        // Shrinking a wrapped ring must normalize the wrapping layout first.
+        var buf2: [16]u32 = @splat(0);
+        var wrapped = L.from_slice_set_empty(buf2[0..]);
+        wrapped.set_root_cap(9);
+        wrapped.root_offset = 7;
+        for (0..5) |i| wrapped.append_one_assume_cap(@intCast(i + 1));
+        try expectListEqual(L, wrapped, &.{ 1, 2, 3, 4, 5 }, @src(), "ring wrapped shrink setup", .{});
+        wrapped.decr_root_cap(3);
+        try Test.expect_equal_src(wrapped.get_cap(), 6, @src(), "ring decr_root_cap wrapped", .{});
+        try Test.expect_equal_src(wrapped.root_offset, 0, @src(), "ring decr_root_cap wrapped normalizes", .{});
+        try expectListEqual(L, wrapped, &.{ 1, 2, 3, 4, 5 }, @src(), "ring decr_root_cap wrapped preserves contents", .{});
+    }
+
+    list.decr_root_cap_clamped(100);
+    try Test.expect_equal_src(list.get_cap(), 0, @src(), "ring decr_root_cap_clamped", .{});
+    try Test.expect_equal_src(list.get_len(), 0, @src(), "ring decr_root_cap_clamped clamps len", .{});
+
+    {
+        const Item = struct { a: u32, b: u16 };
+        const LS = ListNotAllocatedAdvanced(Item, .SPLIT_FIELDS, .SERIAL_INDEXES);
+        var sbuf: [12]Item = undefined;
+        var split = LS.from_slice_set_empty(sbuf[0..]);
+        for (0..5) |i| split.append_one_assume_cap(.{ .a = @intCast(i + 1), .b = @intCast(i + 21) });
+        split.set_root_cap(8);
+        for (0..5) |i| {
+            const v = split.get(@intCast(i));
+            try Test.expect_equal_src(v.a, @as(u32, @intCast(i + 1)), @src(), "split serial shrink a {d}", .{i});
+            try Test.expect_equal_src(v.b, @as(u16, @intCast(i + 21)), @src(), "split serial shrink b {d}", .{i});
+        }
+        split.incr_root_cap(4);
+        for (0..5) |i| {
+            const v = split.get(@intCast(i));
+            try Test.expect_equal_src(v.a, @as(u32, @intCast(i + 1)), @src(), "split serial grow a {d}", .{i});
+            try Test.expect_equal_src(v.b, @as(u16, @intCast(i + 21)), @src(), "split serial grow b {d}", .{i});
+        }
+    }
+
+    {
+        const Item = struct { a: u32, b: u16 };
+        const LS = ListNotAllocatedAdvanced(Item, .SPLIT_FIELDS, .RING_BUFFER);
+        var sbuf: [12]Item = undefined;
+        var split = LS.from_slice_set_empty(sbuf[0..]);
+        split.set_root_cap(8);
+        split.root_offset = 6;
+        for (0..5) |i| split.append_one_assume_cap(.{ .a = @intCast(i + 1), .b = @intCast(i + 11) });
+        split.set_root_cap(10);
+        try Test.expect_equal_src(split.root_offset, 0, @src(), "ring split set_root_cap normalizes", .{});
+        for (0..5) |i| {
+            const v = split.get(@intCast(i));
+            try Test.expect_equal_src(v.a, @as(u32, @intCast(i + 1)), @src(), "ring split cap change a {d}", .{i});
+            try Test.expect_equal_src(v.b, @as(u16, @intCast(i + 11)), @src(), "ring split cap change b {d}", .{i});
+        }
+    }
+
+    {
+        const LP = ListNotAllocatedAdvanced(u3, .PACKED_BITS, .RING_BUFFER);
+        var blocks: [4]usize = @splat(0);
+        var packed_list = LP.from_packed_slice_set_empty(blocks[0..]);
+        packed_list.set_root_cap(12);
+        packed_list.root_offset = 10;
+        for (0..5) |i| packed_list.append_one_assume_cap(@intCast(i + 1));
+        try expectListEqual(LP, packed_list, &.{ 1, 2, 3, 4, 5 }, @src(), "packed ring cap change setup", .{});
+
+        packed_list.set_root_cap(20);
+        try Test.expect_equal_src(packed_list.get_cap(), 20, @src(), "packed ring set_root_cap", .{});
+        try Test.expect_equal_src(packed_list.root_offset, 0, @src(), "packed ring set_root_cap normalizes", .{});
+        try expectListEqual(LP, packed_list, &.{ 1, 2, 3, 4, 5 }, @src(), "packed ring set_root_cap preserves contents", .{});
+
+        packed_list.decr_root_cap(16);
+        try Test.expect_equal_src(packed_list.get_cap(), 4, @src(), "packed ring decr_root_cap", .{});
+        try Test.expect_equal_src(packed_list.get_len(), 4, @src(), "packed ring decr_root_cap clamps len", .{});
+        try expectListEqual(LP, packed_list, &.{ 1, 2, 3, 4 }, @src(), "packed ring decr_root_cap keeps prefix", .{});
+    }
+}
+
+test "ListSlice -> packed bits backing slices and references" {
+    @setEvalBranchQuota(500_000);
+    const alloc = std.testing.allocator;
+
+    {
+        const L = ListNotAllocatedAdvanced(u5, .PACKED_BITS, .SERIAL_INDEXES);
+        var one_block: [1]usize = @splat(0);
+        var list = L.from_packed_slice_set_empty(one_block[0..]);
+        try Test.expect_equal_src(list.get_cap(), 12, @src(), "u5 one-block capacity", .{});
+        try Test.expect_equal_src(list.get_len(), 0, @src(), "u5 set_empty len", .{});
+
+        var two_blocks: [2]usize = @splat(0);
+        var full = L.from_packed_slice_keep_data(two_blocks[0..]);
+        try Test.expect_equal_src(full.get_cap(), 25, @src(), "u5 two-block capacity", .{});
+        try Test.expect_equal_src(full.get_len(), 25, @src(), "u5 keep_data len", .{});
+        for (0..25) |i| full.set(@intCast(i), @intCast(i % 32));
+        for (0..25) |i| {
+            try Test.expect_equal_src(full.get(@intCast(i)), @as(u5, @intCast(i % 32)), @src(), "u5 keep_data value {d}", .{i});
+        }
+    }
+
+    {
+        const L = ListNotAllocatedAdvanced(u5, .PACKED_BITS, .RING_BUFFER);
+        var blocks: [4]usize = @splat(0);
+        var base = L.from_packed_slice_set_empty(blocks[0..]);
+        base.set_root_cap(37);
+        base.root_offset = 30;
+        for (0..25) |i| base.append_one_assume_cap(@intCast(i + 1));
+        try expectListEqual(L, base, blk: {
+            var expected: [25]u5 = undefined;
+            for (0..25) |i| expected[i] = @intCast(i + 1);
+            break :blk expected[0..];
+        }, @src(), "packed ring slice base", .{});
+
+        var s = base.slice(3, 17);
+        try Test.expect_equal_src(s.get_len(), 14, @src(), "packed ring slice len", .{});
+        for (0..14) |i| {
+            try Test.expect_equal_src(s.get(@intCast(i)), @as(u5, @intCast(i + 4)), @src(), "packed ring slice value {d}", .{i});
+        }
+        s.set(0, 31);
+        try Test.expect_equal_src(base.get(3), @as(u5, 31), @src(), "packed ring slice write through", .{});
+
+        s.prepend_one_assume_cap(30);
+        try Test.expect_equal_src(s.get_len(), 15, @src(), "packed ring slice prepend len", .{});
+        try Test.expect_equal_src(s.get(0), @as(u5, 30), @src(), "packed ring slice prepend value", .{});
+        try Test.expect_equal_src(s.get(1), @as(u5, 31), @src(), "packed ring slice prepend keeps old first", .{});
+
+        s.append_one_assume_cap(29);
+        try Test.expect_equal_src(s.get(15), @as(u5, 29), @src(), "packed ring slice append value", .{});
+
+        s.insert_one_assume_cap(2, 28);
+        try Test.expect_equal_src(s.get(2), @as(u5, 28), @src(), "packed ring slice insert value", .{});
+
+        const first = s.split_off_slice_from_start(4);
+        try Test.expect_equal_src(first.get_len(), 4, @src(), "packed ring split off first len", .{});
+        for (0..4) |i| {
+            const expected: u5 = switch (i) {
+                0 => 30,
+                1 => 31,
+                2 => 28,
+                3 => 5,
+                else => unreachable,
+            };
+            try Test.expect_equal_src(first.get(@intCast(i)), expected, @src(), "packed ring split off first value {d}", .{i});
+        }
+        try Test.expect_equal_src(s.get_len(), 13, @src(), "packed ring split off rest len", .{});
+
+        const last = s.split_off_slice_from_end_const(2);
+        try Test.expect_equal_src(last.get_len(), 2, @src(), "packed ring split off last len", .{});
+        try Test.expect_equal_src(s.get_len(), 11, @src(), "packed ring split off rest len 2", .{});
+
+        const const_slice = base.slice_const(4, 12);
+        for (0..8) |i| {
+            try Test.expect_equal_src(const_slice.get(@intCast(i)), base.get(@intCast(i + 4)), @src(), "packed ring const slice {d}", .{i});
+        }
+    }
+
+    {
+        const L = ListAllocatedAdvanced(u5, .PACKED_BITS, .SERIAL_INDEXES);
+        const blocks = try alloc.alloc(usize, 3);
+        @memset(blocks, 0);
+        var list = L.from_allocated_packed_slice_keep_data(blocks, {});
+        try Test.expect_equal_src(list.get_len(), 38, @src(), "allocated packed backing len", .{});
+        list.set_len_unchecked(8);
+        for (0..8) |i| list.set(@intCast(i), @intCast(31 - i));
+        for (0..8) |i| {
+            try Test.expect_equal_src(list.get(@intCast(i)), @as(u5, @intCast(31 - i)), @src(), "allocated packed backing value {d}", .{i});
+        }
+        list.free(alloc);
+    }
+}
+
+test "ListSlice -> ring/packed copy, filtering, and iteration" {
+    const Ring = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .RING_BUFFER);
+    const RingSlice = SliceMutableAdvanced(u32, .WHOLE_STRUCTS, .RING_BUFFER);
+    const PackedRing = ListNotAllocatedAdvanced(u5, .PACKED_BITS, .RING_BUFFER);
+    const Serial = ListAllocatedAdvanced(u32, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const PackedSerial = ListAllocatedAdvanced(u5, .PACKED_BITS, .SERIAL_INDEXES);
+    const alloc = std.testing.allocator;
+
+    {
+        var buf: [10]u32 = @splat(0);
+        var ring = Ring.from_slice_set_empty(buf[0..]);
+        ring.root_offset = 7;
+        for (0..8) |i| ring.append_one_assume_cap(@intCast(i + 1));
+
+        var dest_buf: [16]u32 = @splat(0);
+        var dest = Serial.from_allocated_slice_set_empty(dest_buf[0..], {});
+        dest.set_len_unchecked(16);
+        ring.copy_entire_self_to_dest_range(&dest, 3);
+        for (0..8) |i| {
+            try Test.expect_equal_src(dest.get(@intCast(i + 3)), @as(u32, @intCast(i + 1)), @src(), "ring copy to serial {d}", .{i});
+        }
+
+        var ring_dest_buf: [16]u32 = @splat(0);
+        var ring_dest = Ring.from_slice_set_empty(ring_dest_buf[0..]);
+        ring_dest.set_len_unchecked(16);
+        ring.copy_entire_self_to_dest_start(&ring_dest);
+        try expectListEqual(RingSlice, ring_dest.slice_from_start(8), &.{ 1, 2, 3, 4, 5, 6, 7, 8 }, @src(), "ring copy to ring", .{});
+
+        // Ordered and swap filtered deletes across the wrap point.
+        var filtered_buf: [10]u32 = @splat(0);
+        var filtered = Ring.from_slice_set_empty(filtered_buf[0..]);
+        filtered.root_offset = 8;
+        for (0..8) |i| filtered.append_one_assume_cap(@intCast(i));
+        const F = struct {
+            fn isEven(list: Ring, idx: u32, _: void, _: void) bool {
+                return list.get(idx) % 2 == 0;
+            }
+        };
+        try Test.expect_equal_src(filtered.delete_filtered({}, {}, .RUNTIME_FN_PTR, F.isEven, {}), 4, @src(), "ring delete_filtered count", .{});
+        try expectListEqual(Ring, filtered, &.{ 1, 3, 5, 7 }, @src(), "ring delete_filtered contents", .{});
+
+        // Iteration order must follow logical order, not physical storage order.
+        const Ctx = struct {
+            values: [8]u32 = undefined,
+            len: usize = 0,
+        };
+        const Iter = struct {
+            fn record(list: Ring, idx: u32, ctx: *Ctx, _: void) void {
+                ctx.values[ctx.len] = list.get(idx);
+                ctx.len += 1;
+            }
+        };
+        var ctx = Ctx{};
+        try Test.expect_equal_src(filtered.for_each_with_context(8, &ctx, Iter.record), 4, @src(), "ring for_each count", .{});
+        try Test.expect_slices_equal_t_src(u32, &.{ 1, 3, 5, 7 }, ctx.values[0..ctx.len], @src(), "ring for_each order", .{});
+
+        ctx.len = 0;
+        try Test.expect_equal_src(filtered.for_each_reverse_with_context(8, &ctx, Iter.record), 4, @src(), "ring for_each reverse count", .{});
+        try Test.expect_slices_equal_t_src(u32, &.{ 7, 5, 3, 1 }, ctx.values[0..ctx.len], @src(), "ring for_each reverse order", .{});
+    }
+
+    {
+        var blocks: [4]usize = @splat(0);
+        var src = PackedRing.from_packed_slice_set_empty(blocks[0..]);
+        src.set_root_cap(20);
+        src.root_offset = 17;
+        for (0..16) |i| src.append_one_assume_cap(@intCast((i * 3) % 32));
+
+        var dest = PackedSerial.allocate_new(16, alloc);
+        defer dest.free_if_non_zero(alloc);
+        dest.set_len_unchecked(16);
+        src.copy_entire_self_to_dest_start(&dest);
+        try expectListsEqual(PackedRing, PackedSerial, src, dest, @src(), "packed ring copy to packed serial", .{});
+
+        src.reverse();
+        var expected: [16]u5 = undefined;
+        for (0..16) |i| expected[i] = @intCast(((15 - i) * 3) % 32);
+        try expectListEqual(PackedRing, src, expected[0..], @src(), "packed ring reverse", .{});
+
+        src.insertion_sort_implicit();
+        for (0..15) |i| {
+            try Test.expect_true_src(src.get(@intCast(i)) <= src.get(@intCast(i + 1)), @src(), "packed ring sorted order {d}", .{i});
+        }
+        const search_val = src.get(5);
+        const found = src.binary_search_implicit(search_val);
+        try Test.expect_true_src(found != null and src.get(found.?) == search_val, @src(), "packed ring binary search", .{});
+    }
+}
+
+test "ListSlice -> packed bits signed enum and integer bit patterns" {
+    @setEvalBranchQuota(200_000);
+    const alloc = std.testing.allocator;
+
+    {
+        const E = enum(i4) { neg_low = -8, neg_one = -1, zero = 0, pos_one = 1, pos_high = 7 };
+        const L = ListAllocatedAdvanced(E, .PACKED_BITS, .SERIAL_INDEXES);
+        try Test.expect_equal_src(L.LIST_DEF.FIELD_LAYOUT, .PACKED_BITS, @src(), "signed enum stays packed", .{});
+        var list = L.allocate_new(8, alloc);
+        defer list.free_if_non_zero(alloc);
+        const values = [_]E{ .neg_low, .neg_one, .zero, .pos_one, .pos_high, .neg_low, .pos_high };
+        for (values) |v| list.append_one(v, alloc);
+        for (values, 0..) |v, i| {
+            try Test.expect_equal_src(list.get(@intCast(i)), v, @src(), "signed enum packed get {d}", .{i});
+        }
+
+        const LR = ListAllocatedAdvanced(E, .PACKED_BITS, .RING_BUFFER);
+        var ring = LR.allocate_new(5, alloc);
+        defer ring.free_if_non_zero(alloc);
+        ring.root_offset = 4;
+        for (values) |v| ring.append_one(v, alloc);
+        for (values, 0..) |v, i| {
+            try Test.expect_equal_src(ring.get(@intCast(i)), v, @src(), "signed enum packed ring get {d}", .{i});
+        }
+    }
+
+    {
+        const L = ListAllocatedAdvanced(i3, .PACKED_BITS, .SERIAL_INDEXES);
+        var list = L.allocate_new(16, alloc);
+        defer list.free_if_non_zero(alloc);
+        const values = [_]i3{ -4, -3, -2, -1, 0, 1, 2, 3, -4, 3 };
+        for (values) |v| list.append_one(v, alloc);
+        for (values, 0..) |v, i| {
+            try Test.expect_equal_src(list.get(@intCast(i)), v, @src(), "signed int packed get {d}", .{i});
+        }
+        list.reverse();
+        for (values, 0..) |_, i| {
+            try Test.expect_equal_src(list.get(@intCast(i)), values[values.len - 1 - i], @src(), "signed int packed reversed get {d}", .{i});
+        }
+    }
+}
+
+test "ListSlice -> std reader/writer with ring and packed layouts" {
+    const alloc = std.testing.allocator;
+
+    {
+        // Non-1-byte ring elements exercise partial element reads and writes.
+        const Ring = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .RING_BUFFER);
+        var buf: [8]u32 = @splat(0);
+        var list = Ring.from_slice_set_empty(buf[0..]);
+        list.root_offset = 6;
+        const values = [_]u32{ 0x01020304, 0x11121314, 0x21222324, 0x31323334, 0x41424344, 0x51525354 };
+        for (values) |v| list.append_one_assume_cap(v);
+
+        var expected_bytes: [values.len * @sizeOf(u32)]u8 = undefined;
+        for (values, 0..) |v, i| {
+            const bytes: [@sizeOf(u32)]u8 = @bitCast(v);
+            @memcpy(expected_bytes[i * @sizeOf(u32) ..][0..@sizeOf(u32)], bytes[0..]);
+        }
+
+        var read_buffer: [3]u8 = undefined;
+        var reader = list.std_reader(read_buffer[0..]);
+        var actual_bytes: [expected_bytes.len]u8 = undefined;
+        var pos: usize = 0;
+        while (pos < actual_bytes.len) {
+            const chunk = @min(3, actual_bytes.len - pos);
+            try reader.interface().readSliceAll(actual_bytes[pos..][0..chunk]);
+            pos += chunk;
+        }
+        try Test.expect_slices_equal_t_src(u8, expected_bytes[0..], actual_bytes[0..], @src(), "ring std_reader partial bytes", .{});
+
+        const RingAlloc = ListAllocatedAdvanced(u32, .WHOLE_STRUCTS, .RING_BUFFER);
+        var written = RingAlloc.allocate_new(4, alloc);
+        defer written.free_if_non_zero(alloc);
+        written.root_offset = 3;
+        var write_buffer: [5]u8 = undefined;
+        var writer = written.std_writer_with_alloc(write_buffer[0..], alloc, .GROW_BY_100_PERCENT);
+        pos = 0;
+        while (pos < expected_bytes.len) {
+            const chunk = @min(3, expected_bytes.len - pos);
+            try writer.interface().writeAll(expected_bytes[pos..][0..chunk]);
+            pos += chunk;
+        }
+        try writer.interface().flush();
+        try Test.expect_equal_src(written.get_len(), @as(u32, @intCast(values.len)), @src(), "ring std_writer len", .{});
+        for (values, 0..) |v, i| {
+            try Test.expect_equal_src(written.get(@intCast(i)), v, @src(), "ring std_writer value {d}", .{i});
+        }
+    }
+
+    {
+        const Ring = ListNotAllocatedAdvanced(u5, .PACKED_BITS, .RING_BUFFER);
+        var buf: [4]usize = @splat(0);
+        var list = Ring.from_packed_slice_set_empty(buf[0..]);
+        list.set_root_cap(20);
+        list.root_offset = 17;
+        const values = [_]u5{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+        for (values) |v| list.append_one_assume_cap(v);
+
+        var read_buffer: [2]u8 = undefined;
+        var reader = list.std_reader(read_buffer[0..]);
+        var actual_bytes: [values.len]u8 = undefined;
+        var pos: usize = 0;
+        while (pos < actual_bytes.len) {
+            const chunk = @min(2, actual_bytes.len - pos);
+            try reader.interface().readSliceAll(actual_bytes[pos..][0..chunk]);
+            pos += chunk;
+        }
+        for (values, 0..) |v, i| {
+            try Test.expect_equal_src(actual_bytes[i], @as(u8, @intCast(v)), @src(), "packed ring std_reader value {d}", .{i});
+        }
+
+        const RingAlloc = ListAllocatedAdvanced(u5, .PACKED_BITS, .RING_BUFFER);
+        var written = RingAlloc.allocate_new(16, alloc);
+        defer written.free_if_non_zero(alloc);
+        written.root_offset = 13;
+        var write_buffer: [3]u8 = undefined;
+        var writer = written.std_writer_with_alloc(write_buffer[0..], alloc, .GROW_BY_100_PERCENT);
+        pos = 0;
+        while (pos < values.len) {
+            const chunk = @min(2, values.len - pos);
+            var chunk_bytes: [2]u8 = undefined;
+            for (0..chunk) |i| chunk_bytes[i] = @intCast(values[pos + i]);
+            try writer.interface().writeAll(chunk_bytes[0..chunk]);
+            pos += chunk;
+        }
+        try writer.interface().flush();
+        try Test.expect_equal_src(written.get_len(), @as(u32, @intCast(values.len)), @src(), "packed ring std_writer len", .{});
+        for (values, 0..) |v, i| {
+            try Test.expect_equal_src(written.get(@intCast(i)), v, @src(), "packed ring std_writer value {d}", .{i});
+        }
+    }
+}
+
+test "ListSlice -> memset_cap writes beyond the current length" {
+    const L = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    var buf: [8]u32 = @splat(0);
+    var list = L.from_slice_set_empty(buf[0..]);
+    list.set_len_unchecked(3);
+    list.set(0, 1);
+    list.set(1, 2);
+    list.set(2, 3);
+    list.memset_cap(7);
+    try Test.expect_equal_src(list.get_len(), 3, @src(), "serial memset_cap keeps len", .{});
+    try expectListEqual(L, list, &.{ 7, 7, 7 }, @src(), "serial memset_cap within len", .{});
+    list.set_len_to_cap();
+    try expectListEqual(L, list, &.{ 7, 7, 7, 7, 7, 7, 7, 7 }, @src(), "serial memset_cap entire cap", .{});
+
+    const R = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .RING_BUFFER);
+    var rbuf: [8]u32 = @splat(0);
+    var ring = R.from_slice_set_empty(rbuf[0..]);
+    ring.root_offset = 6;
+    ring.set_len_unchecked(2);
+    ring.set(0, 1);
+    ring.set(1, 2);
+    ring.memset_cap(9);
+    try Test.expect_equal_src(ring.get_len(), 2, @src(), "ring memset_cap keeps len", .{});
+    try expectListEqual(R, ring, &.{ 9, 9 }, @src(), "ring memset_cap within len", .{});
+    ring.set_len_to_cap();
+    try expectListEqual(R, ring, &.{ 9, 9, 9, 9, 9, 9, 9, 9 }, @src(), "ring memset_cap entire cap", .{});
+
+    const Item = struct { a: u32, b: u16 };
+    const S = ListNotAllocatedAdvanced(Item, .SPLIT_FIELDS, .SERIAL_INDEXES);
+    var sbuf: [8]Item = undefined;
+    var split = S.from_slice_set_empty(sbuf[0..]);
+    split.set_len_unchecked(2);
+    split.memset_field_cap(.a, 0xAAAA);
+    split.set_len_to_cap();
+    for (0..8) |i| {
+        try Test.expect_equal_src(split.get(@intCast(i)).a, @as(u32, 0xAAAA), @src(), "split memset_field_cap a {d}", .{i});
+    }
+}
+
+test "ListSlice -> packed bits capacity rounds to whole backing blocks" {
+    @setEvalBranchQuota(200_000);
+    const alloc = std.testing.allocator;
+
+    {
+        // `u2` and `u4` have integral elements-per-block; `bool` covers `u1`.
+        const L = ListAllocatedAdvanced(u2, .PACKED_BITS, .SERIAL_INDEXES);
+        const epb = L.IMPL.BACKING_BITS / L.IMPL.BITS;
+        var list = L.allocate_new(41, alloc);
+        defer list.free_if_non_zero(alloc);
+        try Test.expect_equal_src(list.get_cap(), @as(u32, @intCast(((41 + epb - 1) / epb) * epb)), @src(), "u2 allocate_new rounded cap", .{});
+        try Test.expect_equal_src(list.get_cap() % epb, 0, @src(), "u2 allocate_new cap multiple", .{});
+
+        list.resize_capacity_exact(17, alloc);
+        try Test.expect_equal_src(list.get_cap(), @as(u32, @intCast(((17 + epb - 1) / epb) * epb)), @src(), "u2 resize exact rounded cap", .{});
+
+        list.resize_capacity_exact(200, alloc);
+        try Test.expect_equal_src(list.get_cap(), @as(u32, @intCast(((200 + epb - 1) / epb) * epb)), @src(), "u2 grow exact rounded cap", .{});
+        try Test.expect_equal_src(list.get_cap() % epb, 0, @src(), "u2 grow cap multiple", .{});
+    }
+
+    {
+        const L = ListAllocatedAdvanced(u4, .PACKED_BITS, .RING_BUFFER);
+        const epb = L.IMPL.BACKING_BITS / L.IMPL.BITS;
+        var list = L.allocate_new_set_len(9, alloc);
+        defer list.free_if_non_zero(alloc);
+        try Test.expect_equal_src(list.get_len(), 9, @src(), "u4 allocate_new_set_len len", .{});
+        try Test.expect_equal_src(list.get_cap(), @as(u32, @intCast(((9 + epb - 1) / epb) * epb)), @src(), "u4 allocate_new_set_len rounded cap", .{});
+    }
+
+    {
+        const L = ListAllocatedAdvanced(bool, .PACKED_BITS, .RING_BUFFER);
+        const epb = L.IMPL.BACKING_BITS / L.IMPL.BITS;
+        var list = L.allocate_new(5, alloc);
+        defer list.free_if_non_zero(alloc);
+        try Test.expect_equal_src(list.get_cap(), @as(u32, @intCast(epb)), @src(), "bool allocate_new rounded cap", .{});
+    }
+}
+
+test "ListSlice -> packed bits blockwise moves" {
+    @setEvalBranchQuota(500_000);
+    const CAP: usize = 128;
+    const Model = ListNotAllocatedAdvanced(u2, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const PackedSerial = ListNotAllocatedAdvanced(u2, .PACKED_BITS, .SERIAL_INDEXES);
+    const PackedRing = ListNotAllocatedAdvanced(u2, .PACKED_BITS, .RING_BUFFER);
+    const epb = PackedSerial.IMPL.BACKING_BITS / PackedSerial.IMPL.BITS;
+    try Test.expect_equal_src(CAP % epb, 0, @src(), "packed blockwise test capacity", .{});
+
+    const Case = struct { old_start: u32, old_end: u32, new_start: u32 };
+    const cases = [_]Case{
+        .{ .old_start = 5, .old_end = 37, .new_start = 37 },
+        .{ .old_start = 5, .old_end = 69, .new_start = 37 },
+        .{ .old_start = 32, .old_end = 96, .new_start = 64 },
+        .{ .old_start = 37, .old_end = 69, .new_start = 5 },
+        .{ .old_start = 37, .old_end = 101, .new_start = 5 },
+        .{ .old_start = 64, .old_end = 128, .new_start = 32 },
+    };
+
+    var model_buf: [CAP]u2 = undefined;
+    var serial_blocks: [CAP * @bitSizeOf(u2) / @bitSizeOf(usize)]usize = @splat(0);
+    var ring_blocks: [CAP * @bitSizeOf(u2) / @bitSizeOf(usize)]usize = @splat(0);
+    var model = Model.from_slice_set_empty(model_buf[0..]);
+    var serial = PackedSerial.from_packed_slice_set_empty(serial_blocks[0..]);
+    var ring = PackedRing.from_packed_slice_set_empty(ring_blocks[0..]);
+    try Test.expect_equal_src(serial.get_cap(), @as(u32, CAP), @src(), "packed blockwise serial cap", .{});
+    try Test.expect_equal_src(ring.get_cap(), @as(u32, CAP), @src(), "packed blockwise ring cap", .{});
+    ring.root_offset = 101;
+
+    for (cases) |case| {
+        model.set_len_to_cap();
+        serial.set_len_to_cap();
+        ring.set_len_to_cap();
+        for (0..CAP) |i| {
+            const v: u2 = @intCast(i % 4);
+            model.set(@intCast(i), v);
+            serial.set(@intCast(i), v);
+            ring.set(@intCast(i), v);
+        }
+        try expectListsEqual(Model, PackedSerial, model, serial, @src(), "packed blockwise setup serial", .{});
+        try expectListsEqual(Model, PackedRing, model, ring, @src(), "packed blockwise setup ring", .{});
+
+        if (case.new_start > case.old_start) {
+            model.move_block_right_overwrite(case.old_start, case.old_end, case.new_start);
+            serial.move_block_right_overwrite(case.old_start, case.old_end, case.new_start);
+            ring.move_block_right_overwrite(case.old_start, case.old_end, case.new_start);
+        } else {
+            model.move_block_left_overwrite(case.old_start, case.old_end, case.new_start);
+            serial.move_block_left_overwrite(case.old_start, case.old_end, case.new_start);
+            ring.move_block_left_overwrite(case.old_start, case.old_end, case.new_start);
+        }
+
+        try expectListsEqual(Model, PackedSerial, model, serial, @src(), "packed blockwise serial move", .{});
+        try expectListsEqual(Model, PackedRing, model, ring, @src(), "packed blockwise ring move", .{});
+    }
 }

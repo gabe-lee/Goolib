@@ -91,7 +91,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         pub const SPLIT = FIELD_LAYOUT == .SPLIT_FIELDS;
         pub const PACKED_BITS = FIELD_LAYOUT == .PACKED_BITS;
         pub const BITS: comptime_int = if (PACKED_BITS) @bitSizeOf(ELEM) else 0;
-        const ELEMS_PER_BLOCK: comptime_int = if (PACKED_BITS) BITS / BACKING_BITS else 1;
+        /// Number of whole elements that fit in one backing block. Only meaningful when
+        /// `BITS` evenly divides `BACKING_BITS`.
+        const ELEMS_PER_BLOCK: comptime_int = if (PACKED_BITS) BACKING_BITS / BITS else 1;
         /// The integer type used to back sub-byte packed elements in .PACKED_BITS mode. `u64` is
         /// used on platforms where `usize` is narrower than the element bits so that
         /// every supported element size fits in a single block.
@@ -586,7 +588,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             return switch (@typeInfo(ELEM)) {
                 .int, .float, .@"struct", .@"union" => @bitCast(val),
                 .bool => @intFromBool(val),
-                .@"enum" => @intCast(@backingInt(val)),
+                .@"enum" => @bitCast(@backingInt(val)),
                 else => unreachable,
             };
         }
@@ -594,7 +596,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             return switch (@typeInfo(ELEM)) {
                 .int, .float, .@"struct", .@"union" => @bitCast(raw),
                 .bool => raw != 0,
-                .@"enum" => @fromBackingInt(@intCast(raw)),
+                .@"enum" => @fromBackingInt(@bitCast(raw)),
                 else => unreachable,
             };
         }
@@ -634,6 +636,154 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 root[block_idx + 1] = @intCast((combined >> BACKING_BITS) & block_mask);
             }
         }
+        fn memset_packed_elementwise(self: List, val: ELEM, start: IDX, end_exclusive: IDX) void {
+            var i = start;
+            while (i < end_exclusive) : (i += 1) {
+                set_true_idx(self, true_idx(self, i), val);
+            }
+        }
+        /// Requires `BACKING_BITS % BITS == 0`. Ring buffers additionally require
+        /// the capacity to be a whole number of backing blocks.
+        fn memset_packed_blockwise(self: List, val: ELEM, start: IDX, end_exclusive: IDX) void {
+            var num_left = end_exclusive - start;
+            var idx = start;
+            var tidx = true_idx(self, start);
+            while (num_left > 0 and tidx.bit_idx != 0) {
+                set_true_idx(self, tidx, val);
+                idx += 1;
+                tidx = true_idx(self, idx);
+                num_left -= 1;
+            }
+            if (num_left >= ELEMS_PER_BLOCK) {
+                const num_blocks = @divFloor(num_left, ELEMS_PER_BLOCK);
+                const num_elems = num_blocks * ELEMS_PER_BLOCK;
+                var block_set: BACKING_INT = @intCast(elem_to_raw(val));
+                block_set |= block_set << BITS;
+                block_set |= block_set << (BITS * 2);
+                block_set |= block_set << (BITS * 4);
+                if (comptime ELEMS_PER_BLOCK > 8) {
+                    block_set |= block_set << (BITS * 8);
+                }
+                if (comptime ELEMS_PER_BLOCK > 16) {
+                    block_set |= block_set << (BITS * 16);
+                }
+                if (comptime ELEMS_PER_BLOCK > 32) {
+                    block_set |= block_set << (BITS * 32);
+                }
+                const ptr = self.root_ptr.ptr_many_never_null();
+                switch (comptime INDEX_LAYOUT) {
+                    .SERIAL_INDEXES => {
+                        const block_cap = packed_blocks_for_elems(self.root_cap);
+                        assert_with_reason(tidx.idx + num_blocks <= block_cap, @src(), "packed memset would write past the backing block range", .{});
+                        @memset(ptr[tidx.idx..(tidx.idx + num_blocks)], block_set);
+                    },
+                    .RING_BUFFER => {
+                        const total_blocks = @divExact(self.root_cap, ELEMS_PER_BLOCK);
+                        assert_with_reason(tidx.idx < total_blocks, @src(), "packed ring memset start block is out of range", .{});
+                        const first_len = @min(num_blocks, total_blocks - tidx.idx);
+                        const second_len = num_blocks - first_len;
+                        @memset(ptr[tidx.idx..(tidx.idx + first_len)], block_set);
+                        if (second_len > 0) @memset(ptr[0..second_len], block_set);
+                    },
+                }
+                idx += num_elems;
+                tidx = true_idx(self, idx);
+                num_left -= num_elems;
+            }
+            while (num_left > 0) {
+                set_true_idx(self, tidx, val);
+                idx += 1;
+                tidx = true_idx(self, idx);
+                num_left -= 1;
+            }
+        }
+        /// Moves whole backing blocks. Requires source and destination block starts
+        /// to be block-aligned and `num_blocks` to fit in the backing ring.
+        fn move_packed_blocks(self: List, src_logical_start: IDX, dst_logical_start: IDX, num_blocks: IDX, forward: bool) void {
+            const cap_blocks: IDX = @divExact(self.root_cap, ELEMS_PER_BLOCK);
+            const src_block0 = true_idx(self, src_logical_start).idx;
+            const dst_block0 = true_idx(self, dst_logical_start).idx;
+            assert_with_reason(true_idx(self, src_logical_start).bit_idx == 0, @src(), "packed block move source must be block aligned", .{});
+            assert_with_reason(true_idx(self, dst_logical_start).bit_idx == 0, @src(), "packed block move destination must be block aligned", .{});
+            const base = self.root_ptr.ptr_many_never_null();
+            var pieces: [3]RingMovePiece = undefined;
+            var num_pieces: usize = 0;
+            var idx: IDX = 0;
+            while (idx < num_blocks) {
+                const src_phys = (src_block0 + idx) % cap_blocks;
+                const dst_phys = (dst_block0 + idx) % cap_blocks;
+                const piece_len = @min(@min(num_blocks - idx, cap_blocks - src_phys), cap_blocks - dst_phys);
+                assert_with_reason(num_pieces < pieces.len, @src(), "packed block move unexpectedly required more than {d} physical pieces", .{pieces.len});
+                pieces[num_pieces] = .{ .src_phys = src_phys, .dst_phys = dst_phys, .len = piece_len };
+                num_pieces += 1;
+                idx += piece_len;
+            }
+            if (forward) {
+                for (pieces[0..num_pieces]) |piece| {
+                    @memmove(base[piece.dst_phys..][0..piece.len], base[piece.src_phys..][0..piece.len]);
+                }
+            } else {
+                var i = num_pieces;
+                while (i > 0) {
+                    i -= 1;
+                    const piece = pieces[i];
+                    @memmove(base[piece.dst_phys..][0..piece.len], base[piece.src_phys..][0..piece.len]);
+                }
+            }
+        }
+        /// Blockwise packed move used when both endpoints start at the same bit
+        /// offset within a backing block.
+        fn move_packed_blockwise(self: List, old_start: IDX, old_end_exclusive: IDX, new_start: IDX) void {
+            const len = old_end_exclusive - old_start;
+            const phase: usize = @intCast(true_idx(self, old_start).bit_idx / BITS);
+            const leading: IDX = @intCast((ELEMS_PER_BLOCK - phase) % ELEMS_PER_BLOCK);
+            const forward = new_start < old_start;
+
+            if (len <= leading) {
+                if (forward) {
+                    var i: IDX = 0;
+                    while (i < len) : (i += 1) move_one_overwrite(self, old_start + i, new_start + i);
+                } else {
+                    var i = len;
+                    while (i > 0) {
+                        i -= 1;
+                        move_one_overwrite(self, old_start + i, new_start + i);
+                    }
+                }
+                return;
+            }
+
+            const after_leading = len - leading;
+            const full_blocks: IDX = @divFloor(after_leading, ELEMS_PER_BLOCK);
+            const block_elems = full_blocks * ELEMS_PER_BLOCK;
+            const trailing = after_leading - block_elems;
+
+            if (forward) {
+                var i: IDX = 0;
+                while (i < leading) : (i += 1) move_one_overwrite(self, old_start + i, new_start + i);
+                if (full_blocks > 0) {
+                    move_packed_blocks(self, old_start + leading, new_start + leading, full_blocks, true);
+                }
+                i = 0;
+                while (i < trailing) : (i += 1) {
+                    move_one_overwrite(self, old_start + leading + block_elems + i, new_start + leading + block_elems + i);
+                }
+            } else {
+                var i = trailing;
+                while (i > 0) {
+                    i -= 1;
+                    move_one_overwrite(self, old_start + leading + block_elems + i, new_start + leading + block_elems + i);
+                }
+                if (full_blocks > 0) {
+                    move_packed_blocks(self, old_start + leading, new_start + leading, full_blocks, false);
+                }
+                i = leading;
+                while (i > 0) {
+                    i -= 1;
+                    move_one_overwrite(self, old_start + i, new_start + i);
+                }
+            }
+        }
         inline fn true_idx(self: List, idx: IDX) TrueIdx {
             const elem_idx = switch (comptime INDEX_LAYOUT) {
                 .SERIAL_INDEXES => idx + get_root_offset(self) + get_slice_offset(self),
@@ -647,6 +797,77 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 return TrueIdx.new_packed(bit_pos / BACKING_BITS, bit_pos % BACKING_BITS);
             }
             return TrueIdx.new(elem_idx);
+        }
+        /// Maps a physical element index to its `TrueIdx`, bypassing the ring
+        /// offset and slice offset. Used when re-laying-out a ring buffer.
+        inline fn physical_true_idx(phys_idx: IDX) TrueIdx {
+            if (comptime PACKED_BITS) {
+                const bit_pos = phys_idx * BITS;
+                return TrueIdx.new_packed(bit_pos / BACKING_BITS, bit_pos % BACKING_BITS);
+            }
+            return TrueIdx.new(phys_idx);
+        }
+        fn reverse_physical_range(self: List, start: IDX, end_exclusive: IDX) void {
+            var left = start;
+            var right = end_exclusive;
+            while (left + 1 < right) {
+                right -= 1;
+                swap_true_idx(self, physical_true_idx(left), physical_true_idx(right));
+                left += 1;
+            }
+        }
+        fn rotate_physical_left(self: List, start: IDX, end_exclusive: IDX, shift: IDX) void {
+            if (shift == 0 or start + 1 >= end_exclusive) return;
+            reverse_physical_range(self, start, start + shift);
+            reverse_physical_range(self, start + shift, end_exclusive);
+            reverse_physical_range(self, start, end_exclusive);
+        }
+        /// Rewrites a ring buffer so that its logical element `0` sits at physical
+        /// element `0`, keeping the first `keep_len` elements. This must be called
+        /// before changing `root_cap`, because changing the capacity also changes
+        /// where a non-zero `root_offset` wraps.
+        fn normalize_ring_for_cap_change(self: *List, keep_len: IDX) void {
+            if (comptime INDEX_LAYOUT != .RING_BUFFER) return;
+            const old_offset = self.root_offset;
+            if (old_offset == 0) return;
+            const seg_len = @min(self.root_cap, old_offset +| keep_len);
+            if (seg_len > 1) {
+                const shift = old_offset % seg_len;
+                rotate_physical_left(self.*, 0, seg_len, shift);
+            }
+            self.root_offset = 0;
+        }
+        /// `.SPLIT_FIELDS` stores each field in its own slab whose position depends
+        /// on the capacity. Re-lay-out the kept elements when the capacity changes.
+        fn relayout_split_fields_for_cap_change(self: List, old_cap: IDX, new_cap: IDX, keep_len: IDX) void {
+            if (comptime FIELD_LAYOUT != .SPLIT_FIELDS) return;
+            if (old_cap == new_cap or keep_len == 0 or new_cap == 0) return;
+            const root = hydrate(self.root_ptr);
+            const keep: usize = @intCast(keep_len);
+            if (new_cap > old_cap) {
+                // Move later fields first so their destinations do not clobber
+                // the still-unmoved sources of fields with smaller offsets.
+                inline for (0..NUM_FIELDS) |k| {
+                    const fidx = NUM_FIELDS - 1 - k;
+                    const T = FieldTypeFidx(fidx);
+                    const old_byte_off: usize = @as(usize, ORDERED_FIELD_OFFSETS[fidx]) * @as(usize, old_cap);
+                    const new_byte_off: usize = @as(usize, ORDERED_FIELD_OFFSETS[fidx]) * @as(usize, new_cap);
+                    const old_ptr: [*]T = @ptrCast(@alignCast(root + old_byte_off));
+                    const new_ptr: [*]T = @ptrCast(@alignCast(root + new_byte_off));
+                    @memmove(new_ptr[0..keep], old_ptr[0..keep]);
+                }
+            } else {
+                // Shrinking moves fields towards the front; process them in
+                // ascending order for the same reason.
+                inline for (0..NUM_FIELDS) |fidx| {
+                    const T = FieldTypeFidx(fidx);
+                    const old_byte_off: usize = @as(usize, ORDERED_FIELD_OFFSETS[fidx]) * @as(usize, old_cap);
+                    const new_byte_off: usize = @as(usize, ORDERED_FIELD_OFFSETS[fidx]) * @as(usize, new_cap);
+                    const old_ptr: [*]T = @ptrCast(@alignCast(root + old_byte_off));
+                    const new_ptr: [*]T = @ptrCast(@alignCast(root + new_byte_off));
+                    @memmove(new_ptr[0..keep], old_ptr[0..keep]);
+                }
+            }
         }
         inline fn slice_idx_to_root_idx(self: List, idx: IDX) IDX {
             return idx + get_slice_offset(self);
@@ -675,6 +896,74 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         }
         inline fn field_slice_from_field_idx(self: List, comptime FIDX: usize) if (IS_CONST) [*]const FieldTypeFidx(FIDX) else [*]FieldTypeFidx(FIDX) {
             return field_slice_from_root(self, hydrate(self.root_ptr), FIDX);
+        }
+        inline fn logical_to_physical(self: List, idx: IDX) IDX {
+            return switch (comptime INDEX_LAYOUT) {
+                .SERIAL_INDEXES => idx + get_root_offset(self) + get_slice_offset(self),
+                .RING_BUFFER => blk: {
+                    if (self.root_cap == 0) break :blk 0;
+                    break :blk (idx + get_root_offset(self) + get_slice_offset(self)) % self.root_cap;
+                },
+            };
+        }
+        /// Memsets a logical range in a contiguous typed array. Ring buffers are
+        /// handled with at most two physical slices.
+        fn memset_logical(self: List, base: anytype, start: IDX, end_exclusive: IDX, val: anytype) void {
+            const count = end_exclusive - start;
+            if (count == 0) return;
+            const phys_start = logical_to_physical(self, start);
+            switch (comptime INDEX_LAYOUT) {
+                .SERIAL_INDEXES => {
+                    @memset(base[phys_start .. phys_start + count], val);
+                },
+                .RING_BUFFER => {
+                    const first_len = @min(count, self.root_cap - phys_start);
+                    const second_len = count - first_len;
+                    @memset(base[phys_start .. phys_start + first_len], val);
+                    if (second_len > 0) @memset(base[0..second_len], val);
+                },
+            }
+        }
+        const RingMovePiece = struct {
+            src_phys: IDX,
+            dst_phys: IDX,
+            len: IDX,
+        };
+        /// Moves a logical block within the same list. Ring buffers are split into
+        /// at most three physical pieces (two possible source wraps and two possible
+        /// destination wraps), then copied front-to-back or back-to-front exactly
+        /// like `@memmove`.
+        fn move_logical_typed(self: List, base: anytype, old_start: IDX, old_end_exclusive: IDX, new_start: IDX) void {
+            const count = old_end_exclusive - old_start;
+            if (count == 0 or old_start == new_start) return;
+            const cap = self.root_cap;
+            if (cap == 0) return;
+            const off = (get_root_offset(self) + get_slice_offset(self)) % cap;
+            var pieces: [3]RingMovePiece = undefined;
+            var num_pieces: usize = 0;
+            var idx = old_start;
+            while (idx < old_end_exclusive) {
+                const src_phys = (off + idx) % cap;
+                const dest_idx = new_start + (idx - old_start);
+                const dst_phys = (off + dest_idx) % cap;
+                const piece_len = @min(@min(old_end_exclusive - idx, cap - src_phys), cap - dst_phys);
+                assert_with_reason(num_pieces < pieces.len, @src(), "ring move unexpectedly required more than {d} physical pieces", .{pieces.len});
+                pieces[num_pieces] = .{ .src_phys = src_phys, .dst_phys = dst_phys, .len = piece_len };
+                num_pieces += 1;
+                idx += piece_len;
+            }
+            if (new_start < old_start) {
+                for (pieces[0..num_pieces]) |piece| {
+                    @memmove(base[piece.dst_phys..][0..piece.len], base[piece.src_phys..][0..piece.len]);
+                }
+            } else {
+                var i = num_pieces;
+                while (i > 0) {
+                    i -= 1;
+                    const piece = pieces[i];
+                    @memmove(base[piece.dst_phys..][0..piece.len], base[piece.src_phys..][0..piece.len]);
+                }
+            }
         }
         inline fn root_field_ptr(self: List, comptime FIELD: Field) if (IS_CONST) [*]const FieldType(FIELD) else [*]FieldType(FIELD) {
             return field_slice_from_field_idx(self, @backingInt(FIELD));
@@ -967,101 +1256,30 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             assert_with_reason(start <= end_exclusive and end_exclusive <= get_cap(self), @src(), "memset exceeds entire memory capacity, memset end = {d}, capacity = {d}", .{ end_exclusive, get_cap(self) });
             switch (comptime FIELD_LAYOUT) {
                 .WHOLE_STRUCTS => {
-                    switch (comptime INDEX_LAYOUT) {
-                        .SERIAL_INDEXES => {
-                            @memset(zig_slice(self, start, end_exclusive), val);
-                        },
-                        .RING_BUFFER => {
-                            const slices = zig_split_slices_in_order(self, start, end_exclusive);
-                            @memset(slices[0], val);
-                            @memset(slices[1], val);
-                        },
-                    }
+                    memset_logical(self, hydrate(self.root_ptr), start, end_exclusive, val);
                 },
                 .SPLIT_FIELDS => {
-                    switch (comptime INDEX_LAYOUT) {
-                        .SERIAL_INDEXES => {
-                            const tstart = true_idx(self, start);
-                            const tend = true_idx(self, end_exclusive);
-                            const root = hydrate(self.root_ptr);
-                            inline for (ORDERED_FIELD_NAMES[0..], 0..) |name, fidx| {
-                                const field_slice = field_slice_from_root(self, root, fidx)[tstart.idx..tend.idx];
-                                @memset(field_slice, @field(val, name));
-                            }
-                        },
-                        .RING_BUFFER => {
-                            const tstart = true_idx(self, start);
-                            const count = end_exclusive - start;
-                            const root = hydrate(self.root_ptr);
-                            const first_len = @min(count, (self.root_cap - tstart.idx));
-                            const second_len = count - first_len;
-                            inline for (ORDERED_FIELD_NAMES[0..], 0..) |name, fidx| {
-                                const field_slice = field_slice_from_root(self, root, fidx);
-                                @memset(field_slice[tstart.idx .. tstart.idx + first_len], @field(val, name));
-                                @memset(field_slice[0..second_len], @field(val, name));
-                            }
-                        },
+                    const root = hydrate(self.root_ptr);
+                    inline for (ORDERED_FIELD_NAMES[0..], 0..) |name, fidx| {
+                        const field_slice = field_slice_from_root(self, root, fidx);
+                        memset_logical(self, field_slice, start, end_exclusive, @field(val, name));
                     }
                 },
                 .PACKED_BITS => {
-                    if (comptime BITS == 1 or BITS == 2 or BITS == 4) {
-                        // In the case that the BITS is evenly divisible by the backing int bits,
-                        // we can do single sets until we reach a block boundary, then if enough elements
-                        // remain to fill one or more full blocks, we can do a bulk memset
-                        // of whole blocks, then finish the remainder as singles
-                        var num_left = end_exclusive - start;
-                        var idx = start;
-                        var tidx = true_idx(self, start);
-                        while (num_left > 0 and tidx.bit_idx != 0) {
-                            set_true_idx(self, tidx, val);
-                            idx += 1;
-                            tidx = true_idx(self, idx);
-                            num_left -= 1;
-                        }
-                        if (num_left >= ELEMS_PER_BLOCK) {
-                            const num_blocks = @divFloor(num_left, ELEMS_PER_BLOCK);
-                            const num_elems = num_blocks * ELEMS_PER_BLOCK;
-                            var block_set: BACKING_INT = @intCast(elem_to_raw(val));
-                            block_set |= block_set << BITS;
-                            block_set |= block_set << (BITS * 2);
-                            block_set |= block_set << (BITS * 4);
-                            if (comptime ELEMS_PER_BLOCK > 8) {
-                                block_set |= block_set << (BITS * 8);
-                            }
-                            if (comptime ELEMS_PER_BLOCK > 16) {
-                                block_set |= block_set << (BITS * 16);
-                            }
-                            if (comptime ELEMS_PER_BLOCK > 32) {
-                                block_set |= block_set << (BITS * 32);
-                            }
-                            switch (comptime INDEX_LAYOUT) {
-                                .SERIAL_INDEXES => {
-                                    const ptr = self.root_ptr.ptr_many_never_null();
-                                    @memset(ptr[tidx.idx..(tidx.idx + num_blocks)], block_set);
-                                },
-                                .RING_BUFFER => {
-                                    const ptr = self.root_ptr.ptr_many_never_null();
-                                    const first_len = @min(num_blocks, (@divExact(self.root_cap, ELEMS_PER_BLOCK)) - tidx.idx);
-                                    const second_len = num_blocks - first_len;
-                                    @memset(ptr[tidx.idx..(tidx.idx + first_len)], block_set);
-                                    @memset(self.root_ptr.ptr_many_never_null()[0..second_len], block_set);
-                                },
-                            }
-                            idx += num_elems;
-                            tidx = true_idx(self, idx);
-                            num_left -= num_elems;
-                        }
-                        while (num_left > 0) {
-                            set_true_idx(self, tidx, val);
-                            idx += 1;
-                            tidx = true_idx(self, idx);
-                            num_left -= 1;
+                    if (comptime BACKING_BITS % BITS == 0) {
+                        // `BITS` evenly divides the backing block width. Whole blocks are
+                        // `ELEMS_PER_BLOCK` consecutive elements. This works for ring buffers
+                        // too: allocations round the capacity to a whole number of blocks, so
+                        // the logical sequence wraps exactly on a block boundary.
+                        if (comptime INDEX_LAYOUT == .SERIAL_INDEXES) {
+                            memset_packed_blockwise(self, val, start, end_exclusive);
+                        } else if (self.root_cap % ELEMS_PER_BLOCK == 0) {
+                            memset_packed_blockwise(self, val, start, end_exclusive);
+                        } else {
+                            memset_packed_elementwise(self, val, start, end_exclusive);
                         }
                     } else {
-                        var i = start;
-                        while (i < end_exclusive) : (i += 1) {
-                            set_true_idx(self, true_idx(self, i), val);
-                        }
+                        memset_packed_elementwise(self, val, start, end_exclusive);
                     }
                 },
             }
@@ -1077,39 +1295,38 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             assert_with_reason(start <= end_exclusive and end_exclusive <= get_cap(self), @src(), "memset exceeds entire memory capacity, memset end = {d}, capacity = {d}", .{ end_exclusive, get_cap(self) });
             switch (comptime FIELD_LAYOUT) {
                 .WHOLE_STRUCTS => {
-                    const root = hydrate(self.root_ptr);
                     if (comptime IS_STRUCT) {
+                        const root = hydrate(self.root_ptr);
                         var i = start;
                         while (i < end_exclusive) : (i += 1) {
                             const tidx = true_idx(self, i);
                             @field(&root[tidx.idx], @tagName(field)) = val;
                         }
                     } else {
-                        const sidx = true_idx(self, start);
-                        const eidx = true_idx(self, end_exclusive);
-                        @memset(root[sidx.idx..eidx.idx], val);
+                        // The only field of a non-struct element is the whole element itself.
+                        self.memset_range(val, start, end_exclusive);
                     }
                 },
                 .SPLIT_FIELDS => {
-                    switch (comptime INDEX_LAYOUT) {
-                        .SERIAL_INDEXES => {
-                            const tstart = true_idx(self, start);
-                            const tend = true_idx(self, end_exclusive);
-                            const fidx: usize = @intCast(@backingInt(field));
-                            const field_slice = field_slice_from_root(self, hydrate(self.root_ptr), fidx)[tstart.idx..tend.idx];
-                            @memset(field_slice, val);
-                        },
-                        .RING_BUFFER => {
-                            var i = start;
-                            while (i < end_exclusive) : (i += 1) {
-                                set_field_true_idx(self, field, true_idx(self, i), val);
-                            }
-                        },
-                    }
+                    const fidx: usize = @intCast(@backingInt(field));
+                    const field_slice = field_slice_from_root(self, hydrate(self.root_ptr), fidx);
+                    memset_logical(self, field_slice, start, end_exclusive, val);
                 },
                 .PACKED_BITS => {
-                    // PACKED_BITS mode only accepts a single field type, the whole element itself.
-                    memset_range(self, val, start, end_exclusive);
+                    // `.PACKED_BITS` memsets a whole element at a time. A packed union
+                    // field can be turned into a complete element via `@unionInit`. A
+                    // packed struct can only do that when it has exactly one field,
+                    // since otherwise sibling fields could not be preserved.
+                    if (comptime IS_UNION) {
+                        const full_val = @unionInit(ELEM, @tagName(field), val);
+                        memset_range(self, full_val, start, end_exclusive);
+                    } else if (comptime IS_STRUCT and NUM_FIELDS == 1) {
+                        var val_full: ELEM = undefined;
+                        @field(val_full, @tagName(field)) = val;
+                        memset_range(self, val_full, start, end_exclusive);
+                    } else {
+                        memset_range(self, val, start, end_exclusive);
+                    }
                 },
             }
         }
@@ -1610,26 +1827,48 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         }
         pub inline fn set_root_cap(self: *List, new_cap: IDX) void {
             assert_owned_not_allocated(@src());
+            const old_cap = self.root_cap;
+            const new_len = @min(self.data_len, new_cap);
+            normalize_ring_for_cap_change(self, new_len);
+            relayout_split_fields_for_cap_change(self.*, old_cap, new_cap, new_len);
             self.root_cap = new_cap;
-            self.data_len = @min(self.data_len, self.root_cap);
+            self.data_len = new_len;
         }
         pub inline fn incr_root_cap(self: *List, count: IDX) void {
             assert_owned_not_allocated(@src());
-            self.root_cap += count;
+            const old_cap = self.root_cap;
+            const new_cap = old_cap + count;
+            normalize_ring_for_cap_change(self, self.data_len);
+            relayout_split_fields_for_cap_change(self.*, old_cap, new_cap, self.data_len);
+            self.root_cap = new_cap;
         }
         pub inline fn incr_root_cap_clamped(self: *List, count: IDX) void {
             assert_owned_not_allocated(@src());
-            self.root_cap +|= count;
+            const old_cap = self.root_cap;
+            const new_cap = old_cap +| count;
+            normalize_ring_for_cap_change(self, self.data_len);
+            relayout_split_fields_for_cap_change(self.*, old_cap, new_cap, self.data_len);
+            self.root_cap = new_cap;
         }
         pub inline fn decr_root_cap(self: *List, count: IDX) void {
             assert_owned_not_allocated(@src());
-            self.root_cap -= count;
-            self.data_len = @min(self.data_len, self.root_cap);
+            const old_cap = self.root_cap;
+            const new_cap = old_cap - count;
+            const new_len = @min(self.data_len, new_cap);
+            normalize_ring_for_cap_change(self, new_len);
+            relayout_split_fields_for_cap_change(self.*, old_cap, new_cap, new_len);
+            self.root_cap = new_cap;
+            self.data_len = new_len;
         }
         pub inline fn decr_root_cap_clamped(self: *List, count: IDX) void {
             assert_owned_not_allocated(@src());
-            self.root_cap -|= count;
-            self.data_len = @min(self.data_len, self.root_cap);
+            const old_cap = self.root_cap;
+            const new_cap = old_cap -| count;
+            const new_len = @min(self.data_len, new_cap);
+            normalize_ring_for_cap_change(self, new_len);
+            relayout_split_fields_for_cap_change(self.*, old_cap, new_cap, new_len);
+            self.root_cap = new_cap;
+            self.data_len = new_len;
         }
         inline fn incr_root_offset(self: *List, count: IDX) void {
             assert_with_reason(HAS_ROOT_OFFSET, @src(), "no root offet", .{});
@@ -2077,13 +2316,20 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         fn move_block_overwrite_internal(self: List, old_start: IDX, old_end_exclusive: IDX, new_start: IDX) void {
             const len = old_end_exclusive - old_start;
             const new_end_exclusive = new_start + len;
-            if (comptime PACKED_BITS or INDEX_LAYOUT == .RING_BUFFER) {
+            if (len == 0 or old_start == new_start) return;
+            if (comptime PACKED_BITS) {
+                if (comptime BACKING_BITS % BITS == 0) {
+                    if (self.root_cap % ELEMS_PER_BLOCK == 0 and true_idx(self, old_start).bit_idx == true_idx(self, new_start).bit_idx) {
+                        move_packed_blockwise(self, old_start, old_end_exclusive, new_start);
+                        return;
+                    }
+                }
                 if (new_start < old_start) {
                     var i: IDX = 0;
                     while (i < len) : (i += 1) {
                         move_one_overwrite(self, old_start + i, new_start + i);
                     }
-                } else if (new_start > old_start) {
+                } else {
                     var i = len;
                     while (i > 0) {
                         i -= 1;
@@ -2113,7 +2359,21 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         .PACKED_BITS => unreachable,
                     }
                 },
-                .RING_BUFFER => unreachable,
+                .RING_BUFFER => {
+                    const root = hydrate(self.root_ptr);
+                    switch (comptime FIELD_LAYOUT) {
+                        .WHOLE_STRUCTS => {
+                            move_logical_typed(self, root, old_start, old_end_exclusive, new_start);
+                        },
+                        .SPLIT_FIELDS => {
+                            inline for (0..NUM_FIELDS) |fidx| {
+                                const field_slice = field_slice_from_root(self, root, fidx);
+                                move_logical_typed(self, field_slice, old_start, old_end_exclusive, new_start);
+                            }
+                        },
+                        .PACKED_BITS => unreachable,
+                    }
+                },
             }
         }
         pub fn move_block_right_overwrite(self: List, old_start: IDX, old_end_exclusive: IDX, new_start: IDX) void {
@@ -2138,12 +2398,15 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             }
         }
         fn move_one_right_displace_internal(self: List, old_idx: IDX, new_idx: IDX) void {
-            if (comptime PACKED_BITS or INDEX_LAYOUT == .RING_BUFFER) {
+            if (comptime PACKED_BITS) {
                 const temp = get(self, old_idx);
-                var i = old_idx;
-                while (i < new_idx) : (i += 1) {
-                    move_one_overwrite(self, i + 1, i);
-                }
+                move_block_overwrite_internal(self, old_idx + 1, new_idx + 1, old_idx);
+                set(self, new_idx, temp);
+                return;
+            }
+            if (comptime INDEX_LAYOUT == .RING_BUFFER) {
+                const temp = get(self, old_idx);
+                move_block_overwrite_internal(self, old_idx + 1, new_idx + 1, old_idx);
                 set(self, new_idx, temp);
                 return;
             }
@@ -2188,12 +2451,15 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             move_one_right_displace_internal(self, old_idx, new_idx);
         }
         fn move_one_left_displace_internal(self: List, old_idx: IDX, new_idx: IDX) void {
-            if (comptime PACKED_BITS or INDEX_LAYOUT == .RING_BUFFER) {
+            if (comptime PACKED_BITS) {
                 const temp = get(self, old_idx);
-                var i = old_idx;
-                while (i > new_idx) : (i -= 1) {
-                    move_one_overwrite(self, i - 1, i);
-                }
+                move_block_overwrite_internal(self, new_idx, old_idx, new_idx + 1);
+                set(self, new_idx, temp);
+                return;
+            }
+            if (comptime INDEX_LAYOUT == .RING_BUFFER) {
+                const temp = get(self, old_idx);
+                move_block_overwrite_internal(self, new_idx, old_idx, new_idx + 1);
                 set(self, new_idx, temp);
                 return;
             }
@@ -2387,6 +2653,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     if (comptime HAS_ROOT_OFFSET) self.root_offset = 0;
                     return;
                 }
+                var resulting_cap = new_exact_cap;
                 switch (comptime FIELD_LAYOUT) {
                     .WHOLE_STRUCTS => {
                         const new_mem = self.alloc.alloc_types(ELEM, @intCast(new_exact_cap), passed_alloc);
@@ -2405,9 +2672,11 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         const new_mem = self.alloc.alloc_types(BACKING_INT, @intCast(new_blocks), passed_alloc);
                         if (new_mem.is_null()) return ERRORS.handle(@src(), AllocErr.OutOfMemory);
                         self.root_ptr = new_mem.to_non_null();
+                        // Report the capacity the allocated backing blocks actually provide.
+                        resulting_cap = packed_elems_for_blocks(@intCast(new_blocks));
                     },
                 }
-                self.root_cap = new_exact_cap;
+                self.root_cap = resulting_cap;
                 self.data_len = new_len;
                 if (comptime HAS_ROOT_OFFSET) self.root_offset = 0;
                 var i: IDX = 0;
@@ -2565,6 +2834,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     self.root_cap = 0;
                 },
             }
+            if (comptime HAS_ROOT_OFFSET) self.root_offset = 0;
         }
         pub fn free(self: *List, alloc: PassedAlloc) void {
             assert_owned_allocated(@src());
