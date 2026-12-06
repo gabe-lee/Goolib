@@ -89,9 +89,18 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         pub const ORDERED_FIELD_OFFSETS = _ORDERED_FIELD_OFFSETS;
         pub const ALLOC_MODE = DEF.ALLOC_SOURCE;
         pub const SPLIT = FIELD_LAYOUT == .SPLIT_FIELDS;
+        pub const PACKED_BITS = FIELD_LAYOUT == .PACKED_BITS;
+        pub const BITS: comptime_int = if (PACKED_BITS) @bitSizeOf(ELEM) else 0;
+        const ELEMS_PER_BLOCK: comptime_int = if (PACKED_BITS) BITS / BACKING_BITS else 1;
+        /// The integer type used to back sub-byte packed elements in .PACKED_BITS mode. `u64` is
+        /// used on platforms where `usize` is narrower than the element bits so that
+        /// every supported element size fits in a single block.
+        pub const BACKING_INT = if (PACKED_BITS) (if (@bitSizeOf(usize) >= @bitSizeOf(ELEM)) usize else u64) else ELEM;
+        pub const BACKING_BITS: comptime_int = if (PACKED_BITS) @bitSizeOf(BACKING_INT) else 0;
+        pub const VALUE_INT = if (PACKED_BITS) @Int(.unsigned, BITS) else void;
         pub const IS_STRUCT = Type.type_is_struct(ELEM);
         pub const IS_UNION = Type.type_is_union(ELEM);
-        pub const MAX_ALIGN = @alignOf(ELEM);
+        pub const MAX_ALIGN = if (PACKED_BITS) @alignOf(BACKING_INT) else @alignOf(ELEM);
         pub const SERIAL_IDXS = switch (INDEX_LAYOUT) {
             .SERIAL_INDEXES => true,
             else => false,
@@ -102,11 +111,12 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         pub const IS_CONST = OWNERSHIP == .REFERENCED_IMMUTABLE;
         pub const HAS_ROOT_OFFSET = switch (INDEX_LAYOUT) {
             .SERIAL_INDEXES => false,
+            .RING_BUFFER => true,
         };
         pub const IS_MUTABLE = !IS_CONST;
         pub const ENUM_INT = _E_INT;
         pub const Field = _FIELD_ENUM;
-        pub const MemPtr = if (SPLIT) (if (IS_CONST) [*]align(MAX_ALIGN) const u8 else [*]align(MAX_ALIGN) u8) else (if (IS_CONST) [*]const ELEM else [*]ELEM);
+        pub const MemPtr = if (SPLIT) (if (IS_CONST) [*]align(MAX_ALIGN) const u8 else [*]align(MAX_ALIGN) u8) else if (PACKED_BITS) (if (IS_CONST) [*]const BACKING_INT else [*]BACKING_INT) else (if (IS_CONST) [*]const ELEM else [*]ELEM);
         pub const ElemPtr = if (SPLIT) build: {
             if (IS_STRUCT) {
                 const old_info = Type.extract_struct_info(ELEM);
@@ -201,9 +211,14 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         } else [*]const ELEM;
         pub const TrueIdx = struct {
             idx: IDX,
+            /// For `.PACKED_BITS`, the starting bit index inside `idx`'s backing block.
+            bit_idx: if (FIELD_LAYOUT == .PACKED_BITS) IDX else void = if (FIELD_LAYOUT == .PACKED_BITS) 0 else {},
 
             pub inline fn new(idx: IDX) TrueIdx {
                 return TrueIdx{ .idx = idx };
+            }
+            pub inline fn new_packed(block_idx: IDX, bit_idx: IDX) TrueIdx {
+                return TrueIdx{ .idx = block_idx, .bit_idx = bit_idx };
             }
         };
         pub const Slice = ListFullDefinition(ELEM, IDX, FIELD_LAYOUT, INDEX_LAYOUT, .REFERENCED_MUTABLE, ALLOC_MODE);
@@ -221,6 +236,8 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
 
         pub const RootPtr = if (SPLIT)
             (if (IS_CONST) Alloc.ConstPointerAlign(u8, PowerOf2.align_of_type(ELEM)) else Alloc.PointerAlign(u8, PowerOf2.align_of_type(ELEM)))
+        else if (PACKED_BITS)
+            (if (IS_CONST) Alloc.ConstPointer(BACKING_INT) else Alloc.Pointer(BACKING_INT))
         else
             (if (IS_CONST) Alloc.ConstPointer(ELEM) else Alloc.Pointer(ELEM));
 
@@ -235,6 +252,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             return List{ .alloc = .new(cached_alloc) };
         }
         pub inline fn from_slice_keep_data(data_slice: []ELEM) List {
+            if (comptime PACKED_BITS) @compileError(".PACKED_BITS lists use a backing slice of usize/u64; use an allocating constructor instead, or slice an existing .PACKED_BITS ListSlice");
             return List{
                 .root_ptr = RootPtr.new_from_any(data_slice.ptr),
                 .root_cap = @intCast(data_slice.len),
@@ -242,16 +260,49 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             };
         }
         pub fn from_slice_set_empty(data_slice: []ELEM) List {
+            if (comptime PACKED_BITS) @compileError(".PACKED_BITS lists use a backing slice of usize/u64; use an allocating constructor instead, or slice an existing .PACKED_BITS ListSlice");
             return List{
                 .root_ptr = RootPtr.new_from_any(data_slice.ptr),
                 .root_cap = @intCast(data_slice.len),
             };
         }
         pub fn from_slice_const_keep_data(data_slice: []const ELEM) SliceConst {
+            if (comptime PACKED_BITS) @compileError(".PACKED_BITS lists use a backing slice of usize/u64 and cannot be built from an element slice, , slice an existing .PACKED_BITS ListSlice");
             return SliceConst{
                 .root_ptr = RootPtr.new_from_any(data_slice.ptr),
                 .root_cap = @intCast(data_slice.len),
                 .data_len = @intCast(data_slice.len),
+            };
+        }
+        inline fn packed_elems_for_blocks(blocks: usize) IDX {
+            if (comptime !PACKED_BITS) return @intCast(blocks);
+            const bits = if (PACKED_BITS) BITS else 1;
+            const total_bits: u128 = @as(u128, blocks) * BACKING_BITS;
+            return @intCast(total_bits / bits);
+        }
+        pub fn from_packed_slice_keep_data(data_slice: []BACKING_INT) List {
+            if (comptime !PACKED_BITS) @compileError("from_packed_slice_keep_data is only available in .PACKED_BITS mode");
+            const cap = packed_elems_for_blocks(data_slice.len);
+            return List{
+                .root_ptr = RootPtr.new_from_any(data_slice.ptr),
+                .root_cap = cap,
+                .data_len = cap,
+            };
+        }
+        pub fn from_packed_slice_set_empty(data_slice: []BACKING_INT) List {
+            if (comptime !PACKED_BITS) @compileError("from_packed_slice_set_empty is only available in .PACKED_BITS mode");
+            return List{
+                .root_ptr = RootPtr.new_from_any(data_slice.ptr),
+                .root_cap = packed_elems_for_blocks(data_slice.len),
+            };
+        }
+        pub fn from_packed_slice_const_keep_data(data_slice: []const BACKING_INT) SliceConst {
+            if (comptime !PACKED_BITS) @compileError("from_packed_slice_const_keep_data is only available in .PACKED_BITS mode");
+            const cap = packed_elems_for_blocks(data_slice.len);
+            return SliceConst{
+                .root_ptr = RootPtr.new_from_any(data_slice.ptr),
+                .root_cap = cap,
+                .data_len = cap,
             };
         }
         pub fn allocate_new(init_cap: IDX, init_alloc: InitAlloc) ListAlloc {
@@ -271,6 +322,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             return list;
         }
         pub fn from_allocated_slice_keep_data(data_slice: []ELEM, alloc: CachedAlloc) ListAlloc {
+            if (comptime PACKED_BITS) @compileError(".PACKED_BITS lists use a backing slice of usize/u64; use an allocating constructor instead, or slice an existing .PACKED_BITS ListSlice");
             return ListAlloc{
                 .root_ptr = RootPtr.new_from_any(data_slice.ptr),
                 .root_cap = @intCast(data_slice.len),
@@ -279,9 +331,28 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             };
         }
         pub fn from_allocated_slice_set_empty(data_slice: []ELEM, alloc: CachedAlloc) ListAlloc {
+            if (comptime PACKED_BITS) @compileError(".PACKED_BITS lists use a backing slice of usize/u64; use an allocating constructor instead, or slice an existing .PACKED_BITS ListSlice");
             return ListAlloc{
                 .root_ptr = RootPtr.new_from_any(data_slice.ptr),
                 .root_cap = @intCast(data_slice.len),
+                .alloc = Alloc.new(alloc),
+            };
+        }
+        pub fn from_allocated_packed_slice_keep_data(data_slice: []BACKING_INT, alloc: CachedAlloc) ListAlloc {
+            if (comptime !PACKED_BITS) @compileError("from_allocated_packed_slice_keep_data is only available in .PACKED_BITS mode");
+            const cap = packed_elems_for_blocks(data_slice.len);
+            return ListAlloc{
+                .root_ptr = RootPtr.new_from_any(data_slice.ptr),
+                .root_cap = cap,
+                .data_len = cap,
+                .alloc = Alloc.new(alloc),
+            };
+        }
+        pub fn from_allocated_packed_slice_set_empty(data_slice: []BACKING_INT, alloc: CachedAlloc) ListAlloc {
+            if (comptime !PACKED_BITS) @compileError("from_allocated_packed_slice_set_empty is only available in .PACKED_BITS mode");
+            return ListAlloc{
+                .root_ptr = RootPtr.new_from_any(data_slice.ptr),
+                .root_cap = packed_elems_for_blocks(data_slice.len),
                 .alloc = Alloc.new(alloc),
             };
         }
@@ -406,6 +477,12 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         fn assert_split_fields(comptime src: ?std.lang.SourceLocation) void {
             assert_with_reason(SPLIT, src, "fields are not split", .{});
         }
+        fn assert_not_packed_bits(comptime src: ?std.lang.SourceLocation, comptime what: []const u8) void {
+            assert_with_reason(!PACKED_BITS, src, "{s} is not available in .PACKED_BITS mode", .{what});
+        }
+        fn assert_not_ring_buffer(comptime src: ?std.lang.SourceLocation, comptime what: []const u8) void {
+            assert_with_reason(INDEX_LAYOUT != .RING_BUFFER, src, "{s} is not available in .RING_BUFFER mode, use zig_split_slices_in_order_*() instead", .{what});
+        }
         fn assert_stack_can_support_sort_len(comptime SETTINGS: QuicksortSettings, data_len: IDX, comptime src: ?std.lang.SourceLocation) void {
             const needed_stack_len: u8 = @intCast(std.math.log2_int(IDX, data_len) + 2);
             assert_with_reason(SETTINGS.QUICKSORT_MAX_STACK >= needed_stack_len, src, "the provided `.QUICKSORT_MAX_STACK` setting ({d}) is too small, need stack len {d} for given the data len {d}", .{ SETTINGS.QUICKSORT_MAX_STACK, needed_stack_len, data_len });
@@ -466,6 +543,13 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     const b_root = hydrate(bb.root_ptr);
                     return (@intFromPtr(a_root) < @intFromPtr(b_root + (bb.end_stride() * bb.root_cap))) and (@intFromPtr(b_root) < @intFromPtr(a_root + (aa.end_stride() * aa.root_cap)));
                 },
+                .PACKED_BITS => {
+                    const a_root = hydrate(aa.root_ptr);
+                    const b_root = hydrate(bb.root_ptr);
+                    const a_blocks: IDX = @intCast(packed_blocks_for_elems(@intCast(aa.root_cap)));
+                    const b_blocks: IDX = @intCast(packed_blocks_for_elems(@intCast(bb.root_cap)));
+                    return (@intFromPtr(a_root) < @intFromPtr(b_root + b_blocks)) and (@intFromPtr(b_root) < @intFromPtr(a_root + a_blocks));
+                },
             }
         }
 
@@ -492,10 +576,77 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             if (comptime IS_REFERENCE) return self.slice_offset;
             return 0;
         }
-        inline fn true_idx(self: List, idx: IDX) TrueIdx {
-            return switch (comptime INDEX_LAYOUT) {
-                .SERIAL_INDEXES => TrueIdx.new(idx + get_root_offset(self) + get_slice_offset(self)),
+        inline fn packed_blocks_for_elems(cap: IDX) IDX {
+            if (comptime !PACKED_BITS) return cap;
+            if (cap == 0) return 0;
+            const total_bits: u128 = @as(u128, cap) * BITS;
+            return @intCast((total_bits + (BACKING_BITS - 1)) / BACKING_BITS);
+        }
+        inline fn elem_to_raw(val: ELEM) VALUE_INT {
+            return switch (@typeInfo(ELEM)) {
+                .int, .float, .@"struct", .@"union" => @bitCast(val),
+                .bool => @intFromBool(val),
+                .@"enum" => @intCast(@backingInt(val)),
+                else => unreachable,
             };
+        }
+        inline fn raw_to_elem(raw: VALUE_INT) ELEM {
+            return switch (@typeInfo(ELEM)) {
+                .int, .float, .@"struct", .@"union" => @bitCast(raw),
+                .bool => raw != 0,
+                .@"enum" => @fromBackingInt(@intCast(raw)),
+                else => unreachable,
+            };
+        }
+        inline fn packed_get_raw(self: List, tidx: TrueIdx) VALUE_INT {
+            const root = hydrate(self.root_ptr);
+            const block_idx = tidx.idx;
+            const bit_idx: IDX = tidx.bit_idx;
+            if (comptime BITS == BACKING_BITS) return @intCast(root[block_idx]);
+            const block_cap = packed_blocks_for_elems(self.root_cap);
+            const lo: u128 = @intCast(root[block_idx]);
+            const hi: u128 = if (block_idx + 1 < block_cap) @intCast(root[block_idx + 1]) else 0;
+            const combined = lo | (hi << BACKING_BITS);
+            return @truncate(combined >> @intCast(bit_idx));
+        }
+        inline fn packed_set_raw(self: List, tidx: TrueIdx, raw: VALUE_INT) void {
+            const root = hydrate(self.root_ptr);
+            const block_idx = tidx.idx;
+            const bit_idx: IDX = tidx.bit_idx;
+            if (comptime BITS == BACKING_BITS) {
+                root[block_idx] = @intCast(raw);
+                return;
+            }
+            const block_cap = packed_blocks_for_elems(self.root_cap);
+            const value: u128 = @intCast(raw);
+            const value_mask: u128 = (@as(u128, 1) << BITS) - 1;
+            const block_mask: u128 = (@as(u128, 1) << BACKING_BITS) - 1;
+            const shifted_value = (value & value_mask) << @intCast(bit_idx);
+            const shifted_mask = value_mask << @intCast(bit_idx);
+            var combined: u128 = @intCast(root[block_idx]);
+            if (block_idx + 1 < block_cap) {
+                combined |= @as(u128, @intCast(root[block_idx + 1])) << BACKING_BITS;
+            }
+            combined = (combined & ~shifted_mask) | shifted_value;
+            root[block_idx] = @intCast(combined & block_mask);
+            if (bit_idx + BITS > BACKING_BITS) {
+                assert_with_reason(block_idx + 1 < block_cap, @src(), "packed element straddles a backing block that is outside the allocated block range", .{});
+                root[block_idx + 1] = @intCast((combined >> BACKING_BITS) & block_mask);
+            }
+        }
+        inline fn true_idx(self: List, idx: IDX) TrueIdx {
+            const elem_idx = switch (comptime INDEX_LAYOUT) {
+                .SERIAL_INDEXES => idx + get_root_offset(self) + get_slice_offset(self),
+                .RING_BUFFER => blk: {
+                    if (self.root_cap == 0) break :blk 0;
+                    break :blk (idx + get_root_offset(self) + get_slice_offset(self)) % self.root_cap;
+                },
+            };
+            if (comptime PACKED_BITS) {
+                const bit_pos = elem_idx * BITS;
+                return TrueIdx.new_packed(bit_pos / BACKING_BITS, bit_pos % BACKING_BITS);
+            }
+            return TrueIdx.new(elem_idx);
         }
         inline fn slice_idx_to_root_idx(self: List, idx: IDX) IDX {
             return idx + get_slice_offset(self);
@@ -513,6 +664,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         @field(elem_ptr, fname).* = @field(val, fname);
                     }
                 },
+                .PACKED_BITS => {
+                    assert_unreachable(@src(), "cannot assign through an element pointer in .PACKED_BITS mode", .{});
+                },
             }
         }
         inline fn field_slice_from_root(self: List, root: MemPtr, comptime FIDX: usize) if (IS_CONST) [*]const FieldTypeFidx(FIDX) else [*]FieldTypeFidx(FIDX) {
@@ -528,6 +682,12 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         inline fn contiguous_indexes_after_index_inclusive(self: List, start: IDX) IDX {
             switch (comptime INDEX_LAYOUT) {
                 .SERIAL_INDEXES => return self.data_len - start,
+                .RING_BUFFER => {
+                    if (start >= self.data_len) return 0;
+                    if (self.root_cap == 0) return 0;
+                    const elem_idx = (start + get_root_offset(self) + get_slice_offset(self)) % self.root_cap;
+                    return @min(self.root_cap - elem_idx, self.data_len - start);
+                },
             }
         }
         inline fn contiguous_indexes_after_index_inclusive_max(self: List, start: IDX, max: IDX) IDX {
@@ -757,6 +917,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         field_slice[tidx.idx] = @field(val, name);
                     }
                 },
+                .PACKED_BITS => {
+                    packed_set_raw(self, tidx, elem_to_raw(val));
+                },
             }
         }
         pub fn set(self: List, idx: IDX, val: ELEM) void {
@@ -780,6 +943,15 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     const field_slice = root_field_ptr(self, field);
                     field_slice[tidx.idx] = val;
                 },
+                .PACKED_BITS => {
+                    var elem_val = get_true_idx(self, tidx);
+                    if (comptime IS_STRUCT or IS_UNION) {
+                        @field(elem_val, @tagName(field)) = val;
+                    } else {
+                        elem_val = val;
+                    }
+                    set_true_idx(self, tidx, elem_val);
+                },
             }
         }
         pub fn set_field(self: List, comptime field: Field, idx: IDX, val: FieldType(field)) void {
@@ -799,6 +971,11 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         .SERIAL_INDEXES => {
                             @memset(zig_slice(self, start, end_exclusive), val);
                         },
+                        .RING_BUFFER => {
+                            const slices = zig_split_slices_in_order(self, start, end_exclusive);
+                            @memset(slices[0], val);
+                            @memset(slices[1], val);
+                        },
                     }
                 },
                 .SPLIT_FIELDS => {
@@ -812,6 +989,79 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                                 @memset(field_slice, @field(val, name));
                             }
                         },
+                        .RING_BUFFER => {
+                            const tstart = true_idx(self, start);
+                            const count = end_exclusive - start;
+                            const root = hydrate(self.root_ptr);
+                            const first_len = @min(count, (self.root_cap - tstart.idx));
+                            const second_len = count - first_len;
+                            inline for (ORDERED_FIELD_NAMES[0..], 0..) |name, fidx| {
+                                const field_slice = field_slice_from_root(self, root, fidx);
+                                @memset(field_slice[tstart.idx .. tstart.idx + first_len], @field(val, name));
+                                @memset(field_slice[0..second_len], @field(val, name));
+                            }
+                        },
+                    }
+                },
+                .PACKED_BITS => {
+                    if (comptime BITS == 1 or BITS == 2 or BITS == 4) {
+                        // In the case that the BITS is evenly divisible by the backing int bits,
+                        // we can do single sets until we reach a block boundary, then if enough elements
+                        // remain to fill one or more full blocks, we can do a bulk memset
+                        // of whole blocks, then finish the remainder as singles
+                        var num_left = end_exclusive - start;
+                        var idx = start;
+                        var tidx = true_idx(self, start);
+                        while (num_left > 0 and tidx.bit_idx != 0) {
+                            set_true_idx(self, tidx, val);
+                            idx += 1;
+                            tidx = true_idx(self, idx);
+                            num_left -= 1;
+                        }
+                        if (num_left >= ELEMS_PER_BLOCK) {
+                            const num_blocks = @divFloor(num_left, ELEMS_PER_BLOCK);
+                            const num_elems = num_blocks * ELEMS_PER_BLOCK;
+                            var block_set: BACKING_INT = @intCast(elem_to_raw(val));
+                            block_set |= block_set << BITS;
+                            block_set |= block_set << (BITS * 2);
+                            block_set |= block_set << (BITS * 4);
+                            if (comptime ELEMS_PER_BLOCK > 8) {
+                                block_set |= block_set << (BITS * 8);
+                            }
+                            if (comptime ELEMS_PER_BLOCK > 16) {
+                                block_set |= block_set << (BITS * 16);
+                            }
+                            if (comptime ELEMS_PER_BLOCK > 32) {
+                                block_set |= block_set << (BITS * 32);
+                            }
+                            switch (comptime INDEX_LAYOUT) {
+                                .SERIAL_INDEXES => {
+                                    const ptr = self.root_ptr.ptr_many_never_null();
+                                    @memset(ptr[tidx.idx..(tidx.idx + num_blocks)], block_set);
+                                },
+                                .RING_BUFFER => {
+                                    const ptr = self.root_ptr.ptr_many_never_null();
+                                    const first_len = @min(num_blocks, (@divExact(self.root_cap, ELEMS_PER_BLOCK)) - tidx.idx);
+                                    const second_len = num_blocks - first_len;
+                                    @memset(ptr[tidx.idx..(tidx.idx + first_len)], block_set);
+                                    @memset(self.root_ptr.ptr_many_never_null()[0..second_len], block_set);
+                                },
+                            }
+                            idx += num_elems;
+                            tidx = true_idx(self, idx);
+                            num_left -= num_elems;
+                        }
+                        while (num_left > 0) {
+                            set_true_idx(self, tidx, val);
+                            idx += 1;
+                            tidx = true_idx(self, idx);
+                            num_left -= 1;
+                        }
+                    } else {
+                        var i = start;
+                        while (i < end_exclusive) : (i += 1) {
+                            set_true_idx(self, true_idx(self, i), val);
+                        }
                     }
                 },
             }
@@ -828,14 +1078,16 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             switch (comptime FIELD_LAYOUT) {
                 .WHOLE_STRUCTS => {
                     const root = hydrate(self.root_ptr);
-                    var i = start;
-                    while (i < end_exclusive) : (i += 1) {
-                        const tidx = true_idx(self, i);
-                        if (comptime IS_STRUCT) {
+                    if (comptime IS_STRUCT) {
+                        var i = start;
+                        while (i < end_exclusive) : (i += 1) {
+                            const tidx = true_idx(self, i);
                             @field(&root[tidx.idx], @tagName(field)) = val;
-                        } else {
-                            root[tidx.idx] = val;
                         }
+                    } else {
+                        const sidx = true_idx(self, start);
+                        const eidx = true_idx(self, end_exclusive);
+                        @memset(root[sidx.idx..eidx.idx], val);
                     }
                 },
                 .SPLIT_FIELDS => {
@@ -847,7 +1099,17 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                             const field_slice = field_slice_from_root(self, hydrate(self.root_ptr), fidx)[tstart.idx..tend.idx];
                             @memset(field_slice, val);
                         },
+                        .RING_BUFFER => {
+                            var i = start;
+                            while (i < end_exclusive) : (i += 1) {
+                                set_field_true_idx(self, field, true_idx(self, i), val);
+                            }
+                        },
                     }
+                },
+                .PACKED_BITS => {
+                    // PACKED_BITS mode only accepts a single field type, the whole element itself.
+                    memset_range(self, val, start, end_exclusive);
                 },
             }
         }
@@ -874,6 +1136,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     }
                     return val;
                 },
+                .PACKED_BITS => {
+                    return raw_to_elem(packed_get_raw(self, tidx));
+                },
             }
         }
         pub fn get(self: List, idx: IDX) ELEM {
@@ -893,6 +1158,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         @field(ptr_container, f_name) = &field_slice[tidx.idx];
                     }
                     return ptr_container;
+                },
+                .PACKED_BITS => {
+                    assert_unreachable(@src(), "cannot get an element pointer in .PACKED_BITS mode", .{});
                 },
             }
         }
@@ -917,6 +1185,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     }
                     return ptr_container;
                 },
+                .PACKED_BITS => {
+                    assert_unreachable(@src(), "cannot get an element pointer in .PACKED_BITS mode", .{});
+                },
             }
         }
 
@@ -938,6 +1209,13 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     const field_slice = root_field_ptr(self, field);
                     return field_slice[tidx.idx];
                 },
+                .PACKED_BITS => {
+                    const val = get_true_idx(self, tidx);
+                    if (comptime IS_STRUCT or IS_UNION) {
+                        return @field(val, @tagName(field));
+                    }
+                    return val;
+                },
             }
         }
         pub fn get_field(self: List, comptime field: Field, idx: IDX) FieldType(field) {
@@ -956,6 +1234,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 .SPLIT_FIELDS => {
                     const field_slice = root_field_ptr(self, field);
                     return &field_slice[tidx.idx];
+                },
+                .PACKED_BITS => {
+                    assert_unreachable(@src(), "cannot get a field pointer in .PACKED_BITS mode", .{});
                 },
             }
         }
@@ -977,6 +1258,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     const field_slice = root_field_ptr(self, field);
                     return &field_slice[tidx.idx];
                 },
+                .PACKED_BITS => {
+                    assert_unreachable(@src(), "cannot get a field pointer in .PACKED_BITS mode", .{});
+                },
             }
         }
         fn get_field_ptr_many_true_idx(self: List, comptime field: Field, tidx: TrueIdx) [*]FieldType(field) {
@@ -992,6 +1276,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     const field_slice = root_field_ptr(self, field);
                     return @ptrCast(&field_slice[tidx.idx]);
                 },
+                .PACKED_BITS => {
+                    assert_unreachable(@src(), "cannot get a field pointer in .PACKED_BITS mode", .{});
+                },
             }
         }
         fn get_field_ptr_many_const_true_idx(self: List, comptime field: Field, tidx: TrueIdx) [*]const FieldType(field) {
@@ -1006,6 +1293,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 .SPLIT_FIELDS => {
                     const field_slice = root_field_ptr(self, field);
                     return @ptrCast(&field_slice[tidx.idx]);
+                },
+                .PACKED_BITS => {
+                    assert_unreachable(@src(), "cannot get a field pointer in .PACKED_BITS mode", .{});
                 },
             }
         }
@@ -1055,6 +1345,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     }
                     return ptr_container;
                 },
+                .PACKED_BITS => {
+                    assert_unreachable(@src(), "cannot get a multi-item pointer in .PACKED_BITS mode", .{});
+                },
             }
         }
         fn get_many_item_ptr_const_true_idx(self: List, tidx: TrueIdx) ElemPtrManyConst {
@@ -1071,6 +1364,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     }
                     return ptr_container;
                 },
+                .PACKED_BITS => {
+                    assert_unreachable(@src(), "cannot get a multi-item pointer in .PACKED_BITS mode", .{});
+                },
             }
         }
         pub fn get_many_item_ptr(self: List, idx: IDX) ElemPtrMany {
@@ -1084,22 +1380,26 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         }
         pub fn get_field_zig_slice(self: List, comptime field: Field) []FieldType(field) {
             assert_split_fields(@src());
+            assert_not_ring_buffer(@src(), "get_field_zig_slice");
             return get_field_ptr_many_true_idx(self, field, true_idx(self, 0))[0..get_len(
                 self,
             )];
         }
         pub fn get_field_zig_slice_const(self: List, comptime field: Field) []const FieldType(field) {
             assert_split_fields(@src());
+            assert_not_ring_buffer(@src(), "get_field_zig_slice_const");
             return get_field_ptr_many_const_true_idx(self, field, true_idx(self, 0))[0..get_len(
                 self,
             )];
         }
         pub fn get_field_many_item_ptr(self: List, comptime field: Field, idx: IDX) [*]FieldType(field) {
             assert_split_fields(@src());
+            assert_not_ring_buffer(@src(), "get_field_many_item_ptr");
             return get_field_ptr_many_true_idx(self, field, true_idx(self, 0)) + idx;
         }
         pub fn get_field_many_item_ptr_const(self: List, comptime field: Field, idx: IDX) [*]const FieldType(field) {
             assert_split_fields(@src());
+            assert_not_ring_buffer(@src(), "get_field_many_item_ptr_const");
             return get_field_ptr_many_const_true_idx(self, field, true_idx(self, 0)) + idx;
         }
         pub fn incr_many_item_pointer(ptr: ElemPtrMany, delta: IDX) ElemPtrMany {
@@ -1114,6 +1414,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     }
                     return ptrs;
                 },
+                .PACKED_BITS => {
+                    assert_unreachable(@src(), "cannot use multi-item pointers in .PACKED_BITS mode", .{});
+                },
             }
         }
         pub fn decr_many_item_pointer(ptr: ElemPtrMany, delta: IDX) ElemPtrMany {
@@ -1127,6 +1430,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         @field(ptrs, f_name) -= delta;
                     }
                     return ptrs;
+                },
+                .PACKED_BITS => {
+                    assert_unreachable(@src(), "cannot use multi-item pointers in .PACKED_BITS mode", .{});
                 },
             }
         }
@@ -1150,6 +1456,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     }
                     return ptrs;
                 },
+                .PACKED_BITS => {
+                    assert_unreachable(@src(), "cannot use multi-item pointers in .PACKED_BITS mode", .{});
+                },
             }
         }
         pub fn decr_many_item_pointer_const(ptr: ElemPtrManyConst, delta: IDX) ElemPtrManyConst {
@@ -1163,6 +1472,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         @field(ptrs, f_name) -= delta;
                     }
                     return ptrs;
+                },
+                .PACKED_BITS => {
+                    assert_unreachable(@src(), "cannot use multi-item pointers in .PACKED_BITS mode", .{});
                 },
             }
         }
@@ -1186,6 +1498,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     }
                     return ptrs;
                 },
+                .PACKED_BITS => {
+                    assert_unreachable(@src(), "cannot cast pointers in .PACKED_BITS mode", .{});
+                },
             }
         }
         pub fn cast_ptr_to_many_item_ptr_const(ptr: ElemPtrConst) ElemPtrManyConst {
@@ -1199,6 +1514,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         @field(ptrs, f_name) = @ptrCast(@field(ptr, f_name));
                     }
                     return ptrs;
+                },
+                .PACKED_BITS => {
+                    assert_unreachable(@src(), "cannot cast pointers in .PACKED_BITS mode", .{});
                 },
             }
         }
@@ -1214,6 +1532,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     }
                     return ptr;
                 },
+                .PACKED_BITS => {
+                    assert_unreachable(@src(), "cannot cast pointers in .PACKED_BITS mode", .{});
+                },
             }
         }
         pub fn cast_many_item_ptr_to_ptr_const(ptrs: ElemPtrManyConst) ElemPtrConst {
@@ -1227,6 +1548,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         @field(ptr, f_name) = @ptrCast(@field(ptrs, f_name));
                     }
                     return ptr;
+                },
+                .PACKED_BITS => {
+                    assert_unreachable(@src(), "cannot cast pointers in .PACKED_BITS mode", .{});
                 },
             }
         }
@@ -1371,22 +1695,28 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         pub fn zig_slice(self: List, start: IDX, end_exclusive: IDX) []ELEM {
             assert_valid_range(self, start, end_exclusive, @src());
             assert_mutable(@src());
+            assert_not_packed_bits(@src(), "zig_slice");
+            assert_not_ring_buffer(@src(), "zig_slice");
             assert_whole_struct_for_zig_slice(@src());
             if (self.root_cap == 0) return &.{};
             switch (comptime INDEX_LAYOUT) {
                 .SERIAL_INDEXES => {
                     return @as([*]ELEM, @ptrCast(get_ptr_true_idx(self, true_idx(self, 0))))[start..end_exclusive];
                 },
+                .RING_BUFFER => unreachable,
             }
         }
         pub fn zig_slice_const(self: List, start: IDX, end_exclusive: IDX) []const ELEM {
             assert_valid_range(self, start, end_exclusive, @src());
+            assert_not_packed_bits(@src(), "zig_slice_const");
+            assert_not_ring_buffer(@src(), "zig_slice_const");
             assert_whole_struct_for_zig_slice(@src());
             if (self.root_cap == 0) return &.{};
             switch (comptime INDEX_LAYOUT) {
                 .SERIAL_INDEXES => {
                     return @as([*]const ELEM, @ptrCast(get_ptr_const_true_idx(self, true_idx(self, 0))))[start..end_exclusive];
                 },
+                .RING_BUFFER => unreachable,
             }
         }
         pub fn zig_slice_from_start(self: List, end_exclusive: IDX) []ELEM {
@@ -1406,6 +1736,65 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         }
         pub fn zig_slice_entire_const(self: List) []const ELEM {
             return self.zig_slice_const(0, self.data_len);
+        }
+        pub fn zig_split_slices_in_order(self: List, start: IDX, end_exclusive: IDX) [2][]ELEM {
+            assert_valid_range(self, start, end_exclusive, @src());
+            assert_mutable(@src());
+            assert_not_packed_bits(@src(), "zig_split_slices_in_order");
+            assert_whole_struct_for_zig_slice(@src());
+            if (start == end_exclusive or self.root_cap == 0) return .{ &.{}, &.{} };
+            switch (comptime INDEX_LAYOUT) {
+                .SERIAL_INDEXES => return .{ self.zig_slice(start, end_exclusive), &.{} },
+                .RING_BUFFER => {
+                    const root = hydrate(self.root_ptr);
+                    const phys_start = true_idx(self, start).idx;
+                    const count = end_exclusive - start;
+                    const first_len = @min(count, self.root_cap - phys_start);
+                    const second_len = count - first_len;
+                    return .{
+                        root[phys_start .. phys_start + first_len],
+                        root[0..second_len],
+                    };
+                },
+            }
+        }
+        pub fn zig_split_slices_in_order_const(self: List, start: IDX, end_exclusive: IDX) [2][]const ELEM {
+            assert_valid_range(self, start, end_exclusive, @src());
+            assert_not_packed_bits(@src(), "zig_split_slices_in_order_const");
+            assert_whole_struct_for_zig_slice(@src());
+            if (start == end_exclusive or self.root_cap == 0) return .{ &.{}, &.{} };
+            switch (comptime INDEX_LAYOUT) {
+                .SERIAL_INDEXES => return .{ self.zig_slice_const(start, end_exclusive), &.{} },
+                .RING_BUFFER => {
+                    const root = hydrate(self.root_ptr);
+                    const phys_start = true_idx(self, start).idx;
+                    const count = end_exclusive - start;
+                    const first_len = @min(count, self.root_cap - phys_start);
+                    const second_len = count - first_len;
+                    return .{
+                        root[phys_start .. phys_start + first_len],
+                        root[0..second_len],
+                    };
+                },
+            }
+        }
+        pub fn zig_split_slices_in_order_from_start(self: List, end_exclusive: IDX) [2][]ELEM {
+            return self.zig_split_slices_in_order(0, end_exclusive);
+        }
+        pub fn zig_split_slices_in_order_from_start_const(self: List, end_exclusive: IDX) [2][]const ELEM {
+            return self.zig_split_slices_in_order_const(0, end_exclusive);
+        }
+        pub fn zig_split_slices_in_order_to_end(self: List, start: IDX) [2][]ELEM {
+            return self.zig_split_slices_in_order(start, self.data_len);
+        }
+        pub fn zig_split_slices_in_order_to_end_const(self: List, start: IDX) [2][]const ELEM {
+            return self.zig_split_slices_in_order_const(start, self.data_len);
+        }
+        pub fn zig_split_slices_in_order_entire(self: List) [2][]ELEM {
+            return self.zig_split_slices_in_order(0, self.data_len);
+        }
+        pub fn zig_split_slices_in_order_entire_const(self: List) [2][]const ELEM {
+            return self.zig_split_slices_in_order_const(0, self.data_len);
         }
         //****************
         // SLICE MOVEMENT
@@ -1536,6 +1925,16 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         // REVERSE/ROTATE
         //****************
         fn reverse_range_internal(self: List, start: IDX, end_exclusive: IDX) void {
+            if (comptime PACKED_BITS or INDEX_LAYOUT == .RING_BUFFER) {
+                var left = start;
+                var right = end_exclusive;
+                while (left + 1 < right) {
+                    right -= 1;
+                    swap_true_idx(self, true_idx(self, left), true_idx(self, right));
+                    left += 1;
+                }
+                return;
+            }
             switch (comptime FIELD_LAYOUT) {
                 .WHOLE_STRUCTS => {
                     switch (comptime INDEX_LAYOUT) {
@@ -1544,6 +1943,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                             const tend = true_idx(self, end_exclusive);
                             std.mem.reverse(ELEM, hydrate(self.root_ptr)[tstart.idx..tend.idx]);
                         },
+                        .RING_BUFFER => unreachable,
                     }
                 },
                 .SPLIT_FIELDS => {
@@ -1556,9 +1956,11 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                                 const tend = true_idx(self, end_exclusive);
                                 std.mem.reverse(FieldTypeFidx(fidx), field_slice[tstart.idx..tend.idx]);
                             },
+                            .RING_BUFFER => unreachable,
                         }
                     }
                 },
+                .PACKED_BITS => unreachable,
             }
         }
         pub fn reverse_range(self: List, start: IDX, end_exclusive: IDX) void {
@@ -1574,6 +1976,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     const tend = true_idx(self, end_exclusive);
                     std.mem.reverse(FieldTypeFidx(fidx), field_ptr[tstart.idx..tend.idx]);
                 },
+                .RING_BUFFER => unreachable,
             }
         }
         pub fn reverse(self: List) void {
@@ -1606,20 +2009,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 return;
             }
             const boundary = end_exclusive - shift;
-            switch (comptime FIELD_LAYOUT) {
-                .WHOLE_STRUCTS => {
-                    reverse_range_internal(self, start, boundary);
-                    reverse_range_internal(self, boundary, end_exclusive);
-                    reverse_range_internal(self, start, end_exclusive);
-                },
-                .SPLIT_FIELDS => {
-                    inline for (0..NUM_FIELDS) |FIDX| {
-                        reverse_range_field_idx(self, FIDX, start, boundary);
-                        reverse_range_field_idx(self, FIDX, boundary, end_exclusive);
-                        reverse_range_field_idx(self, FIDX, start, end_exclusive);
-                    }
-                },
-            }
+            reverse_range_internal(self, start, boundary);
+            reverse_range_internal(self, boundary, end_exclusive);
+            reverse_range_internal(self, start, end_exclusive);
         }
         pub fn rotate_range_right(self: List, start: IDX, end_exclusive: IDX, count: IDX) void {
             assert_valid_range(self, start, end_exclusive, @src());
@@ -1642,20 +2034,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 return;
             }
             const boundary = start + shift;
-            switch (comptime FIELD_LAYOUT) {
-                .WHOLE_STRUCTS => {
-                    reverse_range_internal(self, start, boundary);
-                    reverse_range_internal(self, boundary, end_exclusive);
-                    reverse_range_internal(self, start, end_exclusive);
-                },
-                .SPLIT_FIELDS => {
-                    inline for (0..NUM_FIELDS) |FIDX| {
-                        reverse_range_field_idx(self, FIDX, start, boundary);
-                        reverse_range_field_idx(self, FIDX, boundary, end_exclusive);
-                        reverse_range_field_idx(self, FIDX, start, end_exclusive);
-                    }
-                },
-            }
+            reverse_range_internal(self, start, boundary);
+            reverse_range_internal(self, boundary, end_exclusive);
+            reverse_range_internal(self, start, end_exclusive);
         }
         pub fn rotate_range_left(self: List, start: IDX, end_exclusive: IDX, count: IDX) void {
             assert_valid_range(self, start, end_exclusive, @src());
@@ -1696,6 +2077,21 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         fn move_block_overwrite_internal(self: List, old_start: IDX, old_end_exclusive: IDX, new_start: IDX) void {
             const len = old_end_exclusive - old_start;
             const new_end_exclusive = new_start + len;
+            if (comptime PACKED_BITS or INDEX_LAYOUT == .RING_BUFFER) {
+                if (new_start < old_start) {
+                    var i: IDX = 0;
+                    while (i < len) : (i += 1) {
+                        move_one_overwrite(self, old_start + i, new_start + i);
+                    }
+                } else if (new_start > old_start) {
+                    var i = len;
+                    while (i > 0) {
+                        i -= 1;
+                        move_one_overwrite(self, old_start + i, new_start + i);
+                    }
+                }
+                return;
+            }
             switch (comptime INDEX_LAYOUT) {
                 .SERIAL_INDEXES => {
                     const t_old_start = true_idx(self, old_start);
@@ -1714,8 +2110,10 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                                 @memmove(field_slice[t_new_start.idx..t_new_end_exclusive.idx], field_slice[t_old_start.idx..t_old_end_exclusive.idx]);
                             }
                         },
+                        .PACKED_BITS => unreachable,
                     }
                 },
+                .RING_BUFFER => unreachable,
             }
         }
         pub fn move_block_right_overwrite(self: List, old_start: IDX, old_end_exclusive: IDX, new_start: IDX) void {
@@ -1740,6 +2138,15 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             }
         }
         fn move_one_right_displace_internal(self: List, old_idx: IDX, new_idx: IDX) void {
+            if (comptime PACKED_BITS or INDEX_LAYOUT == .RING_BUFFER) {
+                const temp = get(self, old_idx);
+                var i = old_idx;
+                while (i < new_idx) : (i += 1) {
+                    move_one_overwrite(self, i + 1, i);
+                }
+                set(self, new_idx, temp);
+                return;
+            }
             switch (comptime FIELD_LAYOUT) {
                 .WHOLE_STRUCTS => {
                     switch (comptime INDEX_LAYOUT) {
@@ -1751,6 +2158,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                             @memmove(root[t_old_idx.idx..t_new_idx.idx], root[(t_old_idx.idx + 1)..(t_new_idx.idx + 1)]);
                             root[t_new_idx.idx] = temp;
                         },
+                        .RING_BUFFER => unreachable,
                     }
                 },
                 .SPLIT_FIELDS => {
@@ -1765,9 +2173,11 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                                 @memmove(field_slice[t_old_idx.idx..t_new_idx.idx], field_slice[(t_old_idx.idx + 1)..(t_new_idx.idx + 1)]);
                                 field_slice[t_new_idx.idx] = temp;
                             },
+                            .RING_BUFFER => unreachable,
                         }
                     }
                 },
+                .PACKED_BITS => unreachable,
             }
         }
         pub fn move_one_right_displace(self: List, old_idx: IDX, new_idx: IDX) void {
@@ -1778,6 +2188,15 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             move_one_right_displace_internal(self, old_idx, new_idx);
         }
         fn move_one_left_displace_internal(self: List, old_idx: IDX, new_idx: IDX) void {
+            if (comptime PACKED_BITS or INDEX_LAYOUT == .RING_BUFFER) {
+                const temp = get(self, old_idx);
+                var i = old_idx;
+                while (i > new_idx) : (i -= 1) {
+                    move_one_overwrite(self, i - 1, i);
+                }
+                set(self, new_idx, temp);
+                return;
+            }
             switch (comptime FIELD_LAYOUT) {
                 .WHOLE_STRUCTS => {
                     switch (comptime INDEX_LAYOUT) {
@@ -1789,6 +2208,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                             @memmove(root[(t_new_idx.idx + 1)..(t_old_idx.idx + 1)], root[t_new_idx.idx..t_old_idx.idx]);
                             root[t_new_idx.idx] = temp;
                         },
+                        .RING_BUFFER => unreachable,
                     }
                 },
                 .SPLIT_FIELDS => {
@@ -1803,9 +2223,11 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                                 @memmove(field_slice[(t_new_idx.idx + 1)..(t_old_idx.idx + 1)], field_slice[t_new_idx.idx..t_old_idx.idx]);
                                 field_slice[t_new_idx.idx] = temp;
                             },
+                            .RING_BUFFER => unreachable,
                         }
                     }
                 },
+                .PACKED_BITS => unreachable,
             }
         }
         pub fn move_one_left_displace(self: List, old_idx: IDX, new_idx: IDX) void {
@@ -1827,6 +2249,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         const field_slice = field_slice_from_root(self, root, fidx);
                         field_slice[t_new_idx.idx] = field_slice[t_old_idx.idx];
                     }
+                },
+                .PACKED_BITS => {
+                    set_true_idx(self, t_new_idx, get_true_idx(self, t_old_idx));
                 },
             }
         }
@@ -1851,6 +2276,11 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         field_slice[idx_a.idx] = field_slice[idx_b.idx];
                         field_slice[idx_b.idx] = tmp;
                     }
+                },
+                .PACKED_BITS => {
+                    const tmp = get_true_idx(self, idx_a);
+                    set_true_idx(self, idx_a, get_true_idx(self, idx_b));
+                    set_true_idx(self, idx_b, tmp);
                 },
             }
         }
@@ -1946,7 +2376,49 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         //**************
         fn realloc_internal(self: *List, new_exact_cap: IDX, passed_alloc: PassedAlloc, comptime ERRORS: ErrorBehavior) ERRORS.PayloadVoid(Utils.Alloc.AllocErr) {
             comptime assert_owned_allocated(@src());
-            self.data_len = @min(self.data_len, new_exact_cap);
+            const new_len = @min(self.data_len, new_exact_cap);
+            if (comptime PACKED_BITS or INDEX_LAYOUT == .RING_BUFFER) {
+                const old = self.*;
+                if (new_exact_cap == 0) {
+                    if (old.root_cap != 0) free_allocated_root(old.alloc, old.root_ptr, old.root_cap, passed_alloc);
+                    self.root_ptr = undefined;
+                    self.root_cap = 0;
+                    self.data_len = 0;
+                    if (comptime HAS_ROOT_OFFSET) self.root_offset = 0;
+                    return;
+                }
+                switch (comptime FIELD_LAYOUT) {
+                    .WHOLE_STRUCTS => {
+                        const new_mem = self.alloc.alloc_types(ELEM, @intCast(new_exact_cap), passed_alloc);
+                        if (new_mem.is_null()) return ERRORS.handle(@src(), AllocErr.OutOfMemory);
+                        self.root_ptr = new_mem.to_non_null();
+                    },
+                    .SPLIT_FIELDS => {
+                        const A = comptime PowerOf2.align_of_type(ELEM);
+                        const new_byte_cap = end_stride() * new_exact_cap;
+                        const new_mem = self.alloc.alloc_bytes_with_align(A, new_byte_cap, passed_alloc);
+                        if (new_mem.is_null()) return ERRORS.handle(@src(), AllocErr.OutOfMemory);
+                        self.root_ptr = new_mem.to_non_null();
+                    },
+                    .PACKED_BITS => {
+                        const new_blocks = packed_blocks_for_elems(new_exact_cap);
+                        const new_mem = self.alloc.alloc_types(BACKING_INT, @intCast(new_blocks), passed_alloc);
+                        if (new_mem.is_null()) return ERRORS.handle(@src(), AllocErr.OutOfMemory);
+                        self.root_ptr = new_mem.to_non_null();
+                    },
+                }
+                self.root_cap = new_exact_cap;
+                self.data_len = new_len;
+                if (comptime HAS_ROOT_OFFSET) self.root_offset = 0;
+                var i: IDX = 0;
+                while (i < new_len) : (i += 1) {
+                    const val = get_true_idx(old, true_idx(old, i));
+                    set_true_idx(self.*, true_idx(self.*, i), val);
+                }
+                if (old.root_cap != 0) free_allocated_root(old.alloc, old.root_ptr, old.root_cap, passed_alloc);
+                return;
+            }
+            self.data_len = new_len;
             switch (comptime FIELD_LAYOUT) {
                 .WHOLE_STRUCTS => {
                     if (new_exact_cap == 0) {
@@ -1994,6 +2466,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     self.root_ptr = new_mem.to_non_null();
                     self.root_cap = new_exact_cap;
                 },
+                .PACKED_BITS => unreachable,
             }
         }
         pub fn grow(self: *List, capacity: IDX, growth: Growth, alloc: PassedAlloc) void {
@@ -2052,6 +2525,22 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             if (self.root_cap == exact_cap) return;
             return realloc_internal(self, exact_cap, alloc, .RETURN_ERRORS);
         }
+        inline fn free_allocated_root(alloc: Alloc, root_ptr: RootPtr, cap: IDX, alloc_fn: PassedAlloc) void {
+            switch (comptime FIELD_LAYOUT) {
+                .WHOLE_STRUCTS => {
+                    alloc.free_types(ELEM, root_ptr, @intCast(cap), alloc_fn);
+                },
+                .SPLIT_FIELDS => {
+                    const A = comptime PowerOf2.align_of_type(ELEM);
+                    const byte_cap = end_stride() * cap;
+                    alloc.free_bytes_with_align(A, root_ptr, @intCast(byte_cap), alloc_fn);
+                },
+                .PACKED_BITS => {
+                    const blocks = packed_blocks_for_elems(cap);
+                    alloc.free_types(BACKING_INT, root_ptr, @intCast(blocks), alloc_fn);
+                },
+            }
+        }
         fn free_internal(self: *List, alloc_fn: PassedAlloc) void {
             switch (comptime FIELD_LAYOUT) {
                 .WHOLE_STRUCTS => {
@@ -2064,6 +2553,13 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     const A = comptime PowerOf2.align_of_type(ELEM);
                     const byte_cap = end_stride() * self.root_cap;
                     self.alloc.free_bytes_with_align(A, self.root_ptr, @intCast(byte_cap), alloc_fn);
+                    self.root_ptr = undefined;
+                    self.data_len = 0;
+                    self.root_cap = 0;
+                },
+                .PACKED_BITS => {
+                    const blocks = packed_blocks_for_elems(self.root_cap);
+                    self.alloc.free_types(BACKING_INT, self.root_ptr, @intCast(blocks), alloc_fn);
                     self.root_ptr = undefined;
                     self.data_len = 0;
                     self.root_cap = 0;
@@ -2111,7 +2607,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             DEST.IMPL.assert_idx_plus_count_less_equal_len(dest_val, @intCast(dest_start), @intCast(remaining_count), @src());
             const dest_end_exclusive: DEST_IDX = dest_start + num_cast(remaining_count, DEST_IDX);
             DEST.IMPL.assert_valid_idx_or_len(dest_val, @intCast(dest_end_exclusive), @src());
-            if (comptime (FIELD_LAYOUT == .WHOLE_STRUCTS and DEST.LIST_DEF.FIELD_LAYOUT == .WHOLE_STRUCTS) or (FIELD_LAYOUT == .SPLIT_FIELDS and DEST.LIST_DEF.FIELD_LAYOUT == .SPLIT_FIELDS)) {
+            if (comptime INDEX_LAYOUT == .SERIAL_INDEXES and DEST.LIST_DEF.INDEX_LAYOUT == .SERIAL_INDEXES and FIELD_LAYOUT != .PACKED_BITS and ((FIELD_LAYOUT == .WHOLE_STRUCTS and DEST.LIST_DEF.FIELD_LAYOUT == .WHOLE_STRUCTS) or (FIELD_LAYOUT == .SPLIT_FIELDS and DEST.LIST_DEF.FIELD_LAYOUT == .SPLIT_FIELDS))) {
                 var remaining_self = self.slice_const(self_start, self_end_exclusive);
                 var remaining_dest = dest.slice(dest_start, dest_end_exclusive);
                 while (remaining_count > 0) {
@@ -2156,6 +2652,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                             remaining_self.incr_slice_start(copy_len);
                             remaining_dest.incr_slice_start(copy_len);
                         },
+                        .PACKED_BITS => unreachable,
                     }
                     remaining_count -= copy_len;
                 }
@@ -2250,7 +2747,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             } else {
                 first_new_idx = append_idxs_internal(self, 1, ALLOC, alloc, GROWTH_MODE, growth);
                 switch (comptime INDEX_LAYOUT) {
-                    .SERIAL_INDEXES => {},
+                    .SERIAL_INDEXES, .RING_BUFFER => {},
                 }
             }
             return RETURN.ret_val(ElemPtr, IDX, if (comptime RETURN.returns_ptr()) self.get_ptr(first_new_idx) else undefined, first_new_idx);
@@ -2359,7 +2856,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             } else {
                 first_new_idx = append_idxs_internal(self, count, ALLOC, alloc, GROWTH_MODE, growth);
                 switch (comptime INDEX_LAYOUT) {
-                    .SERIAL_INDEXES => {},
+                    .SERIAL_INDEXES, .RING_BUFFER => {},
                 }
             }
             return RETURN.ret_val(Slice, IDX, if (comptime RETURN.returns_ptr()) self.slice(first_new_idx, self.data_len) else undefined, first_new_idx);
@@ -2455,12 +2952,25 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         fn prepend_one_slot_internal(self: *List, comptime ALLOC: AllocMode, alloc: PassedAlloc, comptime GROWTH_MODE: GrowthMode, growth: Growth, comptime RETURN: ReturnMode) RETURN.RetType(ElemPtr, IDX) {
             if (comptime IS_REFERENCE) {
                 self.decr_slice_start(1);
+            } else if (comptime INDEX_LAYOUT == .RING_BUFFER) {
+                switch (ALLOC) {
+                    .ASSUME_CAP => {
+                        assert_with_reason(self.data_len + 1 <= self.root_cap, @src(), "prepending 1 slot would exceed capacity, len = {d}, cap = {d}", .{ self.data_len, self.root_cap });
+                    },
+                    .REALLOC => {
+                        self.grow_capacity_if_needed_for_n_more_elems(1, if (GROWTH_MODE == .CUSTOM_GROWTH) growth else Growth.GROW_BY_25_PERCENT, alloc);
+                    },
+                }
+                assert_with_reason(self.root_cap > 0, @src(), "cannot prepend to a zero-capacity ring buffer", .{});
+                self.root_offset = (self.root_offset + self.root_cap - 1) % self.root_cap;
+                self.data_len += 1;
             } else {
                 const first_appended_idx = append_idxs_internal(self, 1, ALLOC, alloc, GROWTH_MODE, growth);
                 switch (comptime INDEX_LAYOUT) {
                     .SERIAL_INDEXES => {
                         self.move_block_right_overwrite(0, first_appended_idx, 1);
                     },
+                    .RING_BUFFER => unreachable,
                 }
             }
             return RETURN.ret_val(ElemPtr, IDX, if (comptime RETURN.returns_ptr()) self.get_ptr(0) else undefined, 0);
@@ -2517,12 +3027,25 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             if (count > 0) {
                 if (comptime IS_REFERENCE) {
                     insert_many_slots_internal(self, 0, count, ALLOC, alloc, GROWTH_MODE, growth, RETURN);
+                } else if (comptime INDEX_LAYOUT == .RING_BUFFER) {
+                    switch (ALLOC) {
+                        .ASSUME_CAP => {
+                            assert_with_reason(self.data_len + count <= self.root_cap, @src(), "prepending {d} slots would exceed capacity, len = {d}, cap = {d}", .{ count, self.data_len, self.root_cap });
+                        },
+                        .REALLOC => {
+                            self.grow_capacity_if_needed_for_n_more_elems(count, if (GROWTH_MODE == .CUSTOM_GROWTH) growth else Growth.GROW_BY_25_PERCENT, alloc);
+                        },
+                    }
+                    assert_with_reason(self.root_cap > 0, @src(), "cannot prepend to a zero-capacity ring buffer", .{});
+                    self.root_offset = (self.root_offset + (self.root_cap - (count % self.root_cap))) % self.root_cap;
+                    self.data_len += count;
                 } else {
                     const first_appended_idx = append_idxs_internal(self, count, ALLOC, alloc, GROWTH_MODE, growth);
                     switch (comptime INDEX_LAYOUT) {
                         .SERIAL_INDEXES => {
                             self.move_block_right_overwrite(0, first_appended_idx, count);
                         },
+                        .RING_BUFFER => unreachable,
                     }
                 }
             }
@@ -2595,7 +3118,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     first_appended_idx = append_idxs_internal(self, 1, ALLOC, alloc, GROWTH_MODE, growth);
                 }
                 switch (comptime INDEX_LAYOUT) {
-                    .SERIAL_INDEXES => {
+                    .SERIAL_INDEXES, .RING_BUFFER => {
                         self.move_block_right_overwrite(idx, first_appended_idx, idx + 1);
                     },
                 }
@@ -2667,7 +3190,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     first_appended_idx = append_idxs_internal(self, count, ALLOC, alloc, GROWTH_MODE, growth);
                 }
                 switch (comptime INDEX_LAYOUT) {
-                    .SERIAL_INDEXES => {
+                    .SERIAL_INDEXES, .RING_BUFFER => {
                         move_block_overwrite_internal(self.*, idx, first_appended_idx, end_idx_exclusive);
                     },
                 }
@@ -2728,13 +3251,22 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         fn delete_one_internal(self: *List, idx: IDX, comptime STRATEGY: DeleteMode, comptime RETURN: DeleteReturnMode) if (RETURN == .RETURN_VAL) ELEM else void {
             assert_valid_idx(self.*, idx, @src());
             const val_or_void: if (RETURN == .RETURN_VAL) ELEM else void = if (RETURN == .RETURN_VAL) self.get(idx) else {};
+            if ((comptime INDEX_LAYOUT == .RING_BUFFER and STRATEGY == .ORDERED) and idx == 0) {
+                if (comptime IS_REFERENCE) {
+                    self.slice_offset += 1;
+                } else {
+                    self.root_offset = (self.root_offset + 1) % self.root_cap;
+                }
+                self.decr_len_unchecked(1);
+                return val_or_void;
+            }
             if (idx == self.data_len - 1) {
                 switch (comptime INDEX_LAYOUT) {
-                    .SERIAL_INDEXES => {},
+                    .SERIAL_INDEXES, .RING_BUFFER => {},
                 }
             } else if (idx == 0) {
                 switch (comptime INDEX_LAYOUT) {
-                    .SERIAL_INDEXES => {
+                    .SERIAL_INDEXES, .RING_BUFFER => {
                         switch (comptime STRATEGY) {
                             .ORDERED => {
                                 move_block_overwrite_internal(self.*, 1, self.data_len, 0);
@@ -2748,7 +3280,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 }
             } else {
                 switch (comptime INDEX_LAYOUT) {
-                    .SERIAL_INDEXES => {
+                    .SERIAL_INDEXES, .RING_BUFFER => {
                         switch (comptime STRATEGY) {
                             .ORDERED => {
                                 move_block_overwrite_internal(self.*, idx + 1, self.data_len, idx);
@@ -2805,13 +3337,22 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     },
                 }
             }
+            if ((comptime INDEX_LAYOUT == .RING_BUFFER and STRATEGY == .ORDERED) and start_idx == 0) {
+                if (comptime IS_REFERENCE) {
+                    self.slice_offset += count;
+                } else {
+                    self.root_offset = (self.root_offset + (count % self.root_cap)) % self.root_cap;
+                }
+                self.decr_len_unchecked(count);
+                return;
+            }
             if (start_idx == self.data_len - count) {
                 switch (comptime INDEX_LAYOUT) {
-                    .SERIAL_INDEXES => {},
+                    .SERIAL_INDEXES, .RING_BUFFER => {},
                 }
             } else if (start_idx == 0) {
                 switch (comptime INDEX_LAYOUT) {
-                    .SERIAL_INDEXES => {
+                    .SERIAL_INDEXES, .RING_BUFFER => {
                         switch (comptime STRATEGY) {
                             .ORDERED => {
                                 move_block_overwrite_internal(self.*, count, self.data_len, 0);
@@ -2828,7 +3369,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 }
             } else {
                 switch (comptime INDEX_LAYOUT) {
-                    .SERIAL_INDEXES => {
+                    .SERIAL_INDEXES, .RING_BUFFER => {
                         switch (comptime STRATEGY) {
                             .ORDERED => {
                                 move_block_overwrite_internal(self.*, end_idx_exclusive, self.data_len, start_idx);
@@ -5565,7 +6106,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             iface: std.Io.Reader,
             list: List,
             read_pos: IDX,
-            partial_elem: if (FIELD_LAYOUT == .SPLIT_FIELDS or SIZE_NOT_1_BYTE) ELEM else void = if (FIELD_LAYOUT == .SPLIT_FIELDS or SIZE_NOT_1_BYTE) undefined else {},
+            partial_elem: if (FIELD_LAYOUT == .SPLIT_FIELDS or FIELD_LAYOUT == .PACKED_BITS or SIZE_NOT_1_BYTE) ELEM else void = if (FIELD_LAYOUT == .SPLIT_FIELDS or FIELD_LAYOUT == .PACKED_BITS or SIZE_NOT_1_BYTE) undefined else {},
             partial_byte_pos: if (SIZE_NOT_1_BYTE) IDX else void = if (SIZE_NOT_1_BYTE) @sizeOf(ELEM) else {},
 
             pub fn interface(reader: *StdReader) *std.Io.Reader {
@@ -5626,9 +6167,49 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                                 }
                             }
                         },
+                        .RING_BUFFER => {
+                            const byte_slice: *[@sizeOf(ELEM)]u8 = @ptrCast(&self.partial_elem);
+                            while (self.read_pos < self.list.get_len() and limit.nonzero()) {
+                                self.partial_elem = self.list.get(self.read_pos);
+                                const to_write_bytes = limit.minInt(@sizeOf(ELEM));
+                                const num_written_bytes = try w.write(byte_slice[0..to_write_bytes]);
+                                total_written_bytes += num_written_bytes;
+                                if (num_written_bytes > 0) {
+                                    self.read_pos += 1;
+                                    if (comptime SIZE_NOT_1_BYTE) {
+                                        self.partial_byte_pos = @intCast(num_written_bytes);
+                                    }
+                                }
+                                if (num_written_bytes < to_write_bytes) {
+                                    break;
+                                }
+                                limit = limit.subtract(num_written_bytes).?;
+                            }
+                        },
                     },
                     .SPLIT_FIELDS => switch (comptime INDEX_LAYOUT) {
-                        .SERIAL_INDEXES => {
+                        .SERIAL_INDEXES, .RING_BUFFER => {
+                            const byte_slice: *[@sizeOf(ELEM)]u8 = @ptrCast(&self.partial_elem);
+                            while (self.read_pos < self.list.get_len() and limit.nonzero()) {
+                                self.partial_elem = self.list.get(self.read_pos);
+                                const to_write_bytes = limit.minInt(@sizeOf(ELEM));
+                                const num_written_bytes = try w.write(byte_slice[0..to_write_bytes]);
+                                total_written_bytes += num_written_bytes;
+                                if (num_written_bytes > 0) {
+                                    self.read_pos += 1;
+                                    if (comptime SIZE_NOT_1_BYTE) {
+                                        self.partial_byte_pos = @intCast(num_written_bytes);
+                                    }
+                                }
+                                if (num_written_bytes < to_write_bytes) {
+                                    break;
+                                }
+                                limit = limit.subtract(num_written_bytes).?;
+                            }
+                        },
+                    },
+                    .PACKED_BITS => switch (comptime INDEX_LAYOUT) {
+                        .SERIAL_INDEXES, .RING_BUFFER => {
                             const byte_slice: *[@sizeOf(ELEM)]u8 = @ptrCast(&self.partial_elem);
                             while (self.read_pos < self.list.get_len() and limit.nonzero()) {
                                 self.partial_elem = self.list.get(self.read_pos);
@@ -5686,7 +6267,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             write_pos: IDX,
             alloc: ?PassedAlloc = null,
             growth: Growth = .GROW_BY_25_PERCENT,
-            partial_elem: if (FIELD_LAYOUT == .SPLIT_FIELDS or SIZE_NOT_1_BYTE) ELEM else void = if (FIELD_LAYOUT == .SPLIT_FIELDS or SIZE_NOT_1_BYTE) undefined else {},
+            partial_elem: if (FIELD_LAYOUT == .SPLIT_FIELDS or FIELD_LAYOUT == .PACKED_BITS or SIZE_NOT_1_BYTE) ELEM else void = if (FIELD_LAYOUT == .SPLIT_FIELDS or FIELD_LAYOUT == .PACKED_BITS or SIZE_NOT_1_BYTE) undefined else {},
             partial_byte_pos: if (SIZE_NOT_1_BYTE) IDX else void = if (SIZE_NOT_1_BYTE) 0 else {},
 
             pub fn interface(writer: *StdWriter) *std.Io.Writer {
@@ -5831,9 +6412,31 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                             }
                             total_written_bytes += to_write_bytes;
                         },
+                        .RING_BUFFER => {
+                            const partial_bytes: *[@sizeOf(ELEM)]u8 = @ptrCast(&self.partial_elem);
+                            const needed_elems = std.math.divCeil(usize, remaining_source.len, @sizeOf(ELEM)) catch unreachable;
+                            var available_elems_space = self.get_as_much_space_for_elems_up_to_n(@as(IDX, @intCast(@min(std.math.maxInt(IDX), needed_elems))));
+                            while (available_elems_space > 0 and remaining_source.len >= @sizeOf(ELEM)) {
+                                @memcpy(partial_bytes, remaining_source[0..@sizeOf(ELEM)]);
+                                self.list.set(self.write_pos, self.partial_elem);
+                                self.write_pos += 1;
+                                remaining_source = remaining_source[@sizeOf(ELEM)..];
+                                total_written_bytes += @sizeOf(ELEM);
+                                available_elems_space -= 1;
+                            }
+                            if (comptime SIZE_NOT_1_BYTE) {
+                                if (available_elems_space > 0 and remaining_source.len > 0) {
+                                    const remainder_bytes = remaining_source.len;
+                                    assert_with_reason_debug_only(remainder_bytes < @sizeOf(ELEM), @src(), "remainder must be less than elem size", .{});
+                                    @memcpy(partial_bytes[0..remainder_bytes], remaining_source);
+                                    self.partial_byte_pos = @intCast(remainder_bytes);
+                                    total_written_bytes += remainder_bytes;
+                                }
+                            }
+                        },
                     },
                     .SPLIT_FIELDS => switch (comptime INDEX_LAYOUT) {
-                        .SERIAL_INDEXES => {
+                        .SERIAL_INDEXES, .RING_BUFFER => {
                             const partial_bytes: *[@sizeOf(ELEM)]u8 = @ptrCast(&self.partial_elem);
                             const needed_elems = std.math.divCeil(usize, remaining_source.len, @sizeOf(ELEM)) catch unreachable;
                             var available_elems_space = self.get_as_much_space_for_elems_up_to_n(@as(IDX, @intCast(@min(std.math.maxInt(IDX), needed_elems))));
@@ -5846,6 +6449,30 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                                 available_elems_space -= 1;
                             }
 
+                            if (comptime SIZE_NOT_1_BYTE) {
+                                if (available_elems_space > 0 and remaining_source.len > 0) {
+                                    const remainder_bytes = remaining_source.len;
+                                    assert_with_reason_debug_only(remainder_bytes < @sizeOf(ELEM), @src(), "remainder must be less than elem size", .{});
+                                    @memcpy(partial_bytes[0..remainder_bytes], remaining_source);
+                                    self.partial_byte_pos = @intCast(remainder_bytes);
+                                    total_written_bytes += remainder_bytes;
+                                }
+                            }
+                        },
+                    },
+                    .PACKED_BITS => switch (comptime INDEX_LAYOUT) {
+                        .SERIAL_INDEXES, .RING_BUFFER => {
+                            const partial_bytes: *[@sizeOf(ELEM)]u8 = @ptrCast(&self.partial_elem);
+                            const needed_elems = std.math.divCeil(usize, remaining_source.len, @sizeOf(ELEM)) catch unreachable;
+                            var available_elems_space = self.get_as_much_space_for_elems_up_to_n(@as(IDX, @intCast(@min(std.math.maxInt(IDX), needed_elems))));
+                            while (available_elems_space > 0 and remaining_source.len >= @sizeOf(ELEM)) {
+                                @memcpy(partial_bytes, remaining_source[0..@sizeOf(ELEM)]);
+                                self.list.set(self.write_pos, self.partial_elem);
+                                self.write_pos += 1;
+                                remaining_source = remaining_source[@sizeOf(ELEM)..];
+                                total_written_bytes += @sizeOf(ELEM);
+                                available_elems_space -= 1;
+                            }
                             if (comptime SIZE_NOT_1_BYTE) {
                                 if (available_elems_space > 0 and remaining_source.len > 0) {
                                     const remainder_bytes = remaining_source.len;

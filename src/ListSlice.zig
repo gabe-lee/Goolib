@@ -72,14 +72,23 @@ pub const BinaryInsertBias = enum {
     /// New items inserted on the right of items they are equal to
     RIGHT_BIASED,
 };
-
 pub const FieldLayout = enum {
+    /// The normal storage mode, types are stored whole
     WHOLE_STRUCTS,
+    /// Each Field (on structs) are all stored in their own slice of memory (Struct-of-Arrays)
     SPLIT_FIELDS,
+    /// Store elements as sub-byte fields packed into `usize` or `u64` backing blocks.
+    ///
+    /// Only Primitive types, packed structs, and packed unions <= 64 bits large are allowed.
+    /// If a size happens to be exactly 8, 16, 32, or 64 bits, it simply uses WHOLE_STRUCTS mode instead.
+    PACKED_BITS,
 };
 
 pub const IndexLayout = enum {
+    /// The normal, cannonical list indexing mode.
     SERIAL_INDEXES,
+    /// Indexes are arranged in a Ring Buffer. Faster for ordered inserts and deletes from the start of the list,
+    RING_BUFFER,
 };
 
 pub const AllocMode = enum {
@@ -355,12 +364,31 @@ pub fn ListFullDefinition(
 ) type {
     const GEN_ID_ = Utils.src_loc_hash(@src());
     assert_with_reason(Type.type_is_unsigned_int(IDX), @src(), "IDX type must be an unsigned integer, got type `{s}`", .{@typeName(IDX)});
+    if (FIELD_LAYOUT == .PACKED_BITS) {
+        const ELEM_INFO = @typeInfo(ELEM);
+        switch (ELEM_INFO) {
+            .int, .bool, .float => {},
+            .@"enum" => {},
+            .@"struct" => |s| assert_with_reason(s.layout == .@"packed", @src(), ".PACKED_BITS is only valid on integer, bool, float, enum, packed struct, or packed union types, got non-packed struct `{s}`", .{@typeName(ELEM)}),
+            .@"union" => |u| assert_with_reason(u.layout == .@"packed", @src(), ".PACKED_BITS is only valid on integer, bool, float, enum, packed struct, or packed union types, got non-packed union `{s}`", .{@typeName(ELEM)}),
+            else => assert_with_reason(false, @src(), ".PACKED_BITS is only valid on integer, bool, float, enum, packed struct, or packed union types, got type `{s}`", .{@typeName(ELEM)}),
+        }
+        const ELEM_BITS = @bitSizeOf(ELEM);
+        assert_with_reason(ELEM_BITS > 0, @src(), ".PACKED_BITS is not compatible with zero-bit element types, type `{s}` has @bitSizeOf() == 0", .{@typeName(ELEM)});
+        assert_with_reason(ELEM_BITS <= 64, @src(), ".PACKED_BITS is not compatible with elements larger than 64 bits, type `{s}` is {d} bits", .{ @typeName(ELEM), ELEM_BITS });
+        // Byte-aligned power-of-two element sizes get no meaningful savings from
+        // sub-byte packing, so use the normal whole-struct layout instead.
+        if (ELEM_BITS >= 8 and math.isPowerOfTwo(ELEM_BITS)) {
+            return ListFullDefinition(ELEM, IDX, .WHOLE_STRUCTS, INDEX_LAYOUT, OWNERSHIP, ALLOC_SOURCE);
+        }
+    }
     if (FIELD_LAYOUT == .SPLIT_FIELDS) {
         assert_with_reason(!Type.type_is_comptime_only(ELEM), @src(), ".SPLIT_FIELDS not compatible with comptime-only elements, type `{s}` is comptime-only", .{@typeName(ELEM)});
         assert_with_reason(@sizeOf(ELEM) > 0, @src(), ".SPLIT_FIELDS not compatible with zero-size elements, type `{s}` is zero-sized", .{@typeName(ELEM)});
     }
     const _NUM_FIELDS: usize = switch (@typeInfo(ELEM)) {
         .@"struct" => |s| s.field_names.len,
+        .@"union" => |u| if (FIELD_LAYOUT == .PACKED_BITS) u.field_names.len else 1,
         else => 1,
     };
     if (FIELD_LAYOUT == .SPLIT_FIELDS) {
@@ -368,6 +396,9 @@ pub fn ListFullDefinition(
     }
     if (Type.type_is_struct(ELEM)) {
         assert_with_reason(@typeInfo(ELEM).@"struct".field_names.len > 0, @src(), "not compatible with zero-field structs", .{});
+    }
+    if (FIELD_LAYOUT == .PACKED_BITS and Type.type_is_union(ELEM)) {
+        assert_with_reason(@typeInfo(ELEM).@"union".field_names.len > 0, @src(), "not compatible with zero-field packed unions", .{});
     }
     const _E_INT = @Int(.unsigned, @intCast(std.math.log2_int_ceil(usize, _NUM_FIELDS)));
     const _PROTO = struct {
@@ -406,6 +437,23 @@ pub fn ListFullDefinition(
                 }
                 if (FIELD_LAYOUT == .SPLIT_FIELDS) {
                     offs[_NUM_FIELDS] = off_total;
+                }
+                break :get .{ names, types, offs, @Enum(_E_INT, .exhaustive, info.field_names[0..], e_val[0..]) };
+            },
+            .@"union" => {
+                if (FIELD_LAYOUT != .PACKED_BITS) {
+                    break :get .{ [1][]const u8{"$SELF"}, [1]type{ELEM}, [2]IDX{ 0, @sizeOf(ELEM) }, @Enum(u1, .exhaustive, &.{"$SELF"}, &.{0}) };
+                }
+                const info = Type.extract_union_info(ELEM);
+                var e_val: [_NUM_FIELDS]_E_INT = undefined;
+                var names: [_NUM_FIELDS][]const u8 = undefined;
+                var types: [_NUM_FIELDS]type = undefined;
+                var offs: [_NUM_FIELDS + 1]IDX = undefined;
+                inline for (0.._NUM_FIELDS + 1) |i| offs[i] = 0;
+                inline for (info.field_names[0..], info.field_types[0..], 0..) |n, t, i| {
+                    e_val[i] = @intCast(i);
+                    names[i] = n;
+                    types[i] = t;
                 }
                 break :get .{ names, types, offs, @Enum(_E_INT, .exhaustive, info.field_names[0..], e_val[0..]) };
             },
@@ -496,6 +544,18 @@ pub fn ListFullDefinition(
         pub inline fn from_slice_const_keep_data(data_slice: []const ELEM) SliceConst {
             return IMPL.from_slice_const_keep_data(data_slice);
         }
+        /// Creates a `.PACKED_BITS` list from its backing `usize`/`u64` blocks.
+        pub inline fn from_packed_slice_keep_data(data_slice: []IMPL.BACKING_INT) ListSelf {
+            return IMPL.from_packed_slice_keep_data(data_slice);
+        }
+        /// Creates an empty `.PACKED_BITS` list from its backing `usize`/`u64` blocks.
+        pub inline fn from_packed_slice_set_empty(data_slice: []IMPL.BACKING_INT) ListSelf {
+            return IMPL.from_packed_slice_set_empty(data_slice);
+        }
+        /// Creates a const `.PACKED_BITS` slice from its backing `usize`/`u64` blocks.
+        pub inline fn from_packed_slice_const_keep_data(data_slice: []const IMPL.BACKING_INT) SliceConst {
+            return IMPL.from_packed_slice_const_keep_data(data_slice);
+        }
         pub inline fn allocate_new(init_cap: IDX, init_alloc: InitAlloc) ListAlloc {
             return IMPL.allocate_new(init_cap, init_alloc);
         }
@@ -510,6 +570,12 @@ pub fn ListFullDefinition(
         }
         pub inline fn from_allocated_slice_set_empty(data_slice: []ELEM, alloc: CachedAlloc) ListAlloc {
             return IMPL.from_allocated_slice_set_empty(data_slice, alloc);
+        }
+        pub inline fn from_allocated_packed_slice_keep_data(data_slice: []IMPL.BACKING_INT, alloc: CachedAlloc) ListAlloc {
+            return IMPL.from_allocated_packed_slice_keep_data(data_slice, alloc);
+        }
+        pub inline fn from_allocated_packed_slice_set_empty(data_slice: []IMPL.BACKING_INT, alloc: CachedAlloc) ListAlloc {
+            return IMPL.from_allocated_packed_slice_set_empty(data_slice, alloc);
         }
 
         //****************
@@ -755,6 +821,38 @@ pub fn ListFullDefinition(
         }
         pub inline fn zig_slice_entire_const(self: ListSelf) []const ELEM {
             return IMPL.zig_slice_entire_const(self);
+        }
+        //**********************************
+        // ORDERED (NON-WRAPPING) ZIG SLICES
+        //**********************************
+        /// Returns up to two contiguous slices that, in order, represent
+        /// `[start, end_exclusive)`. The first slice runs from `start` to the
+        /// end of the backing ring (or the end of the data), and the second,
+        /// possibly empty slice contains the wrapped remainder starting at
+        /// the root pointer.
+        pub inline fn zig_split_slices_in_order(self: ListSelf, start: IDX, end_exclusive: IDX) [2][]ELEM {
+            return IMPL.zig_split_slices_in_order(self, start, end_exclusive);
+        }
+        pub inline fn zig_split_slices_in_order_const(self: ListSelf, start: IDX, end_exclusive: IDX) [2][]const ELEM {
+            return IMPL.zig_split_slices_in_order_const(self, start, end_exclusive);
+        }
+        pub inline fn zig_split_slices_in_order_from_start(self: ListSelf, end_exclusive: IDX) [2][]ELEM {
+            return IMPL.zig_split_slices_in_order_from_start(self, end_exclusive);
+        }
+        pub inline fn zig_split_slices_in_order_from_start_const(self: ListSelf, end_exclusive: IDX) [2][]const ELEM {
+            return IMPL.zig_split_slices_in_order_from_start_const(self, end_exclusive);
+        }
+        pub inline fn zig_split_slices_in_order_to_end(self: ListSelf, start: IDX) [2][]ELEM {
+            return IMPL.zig_split_slices_in_order_to_end(self, start);
+        }
+        pub inline fn zig_split_slices_in_order_to_end_const(self: ListSelf, start: IDX) [2][]const ELEM {
+            return IMPL.zig_split_slices_in_order_to_end_const(self, start);
+        }
+        pub inline fn zig_split_slices_in_order_entire(self: ListSelf) [2][]ELEM {
+            return IMPL.zig_split_slices_in_order_entire(self);
+        }
+        pub inline fn zig_split_slices_in_order_entire_const(self: ListSelf) [2][]const ELEM {
+            return IMPL.zig_split_slices_in_order_entire_const(self);
         }
         //****************
         // SLICE MOVEMENT

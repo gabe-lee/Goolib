@@ -1343,6 +1343,242 @@ test "ListSlice -> for_each" {
     try Test.expect_slices_equal_t_src(u32, &.{ 4, 2 }, ctx.order[0..ctx.len], @src(), "for_each_in_range_filtered_reverse order", .{});
 }
 
+test "ListSlice -> ring buffer index layout" {
+    const L = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .RING_BUFFER);
+    var buf: [8]u32 = @splat(0xAA);
+    var list = L.from_slice_set_empty(buf[0..]);
+    list.root_offset = 5;
+
+    for (0..5) |i| {
+        list.append_one_assume_cap(@intCast(i + 1));
+    }
+    try Test.expect_equal_src(list.get_cap(), 8, @src(), "ring cap", .{});
+    try Test.expect_equal_src(list.root_offset, 5, @src(), "ring root offset", .{});
+    try expectListEqual(L, list, &.{ 1, 2, 3, 4, 5 }, @src(), "ring append order", .{});
+
+    // The values should physically live at [5,6,7,0,1].
+    try Test.expect_equal_src(buf[5], 1, @src(), "ring physical 5", .{});
+    try Test.expect_equal_src(buf[6], 2, @src(), "ring physical 6", .{});
+    try Test.expect_equal_src(buf[7], 3, @src(), "ring physical 7", .{});
+    try Test.expect_equal_src(buf[0], 4, @src(), "ring physical 0", .{});
+    try Test.expect_equal_src(buf[1], 5, @src(), "ring physical 1", .{});
+
+    const entire = list.zig_split_slices_in_order_entire();
+    try Test.expect_slices_equal_t_src(u32, &.{ 1, 2, 3 }, entire[0], @src(), "ring split entire first", .{});
+    try Test.expect_slices_equal_t_src(u32, &.{ 4, 5 }, entire[1], @src(), "ring split entire second", .{});
+
+    const middle = list.zig_split_slices_in_order(2, 5);
+    try Test.expect_slices_equal_t_src(u32, &.{3}, middle[0], @src(), "ring split middle first", .{});
+    try Test.expect_slices_equal_t_src(u32, &.{ 4, 5 }, middle[1], @src(), "ring split middle second", .{});
+
+    // Prepending shifts the root offset instead of moving any elements.
+    list.prepend_one_assume_cap(0);
+    try Test.expect_equal_src(list.root_offset, 4, @src(), "ring prepend root offset", .{});
+    try Test.expect_equal_src(buf[5], 1, @src(), "ring prepend preserved old first", .{});
+    try expectListEqual(L, list, &.{ 0, 1, 2, 3, 4, 5 }, @src(), "ring after prepend", .{});
+
+    const many = [_]u32{ 10, 11 };
+    const many_src = SliceImmutableAdvanced(u32, .WHOLE_STRUCTS, .RING_BUFFER).from_slice_const_keep_data(many[0..]);
+    list.insert_many_assume_cap(0, many_src);
+    try Test.expect_equal_src(list.root_offset, 2, @src(), "ring insert many at 0 root offset", .{});
+    try expectListEqual(L, list, &.{ 10, 11, 0, 1, 2, 3, 4, 5 }, @src(), "ring after insert at 0", .{});
+
+    // Deleting from the front shifts the root offset forward.
+    list.delete_one(0);
+    try Test.expect_equal_src(list.root_offset, 3, @src(), "ring delete one root offset", .{});
+    try expectListEqual(L, list, &.{ 11, 0, 1, 2, 3, 4, 5 }, @src(), "ring after delete one", .{});
+
+    list.delete_range(0, 2);
+    try Test.expect_equal_src(list.root_offset, 5, @src(), "ring delete range root offset", .{});
+    try expectListEqual(L, list, &.{ 1, 2, 3, 4, 5 }, @src(), "ring after delete range", .{});
+
+    {
+        // Growing an allocated wrapped ring must preserve logical order.
+        const LA = ListAllocatedAdvanced(u32, .WHOLE_STRUCTS, .RING_BUFFER);
+        var grown = LA.allocate_new(4, std.testing.allocator);
+        defer grown.free_if_non_zero(std.testing.allocator);
+        grown.root_offset = 3;
+        for (0..3) |i| grown.append_one(@intCast(i + 1), std.testing.allocator);
+        try expectListEqual(LA, grown, &.{ 1, 2, 3 }, @src(), "ring before grow", .{});
+        grown.append_one(4, std.testing.allocator);
+        grown.append_one(5, std.testing.allocator);
+        try Test.expect_equal_src(grown.root_offset, 0, @src(), "ring grow root offset", .{});
+        try expectListEqual(LA, grown, &.{ 1, 2, 3, 4, 5 }, @src(), "ring after grow", .{});
+    }
+
+    {
+        const Item = struct { a: u32, b: u16 };
+        const LS = ListNotAllocatedAdvanced(Item, .SPLIT_FIELDS, .RING_BUFFER);
+        var sbuf: [6]Item = undefined;
+        var split = LS.from_slice_set_empty(sbuf[0..]);
+        split.root_offset = 4;
+        split.append_one_assume_cap(.{ .a = 1, .b = 2 });
+        split.append_one_assume_cap(.{ .a = 3, .b = 4 });
+        split.append_one_assume_cap(.{ .a = 5, .b = 6 });
+        try Test.expect_equal_src(split.get(0).a, 1, @src(), "ring split fields a0", .{});
+        try Test.expect_equal_src(split.get(2).b, 6, @src(), "ring split fields b2", .{});
+        try Test.expect_equal_src(split.get_field(.a, 1), 3, @src(), "ring split get_field", .{});
+        split.set_field(.b, 2, 60);
+        try Test.expect_equal_src(split.get(2).b, 60, @src(), "ring split set_field", .{});
+        split.prepend_one_assume_cap(.{ .a = 7, .b = 8 });
+        try Test.expect_equal_src(split.root_offset, 3, @src(), "ring split prepend offset", .{});
+        try Test.expect_equal_src(split.get(0).a, 7, @src(), "ring split prepend value", .{});
+    }
+}
+
+test "ListSlice -> packed bits field layout" {
+    @setEvalBranchQuota(100_000);
+    const alloc = std.testing.allocator;
+
+    {
+        // Power-of-two element sizes >= 8 fall back to whole structs.
+        const L = ListAllocatedAdvanced(u8, .PACKED_BITS, .SERIAL_INDEXES);
+        try Test.expect_equal_src(L.LIST_DEF.FIELD_LAYOUT, .WHOLE_STRUCTS, @src(), "packed bits power-of-two fallback", .{});
+
+        const LF16 = ListAllocatedAdvanced(f16, .PACKED_BITS, .SERIAL_INDEXES);
+        try Test.expect_equal_src(LF16.LIST_DEF.FIELD_LAYOUT, .WHOLE_STRUCTS, @src(), "packed bits f16 fallback", .{});
+        const LF32 = ListAllocatedAdvanced(f32, .PACKED_BITS, .SERIAL_INDEXES);
+        try Test.expect_equal_src(LF32.LIST_DEF.FIELD_LAYOUT, .WHOLE_STRUCTS, @src(), "packed bits f32 fallback", .{});
+        const LF64 = ListAllocatedAdvanced(f64, .PACKED_BITS, .SERIAL_INDEXES);
+        try Test.expect_equal_src(LF64.LIST_DEF.FIELD_LAYOUT, .WHOLE_STRUCTS, @src(), "packed bits f64 fallback", .{});
+    }
+
+    {
+        const L = ListAllocatedAdvanced(bool, .PACKED_BITS, .SERIAL_INDEXES);
+        try Test.expect_equal_src(L.LIST_DEF.FIELD_LAYOUT, .PACKED_BITS, @src(), "packed bool stays packed", .{});
+        var list = L.allocate_new(3, alloc);
+        defer list.free_if_non_zero(alloc);
+        const vals = [_]bool{ true, false, true, true, false, false, true, false, true };
+        for (vals) |v| list.append_one(v, alloc);
+        for (vals, 0..) |v, i| {
+            try Test.expect_equal_src(list.get(@intCast(i)), v, @src(), "packed bool get {d}", .{i});
+        }
+        list.set(1, true);
+        try Test.expect_true_src(list.get(1), @src(), "packed bool set", .{});
+    }
+
+    {
+        // A not-allocated packed list can be built directly over backing blocks.
+        const L = ListNotAllocatedAdvanced(u3, .PACKED_BITS, .SERIAL_INDEXES);
+        var blocks: [2]usize = @splat(0);
+        var list = L.from_packed_slice_set_empty(blocks[0..]);
+        try Test.expect_equal_src(list.get_cap(), 42, @src(), "packed backing-slice cap", .{});
+        list.set_len_unchecked(10);
+        for (0..10) |i| list.set(@intCast(i), @intCast(i % 7));
+        for (0..10) |i| {
+            try Test.expect_equal_src(list.get(@intCast(i)), @as(u3, @intCast(i % 7)), @src(), "packed backing-slice get {d}", .{i});
+        }
+    }
+
+    {
+        const L = ListAllocatedAdvanced(u3, .PACKED_BITS, .SERIAL_INDEXES);
+        var list = L.allocate_new(2, alloc);
+        defer list.free_if_non_zero(alloc);
+
+        const vals = [_]u3{ 1, 2, 7, 0, 5, 3, 4, 6, 1, 2 };
+        for (vals) |v| list.append_one(v, alloc);
+        try Test.expect_equal_src(list.get_len(), vals.len, @src(), "packed len", .{});
+        try Test.expect_true_src(list.get_cap() >= vals.len, @src(), "packed cap grew", .{});
+        for (vals, 0..) |v, i| {
+            try Test.expect_equal_src(list.get(@intCast(i)), v, @src(), "packed get {d}", .{i});
+        }
+        list.reverse();
+        for (vals, 0..) |_, i| {
+            try Test.expect_equal_src(list.get(@intCast(i)), vals[vals.len - 1 - i], @src(), "packed reversed get {d}", .{i});
+        }
+        list.rotate_left(3);
+        const expected = [_]u3{ 4, 3, 5, 0, 7, 2, 1, 2, 1, 6 };
+        for (expected, 0..) |v, i| {
+            try Test.expect_equal_src(list.get(@intCast(i)), v, @src(), "packed rotated get {d}", .{i});
+        }
+    }
+
+    {
+        const Item = packed struct {
+            a: u3,
+            b: u2,
+            c: u1,
+        };
+        const L = ListAllocatedAdvanced(Item, .PACKED_BITS, .SERIAL_INDEXES);
+        var list = L.allocate_new(4, alloc);
+        defer list.free_if_non_zero(alloc);
+
+        list.append_one(.{ .a = 5, .b = 2, .c = 1 }, alloc);
+        list.append_one(.{ .a = 1, .b = 3, .c = 0 }, alloc);
+        try Test.expect_equal_src(list.get(0).a, 5, @src(), "packed struct a", .{});
+        try Test.expect_equal_src(list.get(0).b, 2, @src(), "packed struct b", .{});
+        try Test.expect_equal_src(list.get(0).c, 1, @src(), "packed struct c", .{});
+        try Test.expect_equal_src(list.get_field(.a, 0), 5, @src(), "packed get_field a", .{});
+        try Test.expect_equal_src(list.get_field(.b, 1), 3, @src(), "packed get_field b", .{});
+        list.set_field(.a, 0, 3);
+        list.set_field(.c, 1, 1);
+        try Test.expect_equal_src(list.get(0).a, 3, @src(), "packed set_field a", .{});
+        try Test.expect_equal_src(list.get(1).c, 1, @src(), "packed set_field c", .{});
+        try Test.expect_equal_src(list.get(0).b, 2, @src(), "packed set_field preserved b", .{});
+    }
+
+    {
+        const E = enum(u3) { a, b, c, d, e, f, g };
+        const L = ListAllocatedAdvanced(E, .PACKED_BITS, .SERIAL_INDEXES);
+        var list = L.allocate_new(4, alloc);
+        defer list.free_if_non_zero(alloc);
+        list.append_one(.e, alloc);
+        list.append_one(.b, alloc);
+        list.append_one(.g, alloc);
+        try Test.expect_equal_src(list.get(0), .e, @src(), "packed enum 0", .{});
+        try Test.expect_equal_src(list.get(1), .b, @src(), "packed enum 1", .{});
+        try Test.expect_equal_src(list.get(2), .g, @src(), "packed enum 2", .{});
+    }
+
+    {
+        const U = packed union {
+            small: u5,
+            large: u5,
+        };
+        const L = ListAllocatedAdvanced(U, .PACKED_BITS, .SERIAL_INDEXES);
+        var list = L.allocate_new(4, alloc);
+        defer list.free_if_non_zero(alloc);
+        list.append_one(.{ .small = 5 }, alloc);
+        list.append_one(.{ .large = 21 }, alloc);
+        try Test.expect_equal_src(list.get(0).small, 5, @src(), "packed union small", .{});
+        try Test.expect_equal_src(list.get(1).large, 21, @src(), "packed union large", .{});
+        list.set_field(.large, 0, 17);
+        try Test.expect_equal_src(list.get_field(.large, 0), 17, @src(), "packed union set_field", .{});
+    }
+
+    {
+        // Non-power-of-two widths need to combine bits across backing blocks.
+        const L = ListAllocatedAdvanced(u5, .PACKED_BITS, .SERIAL_INDEXES);
+        var list = L.allocate_new(4, alloc);
+        defer list.free_if_non_zero(alloc);
+        var i: u5 = 0;
+        while (i < 31) : (i += 1) {
+            list.append_one(i, alloc);
+        }
+        list.append_one(31, alloc);
+        i = 0;
+        while (i < 31) : (i += 1) {
+            try Test.expect_equal_src(list.get(i), i, @src(), "packed u5 straddle get {d}", .{i});
+        }
+        try Test.expect_equal_src(list.get(31), 31, @src(), "packed u5 straddle get 31", .{});
+    }
+
+    {
+        const L = ListAllocatedAdvanced(u3, .PACKED_BITS, .RING_BUFFER);
+        var list = L.allocate_new(8, alloc);
+        defer list.free_if_non_zero(alloc);
+        list.root_offset = 6;
+        for (0..5) |i| list.append_one(@intCast(i + 1), alloc);
+        try expectListEqual(L, list, &.{ 1, 2, 3, 4, 5 }, @src(), "packed ring append order", .{});
+        list.prepend_one_assume_cap(0);
+        try Test.expect_equal_src(list.root_offset, 5, @src(), "packed ring prepend root offset", .{});
+        try expectListEqual(L, list, &.{ 0, 1, 2, 3, 4, 5 }, @src(), "packed ring after prepend", .{});
+        list.delete_one(0);
+        try Test.expect_equal_src(list.root_offset, 6, @src(), "packed ring delete root offset", .{});
+        try expectListEqual(L, list, &.{ 1, 2, 3, 4, 5 }, @src(), "packed ring after delete", .{});
+    }
+}
+
 test "ListSlice -> flat tree and pointer helpers" {
     const L = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .SERIAL_INDEXES);
 
