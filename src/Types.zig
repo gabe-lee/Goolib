@@ -40,7 +40,7 @@ const ct_assert_with_reason = Assert.ct_assert_with_reason;
 const assert_unreachable = Assert.assert_unreachable;
 const ct_assert_unreachable = Assert.ct_assert_unreachable;
 pub const StructFieldAttr = Type.Struct.FieldAttributes;
-pub const UnionFieldAttr = Type.UnionField.Attributes;
+pub const UnionFieldAttr = Type.Union.FieldAttributes;
 const PointerModule = Root.Pointer;
 const NativePointerAdv = PointerModule.NativePointerAdvanced;
 
@@ -2200,6 +2200,7 @@ pub fn UnionInfo(comptime NUM_FIELDS: usize) type {
     return struct {
         layout: Type.ContainerLayout,
         tag_type: ?type,
+        backing_int: ?type,
         field_names: [NUM_FIELDS][]const u8,
         field_types: [NUM_FIELDS]type,
         field_attrs: [NUM_FIELDS]UnionFieldAttr,
@@ -2261,12 +2262,13 @@ pub fn extract_union_info(comptime UNION: type) UnionInfo(@typeInfo(UNION).@"uni
         NAMES[f] = field_name;
         TYPES[f] = field_type_;
         ATTRS[f] = UnionFieldAttr{
-            .@"align" = field_attr.alignment,
+            .@"align" = field_attr.@"align",
         };
     }
     return UnionInfo(NUM_FIELDS){
         .backing_int = INFO.backing_integer,
         .layout = INFO.layout,
+        .tag_type = INFO.tag_type,
         .field_names = NAMES,
         .field_types = TYPES,
         .field_attrs = ATTRS,
