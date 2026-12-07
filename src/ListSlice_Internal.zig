@@ -114,7 +114,10 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         pub const HAS_ROOT_OFFSET = switch (INDEX_LAYOUT) {
             .SERIAL_INDEXES => false,
             .RING_BUFFER => true,
+            .GAP_BUFFER => false,
         };
+        pub const HAS_SHARED_HEADER = INDEX_LAYOUT == .GAP_BUFFER;
+        pub const IS_GAP = INDEX_LAYOUT == .GAP_BUFFER;
         pub const IS_MUTABLE = !IS_CONST;
         pub const ENUM_INT = _E_INT;
         pub const Field = _FIELD_ENUM;
@@ -243,6 +246,79 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         else
             (if (IS_CONST) Alloc.ConstPointer(ELEM) else Alloc.Pointer(ELEM));
 
+        //****************
+        // GAP_BUFFER HEADER
+        //****************
+        pub const GapHeader = extern struct {
+            gap_start: IDX,
+            gap_end: IDX,
+            total_len: IDX,
+        };
+        const HEADER_NATURAL_ALIGN = @alignOf(GapHeader);
+        pub const GAP_ROOT_ALIGN: usize = switch (FIELD_LAYOUT) {
+            .WHOLE_STRUCTS, .SPLIT_FIELDS => @alignOf(ELEM),
+            .PACKED_BITS => @alignOf(BACKING_INT),
+        };
+        pub const GapHeaderPtr = if (GAP_ROOT_ALIGN >= HEADER_NATURAL_ALIGN)
+            *GapHeader
+        else
+            *align(GAP_ROOT_ALIGN) GapHeader;
+        pub const GapHeaderPtrConst = if (GAP_ROOT_ALIGN >= HEADER_NATURAL_ALIGN)
+            *const GapHeader
+        else
+            *align(GAP_ROOT_ALIGN) const GapHeader;
+
+        /// Virtual root unit used to step back over the header. SPLIT uses a
+        /// whole alignment-unit byte array so the step is exact.
+        const HeaderUnit = switch (FIELD_LAYOUT) {
+            .WHOLE_STRUCTS => ELEM,
+            .SPLIT_FIELDS => [@alignOf(ELEM)]u8,
+            .PACKED_BITS => BACKING_INT,
+        };
+        pub const HEADER_UNIT_BYTES = @sizeOf(HeaderUnit);
+        const POINTER_GRANULARITY: usize = switch (Alloc.POINTER_SOURCE) {
+            .NATIVE => 1,
+            .STATIC_RESOLVER => |R| R.ADDRESS_GRANULARITY.value_as_type(usize),
+        };
+        pub const HEADER_MULTIPLE = Math.least_common_multiple(usize, POINTER_GRANULARITY, HEADER_UNIT_BYTES);
+        pub const HEADER_BYTES = Math.round_up_to_multiple(@as(usize, @sizeOf(GapHeader)), HEADER_MULTIPLE);
+        pub const HEADER_UNITS = HEADER_BYTES / HEADER_UNIT_BYTES;
+        comptime {
+            if (IS_GAP) std.debug.assert(HEADER_BYTES >= @sizeOf(GapHeader));
+        }
+
+        inline fn gap_base_ptr_impl(root: RootPtr) @TypeOf(root) {
+            if (comptime SPLIT) {
+                return root.to_element(HeaderUnit).decrement(HEADER_UNITS).to_element_aligned(u8, PowerOf2.align_of_type(ELEM));
+            } else {
+                return root.decrement(HEADER_UNITS);
+            }
+        }
+        pub inline fn gap_header(self: List) GapHeaderPtr {
+            const base = gap_base_ptr_impl(self.root_ptr).ptr_many_never_null();
+            return @ptrCast(@alignCast(base));
+        }
+        pub inline fn gap_header_const(self: List) GapHeaderPtrConst {
+            const base = gap_base_ptr_impl(self.root_ptr).ptr_many_never_null();
+            return @ptrCast(@alignCast(base));
+        }
+        inline fn gap_hdr(self: List) if (IS_CONST) GapHeaderPtrConst else GapHeaderPtr {
+            if (comptime IS_CONST) return gap_header_const(self);
+            return gap_header(self);
+        }
+        pub inline fn gap_total_units(cap: IDX) usize {
+            return switch (FIELD_LAYOUT) {
+                .WHOLE_STRUCTS => @as(usize, cap) + HEADER_UNITS,
+                .SPLIT_FIELDS => HEADER_BYTES + @as(usize, end_stride()) * @as(usize, cap),
+                .PACKED_BITS => @as(usize, packed_blocks_for_elems(cap)) + HEADER_UNITS,
+            };
+        }
+        inline fn assert_gap_structural_owner() void {
+            if (comptime IS_GAP and IS_REFERENCE) {
+                @compileError("ListSlice: structural edits (insert/delete) are not allowed through REFERENCED_* views in .GAP_BUFFER mode; use an owned list or a non-gap IndexLayout");
+            }
+        }
+
         inline fn hydrate(ptr: anytype) @TypeOf(ptr).PtrManyNeverNull {
             return ptr.ptr_many_never_null();
         }
@@ -255,18 +331,22 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         }
         pub inline fn from_slice_keep_data(data_slice: []ELEM) List {
             if (comptime PACKED_BITS) @compileError(".PACKED_BITS lists use a backing slice of usize/u64; use an allocating constructor instead, or slice an existing .PACKED_BITS ListSlice");
-            return List{
+            var list = List{
                 .root_ptr = RootPtr.new_from_any(data_slice.ptr),
                 .root_cap = @intCast(data_slice.len),
                 .data_len = @intCast(data_slice.len),
             };
+            gap_init_external(&list, true);
+            return list;
         }
         pub fn from_slice_set_empty(data_slice: []ELEM) List {
             if (comptime PACKED_BITS) @compileError(".PACKED_BITS lists use a backing slice of usize/u64; use an allocating constructor instead, or slice an existing .PACKED_BITS ListSlice");
-            return List{
+            var list = List{
                 .root_ptr = RootPtr.new_from_any(data_slice.ptr),
                 .root_cap = @intCast(data_slice.len),
             };
+            gap_init_external(&list, false);
+            return list;
         }
         pub fn from_slice_const_keep_data(data_slice: []const ELEM) SliceConst {
             if (comptime PACKED_BITS) @compileError(".PACKED_BITS lists use a backing slice of usize/u64 and cannot be built from an element slice, , slice an existing .PACKED_BITS ListSlice");
@@ -282,21 +362,39 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             const total_bits: u128 = @as(u128, blocks) * BACKING_BITS;
             return @intCast(total_bits / bits);
         }
+        inline fn gap_init_external(list: *List, keep_data: bool) void {
+            if (comptime IS_GAP) {
+                const h = gap_header(list.*);
+                if (keep_data) {
+                    h.gap_start = list.data_len;
+                    h.gap_end = list.root_cap;
+                    h.total_len = list.data_len;
+                } else {
+                    h.gap_start = 0;
+                    h.gap_end = list.root_cap;
+                    h.total_len = 0;
+                }
+            }
+        }
         pub fn from_packed_slice_keep_data(data_slice: []BACKING_INT) List {
             if (comptime !PACKED_BITS) @compileError("from_packed_slice_keep_data is only available in .PACKED_BITS mode");
             const cap = packed_elems_for_blocks(data_slice.len);
-            return List{
+            var list = List{
                 .root_ptr = RootPtr.new_from_any(data_slice.ptr),
                 .root_cap = cap,
                 .data_len = cap,
             };
+            gap_init_external(&list, true);
+            return list;
         }
         pub fn from_packed_slice_set_empty(data_slice: []BACKING_INT) List {
             if (comptime !PACKED_BITS) @compileError("from_packed_slice_set_empty is only available in .PACKED_BITS mode");
-            return List{
+            var list = List{
                 .root_ptr = RootPtr.new_from_any(data_slice.ptr),
                 .root_cap = packed_elems_for_blocks(data_slice.len),
             };
+            gap_init_external(&list, false);
+            return list;
         }
         pub fn from_packed_slice_const_keep_data(data_slice: []const BACKING_INT) SliceConst {
             if (comptime !PACKED_BITS) @compileError("from_packed_slice_const_keep_data is only available in .PACKED_BITS mode");
@@ -315,7 +413,15 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         pub fn allocate_new_set_len(init_cap: IDX, init_alloc: InitAlloc) ListAlloc {
             var list = ListAlloc.new(Alloc.init_to_cached_alloc(init_alloc));
             realloc_internal(&list, init_cap, Alloc.init_to_passed_alloc(init_alloc), .ERRORS_ARE_UNREACHABLE);
-            list.set_len_unchecked(init_cap);
+            if (comptime IS_GAP) {
+                const h = gap_hdr(list);
+                list.data_len = init_cap;
+                h.gap_start = init_cap;
+                h.gap_end = list.root_cap;
+                h.total_len = init_cap;
+            } else {
+                list.set_len_unchecked(init_cap);
+            }
             return list;
         }
         pub fn allocate_new_might_error(init_cap: IDX, init_alloc: InitAlloc) AllocErr!ListAlloc {
@@ -325,38 +431,46 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         }
         pub fn from_allocated_slice_keep_data(data_slice: []ELEM, alloc: CachedAlloc) ListAlloc {
             if (comptime PACKED_BITS) @compileError(".PACKED_BITS lists use a backing slice of usize/u64; use an allocating constructor instead, or slice an existing .PACKED_BITS ListSlice");
-            return ListAlloc{
+            var list = ListAlloc{
                 .root_ptr = RootPtr.new_from_any(data_slice.ptr),
                 .root_cap = @intCast(data_slice.len),
                 .data_len = @intCast(data_slice.len),
                 .alloc = Alloc.new(alloc),
             };
+            gap_init_external(&list, true);
+            return list;
         }
         pub fn from_allocated_slice_set_empty(data_slice: []ELEM, alloc: CachedAlloc) ListAlloc {
             if (comptime PACKED_BITS) @compileError(".PACKED_BITS lists use a backing slice of usize/u64; use an allocating constructor instead, or slice an existing .PACKED_BITS ListSlice");
-            return ListAlloc{
+            var list = ListAlloc{
                 .root_ptr = RootPtr.new_from_any(data_slice.ptr),
                 .root_cap = @intCast(data_slice.len),
                 .alloc = Alloc.new(alloc),
             };
+            gap_init_external(&list, false);
+            return list;
         }
         pub fn from_allocated_packed_slice_keep_data(data_slice: []BACKING_INT, alloc: CachedAlloc) ListAlloc {
             if (comptime !PACKED_BITS) @compileError("from_allocated_packed_slice_keep_data is only available in .PACKED_BITS mode");
             const cap = packed_elems_for_blocks(data_slice.len);
-            return ListAlloc{
+            var list = ListAlloc{
                 .root_ptr = RootPtr.new_from_any(data_slice.ptr),
                 .root_cap = cap,
                 .data_len = cap,
                 .alloc = Alloc.new(alloc),
             };
+            gap_init_external(&list, true);
+            return list;
         }
         pub fn from_allocated_packed_slice_set_empty(data_slice: []BACKING_INT, alloc: CachedAlloc) ListAlloc {
             if (comptime !PACKED_BITS) @compileError("from_allocated_packed_slice_set_empty is only available in .PACKED_BITS mode");
-            return ListAlloc{
+            var list = ListAlloc{
                 .root_ptr = RootPtr.new_from_any(data_slice.ptr),
                 .root_cap = packed_elems_for_blocks(data_slice.len),
                 .alloc = Alloc.new(alloc),
             };
+            gap_init_external(&list, false);
+            return list;
         }
 
         //****************
@@ -483,7 +597,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             assert_with_reason(!PACKED_BITS, src, "{s} is not available in .PACKED_BITS mode", .{what});
         }
         fn assert_not_ring_buffer(comptime src: ?std.lang.SourceLocation, comptime what: []const u8) void {
-            assert_with_reason(INDEX_LAYOUT != .RING_BUFFER, src, "{s} is not available in .RING_BUFFER mode, use zig_split_slices_in_order_*() instead", .{what});
+            assert_with_reason(INDEX_LAYOUT == .SERIAL_INDEXES, src, "{s} is not available in .RING_BUFFER or .GAP_BUFFER mode, use zig_split_slices_in_order_*() (whole-struct layouts) or get/field access instead", .{what});
         }
         fn assert_stack_can_support_sort_len(comptime SETTINGS: QuicksortSettings, data_len: IDX, comptime src: ?std.lang.SourceLocation) void {
             const needed_stack_len: u8 = @intCast(std.math.log2_int(IDX, data_len) + 2);
@@ -685,6 +799,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         @memset(ptr[tidx.idx..(tidx.idx + first_len)], block_set);
                         if (second_len > 0) @memset(ptr[0..second_len], block_set);
                     },
+                    .GAP_BUFFER => unreachable,
                 }
                 idx += num_elems;
                 tidx = true_idx(self, idx);
@@ -791,6 +906,13 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     if (self.root_cap == 0) break :blk 0;
                     break :blk (idx + get_root_offset(self) + get_slice_offset(self)) % self.root_cap;
                 },
+                .GAP_BUFFER => blk: {
+                    const global = idx + get_slice_offset(self);
+                    const h = gap_hdr(self);
+                    const gs = h.gap_start;
+                    if (global < gs) break :blk global;
+                    break :blk global + (h.gap_end - gs);
+                },
             };
             if (comptime PACKED_BITS) {
                 const bit_pos = elem_idx * BITS;
@@ -806,6 +928,361 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 return TrueIdx.new_packed(bit_pos / BACKING_BITS, bit_pos % BACKING_BITS);
             }
             return TrueIdx.new(phys_idx);
+        }
+
+        //****************
+        // GAP_BUFFER HELPERS
+        //****************
+        /// Global logical index -> physical element index.
+        inline fn gap_phys(self: List, global: IDX) IDX {
+            const h = gap_hdr(self);
+            const gs: IDX = h.gap_start;
+            if (global < gs) return global;
+            return global + (h.gap_end - gs);
+        }
+        inline fn gap_get_phys(self: List, phys: IDX) ELEM {
+            return get_true_idx(self, physical_true_idx(phys));
+        }
+        inline fn gap_set_phys(self: List, phys: IDX, val: ELEM) void {
+            set_true_idx(self, physical_true_idx(phys), val);
+        }
+        /// Move `count` physical elements from `src` to `dst`. @memmove semantics.
+        inline fn gap_move_physical(self: *List, src: IDX, dst: IDX, count: IDX) void {
+            if (count == 0 or src == dst) return;
+            if (comptime PACKED_BITS) {
+                gap_move_physical_packed(self, src, dst, count);
+                return;
+            }
+            const root = hydrate(self.root_ptr);
+            switch (comptime FIELD_LAYOUT) {
+                .WHOLE_STRUCTS => {
+                    @memmove(root[dst .. dst + count], root[src .. src + count]);
+                },
+                .SPLIT_FIELDS => {
+                    inline for (0..NUM_FIELDS) |fidx| {
+                        const slab = field_slice_from_root(self.*, root, fidx);
+                        @memmove(slab[dst .. dst + count], slab[src .. src + count]);
+                    }
+                },
+                .PACKED_BITS => unreachable,
+            }
+        }
+        fn gap_move_physical_packed(self: *List, src: IDX, dst: IDX, count: IDX) void {
+            if (count == 0 or src == dst) return;
+            if (dst < src) {
+                var i: IDX = 0;
+                while (i < count) : (i += 1) {
+                    gap_set_phys(self.*, dst + i, gap_get_phys(self.*, src + i));
+                }
+            } else {
+                var i: IDX = count;
+                while (i > 0) {
+                    i -= 1;
+                    gap_set_phys(self.*, dst + i, gap_get_phys(self.*, src + i));
+                }
+            }
+        }
+        inline fn gap_move_to(self: *List, target: IDX) void {
+            assert_gap_structural_owner();
+            const h = gap_hdr(self.*);
+            const hs: IDX = h.gap_start;
+            const he: IDX = h.gap_end;
+            const gl: IDX = he - hs;
+            if (target == hs) return;
+            if (target > hs) {
+                const d = target - hs;
+                gap_move_physical(self, he, hs, d);
+                h.gap_start = target;
+                h.gap_end = target + gl;
+            } else {
+                const d = hs - target;
+                gap_move_physical(self, target, target + gl, d);
+                h.gap_start = target;
+                h.gap_end = target + gl;
+            }
+        }
+        inline fn gap_insert_slot(self: *List, idx: IDX) IDX {
+            assert_gap_structural_owner();
+            const h = gap_hdr(self.*);
+            if (idx != h.gap_start) gap_move_to(self, idx);
+            const slot: IDX = h.gap_start;
+            h.gap_start += 1;
+            h.total_len += 1;
+            self.data_len += 1;
+            return slot;
+        }
+        inline fn gap_bulk_insert(self: *List, idx: IDX, count: IDX) IDX {
+            assert_gap_structural_owner();
+            if (count == 0) return idx;
+            const h = gap_hdr(self.*);
+            if (idx != h.gap_start) gap_move_to(self, idx);
+            const slot: IDX = h.gap_start;
+            h.gap_start += count;
+            h.total_len += count;
+            self.data_len += count;
+            return slot;
+        }
+        inline fn gap_remove_slot(self: *List, idx: IDX) void {
+            assert_gap_structural_owner();
+            const h = gap_hdr(self.*);
+            const gs: IDX = h.gap_start;
+            if (idx + 1 == gs) {
+                h.gap_start = gs - 1;
+            } else if (idx == gs) {
+                h.gap_end += 1;
+            } else if (idx < gs) {
+                gap_move_to(self, idx + 1);
+                h.gap_start = idx;
+            } else {
+                gap_move_to(self, idx);
+                h.gap_end += 1;
+            }
+            h.total_len -= 1;
+            self.data_len -= 1;
+        }
+        inline fn gap_bulk_remove(self: *List, s: IDX, e: IDX) void {
+            assert_gap_structural_owner();
+            const count: IDX = e - s;
+            if (count == 0) return;
+            const h = gap_hdr(self.*);
+            const gs: IDX = h.gap_start;
+            if (s <= gs and e >= gs) {
+                const right = e - gs;
+                h.gap_start = s;
+                h.gap_end += right;
+            } else if (e <= gs) {
+                gap_move_to(self, e);
+                h.gap_start = s;
+            } else {
+                gap_move_to(self, s);
+                h.gap_end += count;
+            }
+            h.total_len -= count;
+            self.data_len -= count;
+        }
+        fn gap_swap_remove(self: *List, idx: IDX) ELEM {
+            assert_gap_structural_owner();
+            const h = gap_hdr(self.*);
+            const gs: IDX = h.gap_start;
+            const ge: IDX = h.gap_end;
+            const phys = gap_phys(self.*, idx);
+            const removed = gap_get_phys(self.*, phys);
+            if (idx + 1 == gs) {
+                h.gap_start = gs - 1;
+            } else if (idx == gs) {
+                h.gap_end = ge + 1;
+            } else if (gs > 0) {
+                gap_set_phys(self.*, phys, gap_get_phys(self.*, gs - 1));
+                gap_set_phys(self.*, gs - 1, removed);
+                h.gap_start = gs - 1;
+            } else {
+                gap_set_phys(self.*, phys, gap_get_phys(self.*, ge));
+                gap_set_phys(self.*, ge, removed);
+                h.gap_end = ge + 1;
+            }
+            h.total_len -= 1;
+            self.data_len -= 1;
+            return removed;
+        }
+        const GapInterval = struct { start: IDX, end: IDX };
+        const GapIntervals = struct {
+            items: [4]GapInterval = undefined,
+            len: usize = 0,
+            fn push(self: *GapIntervals, iv: GapInterval) void {
+                if (iv.start < iv.end) {
+                    self.items[self.len] = iv;
+                    self.len += 1;
+                }
+            }
+            fn count(self: GapIntervals) usize {
+                var n: usize = 0;
+                for (self.items[0..self.len]) |iv| n += iv.end - iv.start;
+                return n;
+            }
+        };
+        fn gap_subtract_one(in: *const GapIntervals, cut: GapInterval) GapIntervals {
+            var out = GapIntervals{};
+            for (in.items[0..in.len]) |iv| {
+                if (iv.end <= cut.start or iv.start >= cut.end) {
+                    out.push(iv);
+                    continue;
+                }
+                if (iv.start < cut.start) out.push(.{ .start = iv.start, .end = cut.start });
+                if (iv.end > cut.end) out.push(.{ .start = cut.end, .end = iv.end });
+            }
+            return out;
+        }
+        fn gap_subtract_many(in: *const GapIntervals, cut: *const GapIntervals) GapIntervals {
+            var cur = in.*;
+            for (cut.items[0..cut.len]) |c| cur = gap_subtract_one(&cur, c);
+            return cur;
+        }
+        fn gap_pair_swap_difference(self: *List, target: GapIntervals, src: GapIntervals) void {
+            const src_tail = gap_subtract_many(&src, &target);
+            const tgt_tail = gap_subtract_many(&target, &src);
+            if (src_tail.len == 0 or tgt_tail.len == 0) return;
+            var remaining = src_tail.count();
+            var si: usize = 0;
+            var ti: usize = 0;
+            var so: IDX = src_tail.items[0].start;
+            var to: IDX = tgt_tail.items[0].start;
+            while (remaining > 0) {
+                while (si < src_tail.len and so >= src_tail.items[si].end) {
+                    si += 1;
+                    if (si < src_tail.len) so = src_tail.items[si].start;
+                }
+                while (ti < tgt_tail.len and to >= tgt_tail.items[ti].end) {
+                    ti += 1;
+                    if (ti < tgt_tail.len) to = tgt_tail.items[ti].start;
+                }
+                if (si >= src_tail.len or ti >= tgt_tail.len) break;
+                const a = gap_phys(self.*, so);
+                const b = gap_phys(self.*, to);
+                const va = gap_get_phys(self.*, a);
+                const vb = gap_get_phys(self.*, b);
+                gap_set_phys(self.*, a, vb);
+                gap_set_phys(self.*, b, va);
+                so += 1;
+                to += 1;
+                remaining -= 1;
+            }
+        }
+        fn gap_swap_remove_range(self: *List, s: IDX, e: IDX) void {
+            assert_gap_structural_owner();
+            const count: IDX = e - s;
+            if (count == 0) return;
+            const h = gap_hdr(self.*);
+            const gs: IDX = h.gap_start;
+            const ge: IDX = h.gap_end;
+            if (count == h.total_len) {
+                h.gap_start = 0;
+                h.gap_end = self.root_cap;
+                h.total_len = 0;
+                self.data_len = 0;
+                return;
+            }
+            // 1. Touch/straddle: widen only.
+            if (s <= gs and e >= gs) {
+                const right = e - gs;
+                h.gap_start = s;
+                h.gap_end = ge + right;
+                h.total_len -= count;
+                self.data_len -= count;
+                return;
+            }
+            // 2. Opposite-side disjoint copy.
+            if (e <= gs) {
+                if (self.root_cap - ge >= count) {
+                    gap_move_physical(self, ge, s, count);
+                    h.gap_end = ge + count;
+                    h.total_len -= count;
+                    self.data_len -= count;
+                    return;
+                }
+            } else {
+                const gl = ge - gs;
+                if (gs >= count) {
+                    gap_move_physical(self, gs - count, s + gl, count);
+                    h.gap_start = gs - count;
+                    h.total_len -= count;
+                    self.data_len -= count;
+                    return;
+                }
+            }
+            // 3. Same-side source: pair S \ T with T \ S.
+            const a: IDX = @min(count, gs);
+            const b: IDX = count - a;
+            var src = GapIntervals{};
+            if (a > 0) src.push(.{ .start = gs - a, .end = gs });
+            if (b > 0) src.push(.{ .start = gs, .end = gs + b });
+            var tgt = GapIntervals{};
+            tgt.push(.{ .start = s, .end = e });
+            gap_pair_swap_difference(self, tgt, src);
+            h.gap_start = gs - a;
+            h.gap_end = ge + b;
+            h.total_len -= count;
+            self.data_len -= count;
+        }
+        inline fn gap_set_len(self: *List, new_len: IDX) void {
+            assert_gap_structural_owner();
+            const old_len = self.data_len;
+            if (new_len == old_len) return;
+            if (new_len < old_len) {
+                gap_bulk_remove(self, new_len, old_len);
+            } else {
+                _ = gap_bulk_insert(self, old_len, new_len - old_len);
+            }
+        }
+        /// Piecewise logical block move for gap buffers. Emits at most three
+        /// physical pieces (the gap is one discontinuity in source and destination)
+        /// and copies them in memmove order.
+        fn gap_move_logical_block(self: List, old_start: IDX, old_end_exclusive: IDX, new_start: IDX) void {
+            if (old_start == old_end_exclusive or old_start == new_start) return;
+            const delta: i64 = @as(i64, @intCast(new_start)) - @as(i64, @intCast(old_start));
+            const off = get_slice_offset(self);
+            const a: IDX = old_start + off;
+            const b: IDX = old_end_exclusive + off;
+            const h = gap_hdr(self);
+            const gs: IDX = h.gap_start;
+            var cuts: [2]IDX = undefined;
+            var ncuts: usize = 0;
+            if (a < gs and gs < b) {
+                cuts[ncuts] = gs;
+                ncuts += 1;
+            }
+            const dst_cross = @as(i64, @intCast(gs)) - delta;
+            if (dst_cross > @as(i64, @intCast(a)) and dst_cross < @as(i64, @intCast(b))) {
+                const c: IDX = @intCast(dst_cross);
+                if (ncuts == 0 or cuts[0] != c) {
+                    cuts[ncuts] = c;
+                    ncuts += 1;
+                }
+            }
+            if (ncuts == 2 and cuts[0] > cuts[1]) std.mem.swap(IDX, &cuts[0], &cuts[1]);
+            var starts: [3]IDX = undefined;
+            var ends: [3]IDX = undefined;
+            var n: usize = 0;
+            var prev = a;
+            for (cuts[0..ncuts]) |c| {
+                starts[n] = prev;
+                ends[n] = c;
+                n += 1;
+                prev = c;
+            }
+            starts[n] = prev;
+            ends[n] = b;
+            n += 1;
+            if (delta > 0) {
+                var k = n;
+                while (k > 0) {
+                    k -= 1;
+                    const p = starts[k];
+                    const q = ends[k];
+                    const dst_logical: IDX = @intCast(@as(i64, @intCast(p)) + delta);
+                    gap_move_physical(@constCast(&self), gap_phys(self, p), gap_phys(self, dst_logical), q - p);
+                }
+            } else {
+                var k: usize = 0;
+                while (k < n) : (k += 1) {
+                    const p = starts[k];
+                    const q = ends[k];
+                    const dst_logical: IDX = @intCast(@as(i64, @intCast(p)) + delta);
+                    gap_move_physical(@constCast(&self), gap_phys(self, p), gap_phys(self, dst_logical), q - p);
+                }
+            }
+        }
+        inline fn normalize_gap_for_cap_change(self: *List, new_len: IDX) void {
+            assert_gap_structural_owner();
+            const h = gap_hdr(self.*);
+            if (new_len < self.data_len) {
+                gap_bulk_remove(self, new_len, self.data_len);
+            } else if (new_len > self.data_len) {
+                gap_move_to(self, self.data_len);
+            }
+            h.gap_start = new_len;
+            h.gap_end = self.root_cap;
+            h.total_len = new_len;
+            self.data_len = new_len;
         }
         fn reverse_physical_range(self: List, start: IDX, end_exclusive: IDX) void {
             var left = start;
@@ -904,10 +1381,16 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     if (self.root_cap == 0) break :blk 0;
                     break :blk (idx + get_root_offset(self) + get_slice_offset(self)) % self.root_cap;
                 },
+                .GAP_BUFFER => blk: {
+                    const global = idx + get_slice_offset(self);
+                    const h = gap_hdr(self);
+                    const gs = h.gap_start;
+                    break :blk if (global < gs) global else global + (h.gap_end - gs);
+                },
             };
         }
-        /// Memsets a logical range in a contiguous typed array. Ring buffers are
-        /// handled with at most two physical slices.
+        /// Memsets a logical range in a contiguous typed array. Ring buffers and
+        /// gap buffers are handled with at most two physical slices.
         fn memset_logical(self: List, base: anytype, start: IDX, end_exclusive: IDX, val: anytype) void {
             const count = end_exclusive - start;
             if (count == 0) return;
@@ -921,6 +1404,22 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     const second_len = count - first_len;
                     @memset(base[phys_start .. phys_start + first_len], val);
                     if (second_len > 0) @memset(base[0..second_len], val);
+                },
+                .GAP_BUFFER => {
+                    const h = gap_hdr(self);
+                    const global = start + get_slice_offset(self);
+                    const gs = h.gap_start;
+                    if (global >= gs) {
+                        @memset(base[phys_start .. phys_start + count], val);
+                    } else {
+                        const first_len = @min(count, gs - global);
+                        @memset(base[phys_start .. phys_start + first_len], val);
+                        if (first_len < count) {
+                            const rest = count - first_len;
+                            const ge = h.gap_end;
+                            @memset(base[ge .. ge + rest], val);
+                        }
+                    }
                 },
             }
         }
@@ -976,6 +1475,14 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     if (self.root_cap == 0) return 0;
                     const elem_idx = (start + get_root_offset(self) + get_slice_offset(self)) % self.root_cap;
                     return @min(self.root_cap - elem_idx, self.data_len - start);
+                },
+                .GAP_BUFFER => {
+                    if (start >= self.data_len) return 0;
+                    const global = start + get_slice_offset(self);
+                    const h = gap_hdr(self);
+                    const gs = h.gap_start;
+                    if (global >= gs) return self.data_len - start;
+                    return @min(gs - global, self.data_len - start);
                 },
             }
         }
@@ -1273,8 +1780,12 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         // the logical sequence wraps exactly on a block boundary.
                         if (comptime INDEX_LAYOUT == .SERIAL_INDEXES) {
                             memset_packed_blockwise(self, val, start, end_exclusive);
-                        } else if (self.root_cap % ELEMS_PER_BLOCK == 0) {
-                            memset_packed_blockwise(self, val, start, end_exclusive);
+                        } else if (comptime INDEX_LAYOUT == .RING_BUFFER) {
+                            if (self.root_cap % ELEMS_PER_BLOCK == 0) {
+                                memset_packed_blockwise(self, val, start, end_exclusive);
+                            } else {
+                                memset_packed_elementwise(self, val, start, end_exclusive);
+                            }
                         } else {
                             memset_packed_elementwise(self, val, start, end_exclusive);
                         }
@@ -1784,10 +2295,28 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             return self.data_len;
         }
         pub inline fn set_len(self: *List, new_len: IDX) void {
+            if (comptime IS_GAP) {
+                assert_with_reason(new_len <= self.root_cap, @src(), "new len {d} exceeds capacity {d}", .{ new_len, self.root_cap });
+                if (comptime IS_REFERENCE) {
+                    const h = gap_hdr(self.*);
+                    assert_with_reason(get_slice_offset(self.*) + new_len <= h.total_len, @src(), "reference len exceeds owner length", .{});
+                    self.data_len = new_len;
+                } else if (self.root_cap == 0) {
+                    self.data_len = 0;
+                } else {
+                    gap_set_len(self, new_len);
+                }
+                return;
+            }
             self.data_len = new_len;
             assert_len_less_equal_cap(self.*, @src());
         }
         pub inline fn incr_len(self: *List, count: IDX) void {
+            if (comptime IS_GAP and !IS_REFERENCE) {
+                gap_set_len(self, self.data_len + count);
+                assert_len_less_equal_cap(self.*, @src());
+                return;
+            }
             self.data_len += count;
             assert_len_less_equal_cap(self.*, @src());
         }
@@ -1795,31 +2324,71 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             self.data_len = new_len;
         }
         pub inline fn set_len_to_cap(self: *List) void {
+            if (comptime IS_GAP) {
+                self.set_len(get_cap(self.*));
+                return;
+            }
             self.data_len = self.get_cap();
         }
         pub inline fn incr_len_unchecked(self: *List, count: IDX) void {
+            if (comptime IS_GAP and !IS_REFERENCE) {
+                gap_set_len(self, self.data_len + count);
+                return;
+            }
             self.data_len += count;
         }
         pub inline fn incr_len_to_cap(self: *List) void {
+            if (comptime IS_GAP and !IS_REFERENCE) {
+                gap_set_len(self, get_cap(self.*));
+                return;
+            }
             self.data_len = get_cap(self.*);
         }
         pub inline fn set_len_clamped(self: *List, new_len: IDX) void {
-            self.data_len = @min(new_len, get_cap(self.*));
+            const clamped = @min(new_len, get_cap(self.*));
+            if (comptime IS_GAP) {
+                if (comptime IS_REFERENCE) {
+                    self.data_len = clamped;
+                } else if (self.root_cap == 0) {
+                    self.data_len = 0;
+                } else {
+                    gap_set_len(self, clamped);
+                }
+                return;
+            }
+            self.data_len = clamped;
         }
         pub inline fn incr_len_clamped(self: *List, count: IDX) void {
-            self.data_len +|= count;
-            self.data_len = @min(self.data_len, get_cap(self.*));
+            const clamped = @min(self.data_len +| count, get_cap(self.*));
+            if (comptime IS_GAP and !IS_REFERENCE) {
+                gap_set_len(self, clamped);
+                return;
+            }
+            self.data_len = clamped;
         }
 
         pub inline fn decr_len(self: *List, count: IDX) void {
             assert_len_greater_equal_count(self.*, count, @src());
+            if (comptime IS_GAP and !IS_REFERENCE) {
+                gap_set_len(self, self.data_len - count);
+                return;
+            }
             self.data_len -= count;
         }
         pub inline fn decr_len_unchecked(self: *List, count: IDX) void {
+            if (comptime IS_GAP and !IS_REFERENCE) {
+                gap_set_len(self, self.data_len - count);
+                return;
+            }
             self.data_len -= count;
         }
         pub inline fn decr_len_clamped(self: *List, count: IDX) void {
-            self.data_len -|= count;
+            const clamped = self.data_len -| count;
+            if (comptime IS_GAP and !IS_REFERENCE) {
+                gap_set_len(self, clamped);
+                return;
+            }
+            self.data_len = clamped;
         }
         pub inline fn get_cap(self: List) IDX {
             if (comptime IS_REFERENCE) return self.root_cap - get_slice_offset(self);
@@ -1827,6 +2396,19 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         }
         pub inline fn set_root_cap(self: *List, new_cap: IDX) void {
             assert_owned_not_allocated(@src());
+            if (comptime IS_GAP) {
+                const new_len = @min(self.data_len, new_cap);
+                if (new_len < self.data_len) gap_bulk_remove(self, new_len, self.data_len);
+                gap_move_to(self, new_len);
+                relayout_split_fields_for_cap_change(self.*, self.root_cap, new_cap, new_len);
+                self.root_cap = new_cap;
+                self.data_len = new_len;
+                const h = gap_hdr(self.*);
+                h.gap_start = new_len;
+                h.gap_end = new_cap;
+                h.total_len = new_len;
+                return;
+            }
             const old_cap = self.root_cap;
             const new_len = @min(self.data_len, new_cap);
             normalize_ring_for_cap_change(self, new_len);
@@ -1836,6 +2418,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         }
         pub inline fn incr_root_cap(self: *List, count: IDX) void {
             assert_owned_not_allocated(@src());
+            if (comptime IS_GAP) return self.set_root_cap(self.root_cap + count);
             const old_cap = self.root_cap;
             const new_cap = old_cap + count;
             normalize_ring_for_cap_change(self, self.data_len);
@@ -1844,6 +2427,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         }
         pub inline fn incr_root_cap_clamped(self: *List, count: IDX) void {
             assert_owned_not_allocated(@src());
+            if (comptime IS_GAP) return self.set_root_cap(self.root_cap +| count);
             const old_cap = self.root_cap;
             const new_cap = old_cap +| count;
             normalize_ring_for_cap_change(self, self.data_len);
@@ -1852,6 +2436,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         }
         pub inline fn decr_root_cap(self: *List, count: IDX) void {
             assert_owned_not_allocated(@src());
+            if (comptime IS_GAP) return self.set_root_cap(self.root_cap - count);
             const old_cap = self.root_cap;
             const new_cap = old_cap - count;
             const new_len = @min(self.data_len, new_cap);
@@ -1862,6 +2447,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         }
         pub inline fn decr_root_cap_clamped(self: *List, count: IDX) void {
             assert_owned_not_allocated(@src());
+            if (comptime IS_GAP) return self.set_root_cap(self.root_cap -| count);
             const old_cap = self.root_cap;
             const new_cap = old_cap -| count;
             const new_len = @min(self.data_len, new_cap);
@@ -1886,6 +2472,18 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             return get_cap(self) - get_len(self);
         }
         pub inline fn clear(self: *List) void {
+            if (comptime IS_GAP and !IS_REFERENCE) {
+                if (self.root_cap == 0) {
+                    self.data_len = 0;
+                    return;
+                }
+                const h = gap_hdr(self.*);
+                self.data_len = 0;
+                h.gap_start = 0;
+                h.gap_end = self.root_cap;
+                h.total_len = 0;
+                return;
+            }
             self.set_len_unchecked(0);
         }
         //****************
@@ -1942,7 +2540,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 .SERIAL_INDEXES => {
                     return @as([*]ELEM, @ptrCast(get_ptr_true_idx(self, true_idx(self, 0))))[start..end_exclusive];
                 },
-                .RING_BUFFER => unreachable,
+                .RING_BUFFER, .GAP_BUFFER => unreachable,
             }
         }
         pub fn zig_slice_const(self: List, start: IDX, end_exclusive: IDX) []const ELEM {
@@ -1955,7 +2553,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 .SERIAL_INDEXES => {
                     return @as([*]const ELEM, @ptrCast(get_ptr_const_true_idx(self, true_idx(self, 0))))[start..end_exclusive];
                 },
-                .RING_BUFFER => unreachable,
+                .RING_BUFFER, .GAP_BUFFER => unreachable,
             }
         }
         pub fn zig_slice_from_start(self: List, end_exclusive: IDX) []ELEM {
@@ -1995,6 +2593,18 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         root[0..second_len],
                     };
                 },
+                .GAP_BUFFER => {
+                    const root = hydrate(self.root_ptr);
+                    const h = gap_hdr(self);
+                    const gstart = start + get_slice_offset(self);
+                    const gend = end_exclusive + get_slice_offset(self);
+                    const gs: IDX = h.gap_start;
+                    const ge: IDX = h.gap_end;
+                    const gl: IDX = ge - gs;
+                    if (gend <= gs) return .{ root[gstart..gend], &.{} };
+                    if (gstart >= gs) return .{ root[gstart + gl .. gend + gl], &.{} };
+                    return .{ root[gstart..gs], root[ge .. gend + gl] };
+                },
             }
         }
         pub fn zig_split_slices_in_order_const(self: List, start: IDX, end_exclusive: IDX) [2][]const ELEM {
@@ -2014,6 +2624,18 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         root[phys_start .. phys_start + first_len],
                         root[0..second_len],
                     };
+                },
+                .GAP_BUFFER => {
+                    const root = hydrate(self.root_ptr);
+                    const h = gap_hdr(self);
+                    const gstart = start + get_slice_offset(self);
+                    const gend = end_exclusive + get_slice_offset(self);
+                    const gs: IDX = h.gap_start;
+                    const ge: IDX = h.gap_end;
+                    const gl: IDX = ge - gs;
+                    if (gend <= gs) return .{ root[gstart..gend], &.{} };
+                    if (gstart >= gs) return .{ root[gstart + gl .. gend + gl], &.{} };
+                    return .{ root[gstart..gs], root[ge .. gend + gl] };
                 },
             }
         }
@@ -2164,7 +2786,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         // REVERSE/ROTATE
         //****************
         fn reverse_range_internal(self: List, start: IDX, end_exclusive: IDX) void {
-            if (comptime PACKED_BITS or INDEX_LAYOUT == .RING_BUFFER) {
+            if (comptime PACKED_BITS or INDEX_LAYOUT != .SERIAL_INDEXES) {
                 var left = start;
                 var right = end_exclusive;
                 while (left + 1 < right) {
@@ -2182,7 +2804,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                             const tend = true_idx(self, end_exclusive);
                             std.mem.reverse(ELEM, hydrate(self.root_ptr)[tstart.idx..tend.idx]);
                         },
-                        .RING_BUFFER => unreachable,
+                        .RING_BUFFER, .GAP_BUFFER => unreachable,
                     }
                 },
                 .SPLIT_FIELDS => {
@@ -2195,7 +2817,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                                 const tend = true_idx(self, end_exclusive);
                                 std.mem.reverse(FieldTypeFidx(fidx), field_slice[tstart.idx..tend.idx]);
                             },
-                            .RING_BUFFER => unreachable,
+                            .RING_BUFFER, .GAP_BUFFER => unreachable,
                         }
                     }
                 },
@@ -2215,7 +2837,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     const tend = true_idx(self, end_exclusive);
                     std.mem.reverse(FieldTypeFidx(fidx), field_ptr[tstart.idx..tend.idx]);
                 },
-                .RING_BUFFER => unreachable,
+                .RING_BUFFER, .GAP_BUFFER => unreachable,
             }
         }
         pub fn reverse(self: List) void {
@@ -2374,6 +2996,9 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         .PACKED_BITS => unreachable,
                     }
                 },
+                .GAP_BUFFER => {
+                    gap_move_logical_block(self, old_start, old_end_exclusive, new_start);
+                },
             }
         }
         pub fn move_block_right_overwrite(self: List, old_start: IDX, old_end_exclusive: IDX, new_start: IDX) void {
@@ -2404,7 +3029,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 set(self, new_idx, temp);
                 return;
             }
-            if (comptime INDEX_LAYOUT == .RING_BUFFER) {
+            if (comptime INDEX_LAYOUT != .SERIAL_INDEXES) {
                 const temp = get(self, old_idx);
                 move_block_overwrite_internal(self, old_idx + 1, new_idx + 1, old_idx);
                 set(self, new_idx, temp);
@@ -2421,7 +3046,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                             @memmove(root[t_old_idx.idx..t_new_idx.idx], root[(t_old_idx.idx + 1)..(t_new_idx.idx + 1)]);
                             root[t_new_idx.idx] = temp;
                         },
-                        .RING_BUFFER => unreachable,
+                        .RING_BUFFER, .GAP_BUFFER => unreachable,
                     }
                 },
                 .SPLIT_FIELDS => {
@@ -2436,7 +3061,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                                 @memmove(field_slice[t_old_idx.idx..t_new_idx.idx], field_slice[(t_old_idx.idx + 1)..(t_new_idx.idx + 1)]);
                                 field_slice[t_new_idx.idx] = temp;
                             },
-                            .RING_BUFFER => unreachable,
+                            .RING_BUFFER, .GAP_BUFFER => unreachable,
                         }
                     }
                 },
@@ -2457,7 +3082,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 set(self, new_idx, temp);
                 return;
             }
-            if (comptime INDEX_LAYOUT == .RING_BUFFER) {
+            if (comptime INDEX_LAYOUT != .SERIAL_INDEXES) {
                 const temp = get(self, old_idx);
                 move_block_overwrite_internal(self, new_idx, old_idx, new_idx + 1);
                 set(self, new_idx, temp);
@@ -2474,7 +3099,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                             @memmove(root[(t_new_idx.idx + 1)..(t_old_idx.idx + 1)], root[t_new_idx.idx..t_old_idx.idx]);
                             root[t_new_idx.idx] = temp;
                         },
-                        .RING_BUFFER => unreachable,
+                        .RING_BUFFER, .GAP_BUFFER => unreachable,
                     }
                 },
                 .SPLIT_FIELDS => {
@@ -2489,7 +3114,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                                 @memmove(field_slice[(t_new_idx.idx + 1)..(t_old_idx.idx + 1)], field_slice[t_new_idx.idx..t_old_idx.idx]);
                                 field_slice[t_new_idx.idx] = temp;
                             },
-                            .RING_BUFFER => unreachable,
+                            .RING_BUFFER, .GAP_BUFFER => unreachable,
                         }
                     }
                 },
@@ -2643,7 +3268,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         fn realloc_internal(self: *List, new_exact_cap: IDX, passed_alloc: PassedAlloc, comptime ERRORS: ErrorBehavior) ERRORS.PayloadVoid(Utils.Alloc.AllocErr) {
             comptime assert_owned_allocated(@src());
             const new_len = @min(self.data_len, new_exact_cap);
-            if (comptime PACKED_BITS or INDEX_LAYOUT == .RING_BUFFER) {
+            if (comptime PACKED_BITS or INDEX_LAYOUT == .RING_BUFFER or INDEX_LAYOUT == .GAP_BUFFER) {
                 const old = self.*;
                 if (new_exact_cap == 0) {
                     if (old.root_cap != 0) free_allocated_root(old.alloc, old.root_ptr, old.root_cap, passed_alloc);
@@ -2656,29 +3281,40 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 var resulting_cap = new_exact_cap;
                 switch (comptime FIELD_LAYOUT) {
                     .WHOLE_STRUCTS => {
-                        const new_mem = self.alloc.alloc_types(ELEM, @intCast(new_exact_cap), passed_alloc);
+                        const new_units: usize = @as(usize, new_exact_cap) + (if (comptime IS_GAP) HEADER_UNITS else 0);
+                        const new_mem = self.alloc.alloc_types(ELEM, @intCast(new_units), passed_alloc);
                         if (new_mem.is_null()) return ERRORS.handle(@src(), AllocErr.OutOfMemory);
                         self.root_ptr = new_mem.to_non_null();
+                        if (comptime IS_GAP) self.root_ptr = self.root_ptr.increment(HEADER_UNITS);
                     },
                     .SPLIT_FIELDS => {
                         const A = comptime PowerOf2.align_of_type(ELEM);
-                        const new_byte_cap = end_stride() * new_exact_cap;
+                        const new_byte_cap: usize = @as(usize, end_stride()) * @as(usize, new_exact_cap) + (if (comptime IS_GAP) HEADER_BYTES else 0);
                         const new_mem = self.alloc.alloc_bytes_with_align(A, new_byte_cap, passed_alloc);
                         if (new_mem.is_null()) return ERRORS.handle(@src(), AllocErr.OutOfMemory);
                         self.root_ptr = new_mem.to_non_null();
+                        if (comptime IS_GAP) self.root_ptr = self.root_ptr.increment(HEADER_BYTES).to_element_aligned(u8, PowerOf2.align_of_type(ELEM));
                     },
                     .PACKED_BITS => {
-                        const new_blocks = packed_blocks_for_elems(new_exact_cap);
+                        const new_blocks_data = packed_blocks_for_elems(new_exact_cap);
+                        const new_blocks: usize = @as(usize, new_blocks_data) + (if (comptime IS_GAP) HEADER_UNITS else 0);
                         const new_mem = self.alloc.alloc_types(BACKING_INT, @intCast(new_blocks), passed_alloc);
                         if (new_mem.is_null()) return ERRORS.handle(@src(), AllocErr.OutOfMemory);
                         self.root_ptr = new_mem.to_non_null();
+                        if (comptime IS_GAP) self.root_ptr = self.root_ptr.increment(HEADER_UNITS);
                         // Report the capacity the allocated backing blocks actually provide.
-                        resulting_cap = packed_elems_for_blocks(@intCast(new_blocks));
+                        resulting_cap = packed_elems_for_blocks(@intCast(new_blocks_data));
                     },
                 }
                 self.root_cap = resulting_cap;
                 self.data_len = new_len;
                 if (comptime HAS_ROOT_OFFSET) self.root_offset = 0;
+                if (comptime IS_GAP) {
+                    const h = gap_hdr(self.*);
+                    h.gap_start = new_len;
+                    h.gap_end = resulting_cap;
+                    h.total_len = new_len;
+                }
                 var i: IDX = 0;
                 while (i < new_len) : (i += 1) {
                     const val = get_true_idx(old, true_idx(old, i));
@@ -2795,6 +3431,19 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             return realloc_internal(self, exact_cap, alloc, .RETURN_ERRORS);
         }
         inline fn free_allocated_root(alloc: Alloc, root_ptr: RootPtr, cap: IDX, alloc_fn: PassedAlloc) void {
+            if (comptime IS_GAP) {
+                const base = gap_base_ptr_impl(root_ptr);
+                const total = gap_total_units(cap);
+                switch (comptime FIELD_LAYOUT) {
+                    .WHOLE_STRUCTS => alloc.free_types(ELEM, base, total, alloc_fn),
+                    .SPLIT_FIELDS => {
+                        const A = comptime PowerOf2.align_of_type(ELEM);
+                        alloc.free_bytes_with_align(A, base, total, alloc_fn);
+                    },
+                    .PACKED_BITS => alloc.free_types(BACKING_INT, base, total, alloc_fn),
+                }
+                return;
+            }
             switch (comptime FIELD_LAYOUT) {
                 .WHOLE_STRUCTS => {
                     alloc.free_types(ELEM, root_ptr, @intCast(cap), alloc_fn);
@@ -2811,6 +3460,22 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             }
         }
         fn free_internal(self: *List, alloc_fn: PassedAlloc) void {
+            if (comptime IS_GAP) {
+                const base = gap_base_ptr_impl(self.root_ptr);
+                const total = gap_total_units(self.root_cap);
+                switch (comptime FIELD_LAYOUT) {
+                    .WHOLE_STRUCTS => self.alloc.free_types(ELEM, base, total, alloc_fn),
+                    .SPLIT_FIELDS => {
+                        const A = comptime PowerOf2.align_of_type(ELEM);
+                        self.alloc.free_bytes_with_align(A, base, total, alloc_fn);
+                    },
+                    .PACKED_BITS => self.alloc.free_types(BACKING_INT, base, total, alloc_fn),
+                }
+                self.root_ptr = undefined;
+                self.data_len = 0;
+                self.root_cap = 0;
+                return;
+            }
             switch (comptime FIELD_LAYOUT) {
                 .WHOLE_STRUCTS => {
                     self.alloc.free_types(ELEM, self.root_ptr, @intCast(self.root_cap), alloc_fn);
@@ -3005,11 +3670,21 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     self.grow_capacity_if_needed_for_n_more_elems(n, if (GROWTH_MODE == .CUSTOM_GROWTH) growth else Growth.GROW_BY_25_PERCENT, alloc);
                 },
             }
+            if (comptime IS_GAP) {
+                assert_gap_structural_owner();
+                gap_move_to(self, self.data_len);
+            }
             const first_idx = self.data_len;
             self.data_len += n;
+            if (comptime IS_GAP) {
+                const h = gap_hdr(self.*);
+                h.gap_start += n;
+                h.total_len += n;
+            }
             return first_idx;
         }
         fn append_one_slot_internal(self: *List, comptime ALLOC: AllocMode, alloc: PassedAlloc, comptime GROWTH_MODE: GrowthMode, growth: Growth, comptime RETURN: ReturnMode) RETURN.RetType(ElemPtr, IDX) {
+            assert_gap_structural_owner();
             var first_new_idx: IDX = undefined;
             if (comptime IS_REFERENCE) {
                 first_new_idx = self.data_len;
@@ -3017,7 +3692,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             } else {
                 first_new_idx = append_idxs_internal(self, 1, ALLOC, alloc, GROWTH_MODE, growth);
                 switch (comptime INDEX_LAYOUT) {
-                    .SERIAL_INDEXES, .RING_BUFFER => {},
+                    .SERIAL_INDEXES, .RING_BUFFER, .GAP_BUFFER => {},
                 }
             }
             return RETURN.ret_val(ElemPtr, IDX, if (comptime RETURN.returns_ptr()) self.get_ptr(first_new_idx) else undefined, first_new_idx);
@@ -3119,6 +3794,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         // APPEND MANY
         //*************
         fn append_many_slots_internal(self: *List, count: IDX, comptime ALLOC: AllocMode, alloc: PassedAlloc, comptime GROWTH_MODE: GrowthMode, growth: Growth, comptime RETURN: ReturnMode) RETURN.RetType(Slice, IDX) {
+            assert_gap_structural_owner();
             var first_new_idx: IDX = undefined;
             if (comptime IS_REFERENCE) {
                 first_new_idx = self.data_len;
@@ -3126,7 +3802,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             } else {
                 first_new_idx = append_idxs_internal(self, count, ALLOC, alloc, GROWTH_MODE, growth);
                 switch (comptime INDEX_LAYOUT) {
-                    .SERIAL_INDEXES, .RING_BUFFER => {},
+                    .SERIAL_INDEXES, .RING_BUFFER, .GAP_BUFFER => {},
                 }
             }
             return RETURN.ret_val(Slice, IDX, if (comptime RETURN.returns_ptr()) self.slice(first_new_idx, self.data_len) else undefined, first_new_idx);
@@ -3220,6 +3896,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         // PREPEND ONE
         //*************
         fn prepend_one_slot_internal(self: *List, comptime ALLOC: AllocMode, alloc: PassedAlloc, comptime GROWTH_MODE: GrowthMode, growth: Growth, comptime RETURN: ReturnMode) RETURN.RetType(ElemPtr, IDX) {
+            assert_gap_structural_owner();
             if (comptime IS_REFERENCE) {
                 self.decr_slice_start(1);
             } else if (comptime INDEX_LAYOUT == .RING_BUFFER) {
@@ -3234,13 +3911,23 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 assert_with_reason(self.root_cap > 0, @src(), "cannot prepend to a zero-capacity ring buffer", .{});
                 self.root_offset = (self.root_offset + self.root_cap - 1) % self.root_cap;
                 self.data_len += 1;
+            } else if (comptime INDEX_LAYOUT == .GAP_BUFFER) {
+                switch (ALLOC) {
+                    .ASSUME_CAP => {
+                        assert_with_reason(self.data_len + 1 <= self.root_cap, @src(), "prepending 1 slot would exceed capacity, len = {d}, cap = {d}", .{ self.data_len, self.root_cap });
+                    },
+                    .REALLOC => {
+                        self.grow_capacity_if_needed_for_n_more_elems(1, if (GROWTH_MODE == .CUSTOM_GROWTH) growth else Growth.GROW_BY_25_PERCENT, alloc);
+                    },
+                }
+                _ = gap_insert_slot(self, 0);
             } else {
                 const first_appended_idx = append_idxs_internal(self, 1, ALLOC, alloc, GROWTH_MODE, growth);
                 switch (comptime INDEX_LAYOUT) {
                     .SERIAL_INDEXES => {
                         self.move_block_right_overwrite(0, first_appended_idx, 1);
                     },
-                    .RING_BUFFER => unreachable,
+                    .RING_BUFFER, .GAP_BUFFER => unreachable,
                 }
             }
             return RETURN.ret_val(ElemPtr, IDX, if (comptime RETURN.returns_ptr()) self.get_ptr(0) else undefined, 0);
@@ -3294,6 +3981,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         // PREPEND MANY
         //**************
         fn prepend_many_slots_internal(self: *List, count: IDX, comptime ALLOC: AllocMode, alloc: PassedAlloc, comptime GROWTH_MODE: GrowthMode, growth: Growth, comptime RETURN: ReturnMode) RETURN.RetType(Slice, IDX) {
+            assert_gap_structural_owner();
             if (count > 0) {
                 if (comptime IS_REFERENCE) {
                     insert_many_slots_internal(self, 0, count, ALLOC, alloc, GROWTH_MODE, growth, RETURN);
@@ -3309,13 +3997,23 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     assert_with_reason(self.root_cap > 0, @src(), "cannot prepend to a zero-capacity ring buffer", .{});
                     self.root_offset = (self.root_offset + (self.root_cap - (count % self.root_cap))) % self.root_cap;
                     self.data_len += count;
+                } else if (comptime INDEX_LAYOUT == .GAP_BUFFER) {
+                    switch (ALLOC) {
+                        .ASSUME_CAP => {
+                            assert_with_reason(self.data_len + count <= self.root_cap, @src(), "prepending {d} slots would exceed capacity, len = {d}, cap = {d}", .{ count, self.data_len, self.root_cap });
+                        },
+                        .REALLOC => {
+                            self.grow_capacity_if_needed_for_n_more_elems(count, if (GROWTH_MODE == .CUSTOM_GROWTH) growth else Growth.GROW_BY_25_PERCENT, alloc);
+                        },
+                    }
+                    _ = gap_bulk_insert(self, 0, count);
                 } else {
                     const first_appended_idx = append_idxs_internal(self, count, ALLOC, alloc, GROWTH_MODE, growth);
                     switch (comptime INDEX_LAYOUT) {
                         .SERIAL_INDEXES => {
                             self.move_block_right_overwrite(0, first_appended_idx, count);
                         },
-                        .RING_BUFFER => unreachable,
+                        .RING_BUFFER, .GAP_BUFFER => unreachable,
                     }
                 }
             }
@@ -3373,6 +4071,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         // INSERT ONE
         //**************
         fn insert_one_slot_internal(self: *List, idx: IDX, comptime ALLOC: AllocMode, alloc: PassedAlloc, comptime GROWTH_MODE: GrowthMode, growth: Growth, comptime RETURN: ReturnMode) RETURN.RetType(ElemPtr, IDX) {
+            assert_gap_structural_owner();
             if (idx == self.data_len) {
                 return append_one_slot_internal(self, ALLOC, alloc, GROWTH_MODE, growth, RETURN);
             } else if (IS_OWNED and idx == 0) {
@@ -3380,17 +4079,30 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 return prepend_one_slot_internal(self, ALLOC, alloc, GROWTH_MODE, growth, RETURN);
             } else {
                 assert_valid_idx(self.*, idx, @src());
-                var first_appended_idx: IDX = undefined;
-                if (comptime IS_REFERENCE) {
-                    first_appended_idx = self.data_len;
-                    self.incr_slice_end(1);
+                if (comptime INDEX_LAYOUT == .GAP_BUFFER) {
+                    switch (ALLOC) {
+                        .ASSUME_CAP => {
+                            assert_with_reason(self.data_len + 1 <= self.root_cap, @src(), "inserting 1 slot would exceed capacity, len = {d}, cap = {d}", .{ self.data_len, self.root_cap });
+                        },
+                        .REALLOC => {
+                            self.grow_capacity_if_needed_for_n_more_elems(1, if (GROWTH_MODE == .CUSTOM_GROWTH) growth else Growth.GROW_BY_25_PERCENT, alloc);
+                        },
+                    }
+                    _ = gap_insert_slot(self, idx);
                 } else {
-                    first_appended_idx = append_idxs_internal(self, 1, ALLOC, alloc, GROWTH_MODE, growth);
-                }
-                switch (comptime INDEX_LAYOUT) {
-                    .SERIAL_INDEXES, .RING_BUFFER => {
-                        self.move_block_right_overwrite(idx, first_appended_idx, idx + 1);
-                    },
+                    var first_appended_idx: IDX = undefined;
+                    if (comptime IS_REFERENCE) {
+                        first_appended_idx = self.data_len;
+                        self.incr_slice_end(1);
+                    } else {
+                        first_appended_idx = append_idxs_internal(self, 1, ALLOC, alloc, GROWTH_MODE, growth);
+                    }
+                    switch (comptime INDEX_LAYOUT) {
+                        .SERIAL_INDEXES, .RING_BUFFER => {
+                            self.move_block_right_overwrite(idx, first_appended_idx, idx + 1);
+                        },
+                        .GAP_BUFFER => unreachable,
+                    }
                 }
                 return RETURN.ret_val(ElemPtr, IDX, if (comptime RETURN.returns_ptr()) self.get_ptr(idx) else undefined, idx);
             }
@@ -3444,6 +4156,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         // INSERT MANY
         //**************
         fn insert_many_slots_internal(self: *List, idx: IDX, count: IDX, comptime ALLOC: AllocMode, alloc: PassedAlloc, comptime GROWTH_MODE: GrowthMode, growth: Growth, comptime RETURN: ReturnMode) RETURN.RetType(Slice, IDX) {
+            assert_gap_structural_owner();
             if (idx == self.data_len) {
                 return append_many_slots_internal(self, count, ALLOC, alloc, GROWTH_MODE, growth, RETURN);
             } else if (IS_OWNED and idx == 0) {
@@ -3452,17 +4165,30 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             } else {
                 assert_valid_idx(self.*, idx, @src());
                 const end_idx_exclusive = idx + count;
-                var first_appended_idx: IDX = undefined;
-                if (comptime IS_REFERENCE) {
-                    first_appended_idx = self.data_len;
-                    self.incr_slice_end(count);
+                if (comptime INDEX_LAYOUT == .GAP_BUFFER) {
+                    switch (ALLOC) {
+                        .ASSUME_CAP => {
+                            assert_with_reason(self.data_len + count <= self.root_cap, @src(), "inserting {d} slots would exceed capacity, len = {d}, cap = {d}", .{ count, self.data_len, self.root_cap });
+                        },
+                        .REALLOC => {
+                            self.grow_capacity_if_needed_for_n_more_elems(count, if (GROWTH_MODE == .CUSTOM_GROWTH) growth else Growth.GROW_BY_25_PERCENT, alloc);
+                        },
+                    }
+                    _ = gap_bulk_insert(self, idx, count);
                 } else {
-                    first_appended_idx = append_idxs_internal(self, count, ALLOC, alloc, GROWTH_MODE, growth);
-                }
-                switch (comptime INDEX_LAYOUT) {
-                    .SERIAL_INDEXES, .RING_BUFFER => {
-                        move_block_overwrite_internal(self.*, idx, first_appended_idx, end_idx_exclusive);
-                    },
+                    var first_appended_idx: IDX = undefined;
+                    if (comptime IS_REFERENCE) {
+                        first_appended_idx = self.data_len;
+                        self.incr_slice_end(count);
+                    } else {
+                        first_appended_idx = append_idxs_internal(self, count, ALLOC, alloc, GROWTH_MODE, growth);
+                    }
+                    switch (comptime INDEX_LAYOUT) {
+                        .SERIAL_INDEXES, .RING_BUFFER => {
+                            move_block_overwrite_internal(self.*, idx, first_appended_idx, end_idx_exclusive);
+                        },
+                        .GAP_BUFFER => unreachable,
+                    }
                 }
                 return RETURN.ret_val(Slice, IDX, if (comptime RETURN.returns_ptr()) self.slice(idx, end_idx_exclusive) else undefined, idx);
             }
@@ -3520,7 +4246,16 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         //**************
         fn delete_one_internal(self: *List, idx: IDX, comptime STRATEGY: DeleteMode, comptime RETURN: DeleteReturnMode) if (RETURN == .RETURN_VAL) ELEM else void {
             assert_valid_idx(self.*, idx, @src());
+            assert_gap_structural_owner();
             const val_or_void: if (RETURN == .RETURN_VAL) ELEM else void = if (RETURN == .RETURN_VAL) self.get(idx) else {};
+            if (comptime INDEX_LAYOUT == .GAP_BUFFER) {
+                if (comptime STRATEGY == .SWAP) {
+                    _ = gap_swap_remove(self, idx);
+                } else {
+                    gap_remove_slot(self, idx);
+                }
+                return val_or_void;
+            }
             if ((comptime INDEX_LAYOUT == .RING_BUFFER and STRATEGY == .ORDERED) and idx == 0) {
                 if (comptime IS_REFERENCE) {
                     self.slice_offset += 1;
@@ -3533,6 +4268,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             if (idx == self.data_len - 1) {
                 switch (comptime INDEX_LAYOUT) {
                     .SERIAL_INDEXES, .RING_BUFFER => {},
+                    .GAP_BUFFER => unreachable,
                 }
             } else if (idx == 0) {
                 switch (comptime INDEX_LAYOUT) {
@@ -3547,6 +4283,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                             },
                         }
                     },
+                    .GAP_BUFFER => unreachable,
                 }
             } else {
                 switch (comptime INDEX_LAYOUT) {
@@ -3561,6 +4298,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                             },
                         }
                     },
+                    .GAP_BUFFER => unreachable,
                 }
             }
             self.decr_len_unchecked(1);
@@ -3594,6 +4332,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         //**************
         fn delete_many_internal(self: *List, start_idx: IDX, end_idx_exclusive: IDX, comptime STRATEGY: DeleteMode, comptime RETURN: DeleteReturnMode, dest_: anytype, comptime ALLOC: AllocMode, dest_alloc: Allocator, dest_growth: Growth) void {
             const count = end_idx_exclusive - start_idx;
+            assert_gap_structural_owner();
             if (comptime RETURN == .RETURN_VAL) {
                 const slice_to_copy = self.slice_const(start_idx, end_idx_exclusive);
                 switch (comptime ALLOC) {
@@ -3607,6 +4346,14 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     },
                 }
             }
+            if (comptime INDEX_LAYOUT == .GAP_BUFFER) {
+                if (comptime STRATEGY == .SWAP) {
+                    gap_swap_remove_range(self, start_idx, end_idx_exclusive);
+                } else {
+                    gap_bulk_remove(self, start_idx, end_idx_exclusive);
+                }
+                return;
+            }
             if ((comptime INDEX_LAYOUT == .RING_BUFFER and STRATEGY == .ORDERED) and start_idx == 0) {
                 if (comptime IS_REFERENCE) {
                     self.slice_offset += count;
@@ -3619,6 +4366,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             if (start_idx == self.data_len - count) {
                 switch (comptime INDEX_LAYOUT) {
                     .SERIAL_INDEXES, .RING_BUFFER => {},
+                    .GAP_BUFFER => unreachable,
                 }
             } else if (start_idx == 0) {
                 switch (comptime INDEX_LAYOUT) {
@@ -3636,6 +4384,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                             },
                         }
                     },
+                    .GAP_BUFFER => unreachable,
                 }
             } else {
                 switch (comptime INDEX_LAYOUT) {
@@ -3653,6 +4402,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                             },
                         }
                     },
+                    .GAP_BUFFER => unreachable,
                 }
             }
             self.decr_len_unchecked(count);
@@ -6437,7 +7187,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                                 }
                             }
                         },
-                        .RING_BUFFER => {
+                        .RING_BUFFER, .GAP_BUFFER => {
                             const byte_slice: *[@sizeOf(ELEM)]u8 = @ptrCast(&self.partial_elem);
                             while (self.read_pos < self.list.get_len() and limit.nonzero()) {
                                 self.partial_elem = self.list.get(self.read_pos);
@@ -6458,7 +7208,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         },
                     },
                     .SPLIT_FIELDS => switch (comptime INDEX_LAYOUT) {
-                        .SERIAL_INDEXES, .RING_BUFFER => {
+                        .SERIAL_INDEXES, .RING_BUFFER, .GAP_BUFFER => {
                             const byte_slice: *[@sizeOf(ELEM)]u8 = @ptrCast(&self.partial_elem);
                             while (self.read_pos < self.list.get_len() and limit.nonzero()) {
                                 self.partial_elem = self.list.get(self.read_pos);
@@ -6479,7 +7229,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         },
                     },
                     .PACKED_BITS => switch (comptime INDEX_LAYOUT) {
-                        .SERIAL_INDEXES, .RING_BUFFER => {
+                        .SERIAL_INDEXES, .RING_BUFFER, .GAP_BUFFER => {
                             const byte_slice: *[@sizeOf(ELEM)]u8 = @ptrCast(&self.partial_elem);
                             while (self.read_pos < self.list.get_len() and limit.nonzero()) {
                                 self.partial_elem = self.list.get(self.read_pos);
@@ -6682,7 +7432,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                             }
                             total_written_bytes += to_write_bytes;
                         },
-                        .RING_BUFFER => {
+                        .RING_BUFFER, .GAP_BUFFER => {
                             const partial_bytes: *[@sizeOf(ELEM)]u8 = @ptrCast(&self.partial_elem);
                             const needed_elems = std.math.divCeil(usize, remaining_source.len, @sizeOf(ELEM)) catch unreachable;
                             var available_elems_space = self.get_as_much_space_for_elems_up_to_n(@as(IDX, @intCast(@min(std.math.maxInt(IDX), needed_elems))));
@@ -6706,7 +7456,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         },
                     },
                     .SPLIT_FIELDS => switch (comptime INDEX_LAYOUT) {
-                        .SERIAL_INDEXES, .RING_BUFFER => {
+                        .SERIAL_INDEXES, .RING_BUFFER, .GAP_BUFFER => {
                             const partial_bytes: *[@sizeOf(ELEM)]u8 = @ptrCast(&self.partial_elem);
                             const needed_elems = std.math.divCeil(usize, remaining_source.len, @sizeOf(ELEM)) catch unreachable;
                             var available_elems_space = self.get_as_much_space_for_elems_up_to_n(@as(IDX, @intCast(@min(std.math.maxInt(IDX), needed_elems))));
@@ -6731,7 +7481,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                         },
                     },
                     .PACKED_BITS => switch (comptime INDEX_LAYOUT) {
-                        .SERIAL_INDEXES, .RING_BUFFER => {
+                        .SERIAL_INDEXES, .RING_BUFFER, .GAP_BUFFER => {
                             const partial_bytes: *[@sizeOf(ELEM)]u8 = @ptrCast(&self.partial_elem);
                             const needed_elems = std.math.divCeil(usize, remaining_source.len, @sizeOf(ELEM)) catch unreachable;
                             var available_elems_space = self.get_as_much_space_for_elems_up_to_n(@as(IDX, @intCast(@min(std.math.maxInt(IDX), needed_elems))));

@@ -2134,3 +2134,18 @@ test "AllocatorAdapter -> compliant instantiated sources expose the right pointe
         adapter.free_bytes(bytes, 16, {});
     }
 }
+
+test "AllocatorAdapter -> ListSlice .GAP_BUFFER with static resolver source" {
+    const SOURCE = AllocSource.compliant_instantiated_allocator_cached_ptr(ResolverLocalAlloc);
+    const GapList = Root.ListSlice.ListFullDefinition(u32, u32, .WHOLE_STRUCTS, .GAP_BUFFER, .OWNED_ALLOCATED, SOURCE);
+    resolver_alloc_state = .{};
+    var list = GapList.allocate_new(4, &resolver_alloc_state);
+    defer list.free_if_non_zero({});
+    for (0..12) |i| list.append_one(@intCast(i), {});
+    try testing.expectEqual(@as(u32, 0), list.get(0));
+    try testing.expectEqual(@as(u32, 11), list.get(11));
+    list.insert_one(5, 99, {});
+    try testing.expectEqual(@as(u32, 99), list.get(5));
+    _ = list.remove_one(5);
+    try testing.expectEqual(@as(u32, 5), list.get(5));
+}

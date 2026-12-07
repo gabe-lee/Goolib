@@ -72,6 +72,7 @@ pub const BinaryInsertBias = enum {
     /// New items inserted on the right of items they are equal to
     RIGHT_BIASED,
 };
+
 pub const FieldLayout = enum {
     /// The normal storage mode, types are stored whole
     WHOLE_STRUCTS,
@@ -81,14 +82,26 @@ pub const FieldLayout = enum {
     ///
     /// Only Primitive types, packed structs, and packed unions <= 64 bits large are allowed.
     /// If a size happens to be exactly 8, 16, 32, or 64 bits, it simply uses WHOLE_STRUCTS mode instead.
+    ///
+    /// Element sizes larger than 64 bits are not supported for sub-byte packing due to the increase
+    /// in algorithm complexity and minimal memory savings.
     PACKED_BITS,
 };
 
 pub const IndexLayout = enum {
-    /// The normal, cannonical list indexing mode.
+    /// The normal, cannonical list indexing mode. Data is contiguous from root_ptr[0..data_len],
+    /// and the total capacity is root_ptr[0..root_cap]
     SERIAL_INDEXES,
-    /// Indexes are arranged in a Ring Buffer. Faster for ordered inserts and deletes from the start of the list,
+    /// Indexes are arranged in a Ring Buffer. Faster for inserts and deletes from the start of the list,
+    /// at the cost of some minor additional processing for element indexes, and inserts and ordered-deletes
+    /// in the middle of the list. Data is at most two contiguous runs.
     RING_BUFFER,
+    /// A single gap of unused elements is kept at an arbitrary logical position.
+    /// Logical neighbours stay physically adjacent except across the gap, so the
+    /// data is always at most two contiguous runs. Inserts and ordered-deletes move the
+    /// gap to the edit point, then consecutive inserts or deletes at that point are O(1)
+    /// until the edit point needs to move; most other operations are piecewise and are unaffected.
+    GAP_BUFFER,
 };
 
 pub const AllocMode = enum {

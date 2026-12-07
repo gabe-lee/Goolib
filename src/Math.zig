@@ -651,6 +651,21 @@ pub fn round_up_to_multiple(val: anytype, multiple: @TypeOf(val)) @TypeOf(val) {
     return ((val + multiple - 1) / multiple) * multiple;
 }
 
+/// Least common multiple for unsigned integer types. Returns 0 if either input is 0.
+/// Computed as `(a / gcd(a, b)) * b` so the intermediate product stays small.
+pub fn least_common_multiple(comptime T: type, a: T, b: T) T {
+    if (a == 0 or b == 0) return 0;
+    var x: T = a;
+    var y: T = b;
+    while (y != 0) {
+        const t = x % y;
+        x = y;
+        y = t;
+    }
+    // x is gcd(a, b)
+    return (a / x) * b;
+}
+
 pub fn round_up_to_multiple_pow_2(val: anytype, multiple: @TypeOf(val)) @TypeOf(val) {
     return (val + (multiple - 1)) & ~(multiple - 1);
 }

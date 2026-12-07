@@ -1758,7 +1758,7 @@ fn runAllocatedDifferential(
                 const b = tested.remove_one(idx);
                 try Test.expect_equal_src(a, b, @src(), desc, desc_args ++ .{op_i});
             },
-            4 => if (len > 0) {
+            4 => if (len > 0 and comptime INDEX_LAYOUT != .GAP_BUFFER) {
                 const idx: IDX = @intCast(rand.intRangeAtMost(usize, 0, len - 1));
                 const a = model.swap_remove_one(idx);
                 const b = tested.swap_remove_one(idx);
@@ -1775,7 +1775,7 @@ fn runAllocatedDifferential(
                 model.delete_count(@intCast(start), @intCast(count));
                 tested.delete_count(@intCast(start), @intCast(count));
             },
-            7 => if (len > 0) {
+            7 => if (len > 0 and comptime INDEX_LAYOUT != .GAP_BUFFER) {
                 const start = rand.intRangeAtMost(usize, 0, len - 1);
                 const count = rand.intRangeAtMost(usize, 1, len - start);
                 model.swap_delete_count(@intCast(start), @intCast(count));
@@ -1937,6 +1937,12 @@ test "ListSlice -> allocated differential (ring buffer and packed bits)" {
     try runAllocatedDifferential(bool, .PACKED_BITS, .RING_BUFFER, 300, 0x9999aaaabbbbcccc);
     try runAllocatedDifferential(Pair, .PACKED_BITS, .SERIAL_INDEXES, 350, 0xdddd0000eeee1111);
     try runAllocatedDifferential(Pair, .PACKED_BITS, .RING_BUFFER, 350, 0x2222ffff3333aaaa);
+    try runAllocatedDifferential(u32, .WHOLE_STRUCTS, .GAP_BUFFER, 500, 0xeeee333344445555);
+    try runAllocatedDifferential(SplitItem, .SPLIT_FIELDS, .GAP_BUFFER, 450, 0xffff111122223333);
+    try runAllocatedDifferential(u5, .PACKED_BITS, .GAP_BUFFER, 500, 0xabcdabcdabcdabcd);
+    try runAllocatedDifferential(u3, .PACKED_BITS, .GAP_BUFFER, 450, 0xbcdebcdebcdebcde);
+    try runAllocatedDifferential(bool, .PACKED_BITS, .GAP_BUFFER, 400, 0xcdefcdefcdefcdef);
+    try runAllocatedDifferential(Pair, .PACKED_BITS, .GAP_BUFFER, 450, 0xdefadefadefadefa);
 }
 
 test "ListSlice -> packed bits memset edge cases" {
@@ -2278,18 +2284,19 @@ fn runFixedDifferential(
     var model_buf: [CAP]ELEM = undefined;
     var model = Model.from_slice_set_empty(model_buf[0..]);
 
-    var tested_buf: [CAP]ELEM = undefined;
+    const GAP_PREFIX: usize = if (INDEX_LAYOUT == .GAP_BUFFER) Tested.IMPL.HEADER_UNITS else 0;
+    var tested_buf: [CAP + GAP_PREFIX]ELEM = undefined;
     const BITS = if (FIELD_LAYOUT == .PACKED_BITS) @bitSizeOf(ELEM) else 1;
     const BACKING_BITS = if (FIELD_LAYOUT == .PACKED_BITS) @bitSizeOf(Tested.IMPL.BACKING_INT) else 1;
     const BLOCKS = if (FIELD_LAYOUT == .PACKED_BITS) (CAP * BITS + BACKING_BITS - 1) / BACKING_BITS else 1;
-    var tested_blocks: [BLOCKS]Tested.IMPL.BACKING_INT = undefined;
+    var tested_blocks: [BLOCKS + GAP_PREFIX]Tested.IMPL.BACKING_INT = undefined;
     if (comptime FIELD_LAYOUT == .PACKED_BITS) {
         tested_blocks = @splat(0);
     }
     var tested = if (comptime FIELD_LAYOUT == .PACKED_BITS)
-        Tested.from_packed_slice_set_empty(tested_blocks[0..])
+        Tested.from_packed_slice_set_empty(tested_blocks[GAP_PREFIX..])
     else
-        Tested.from_slice_set_empty(tested_buf[0..]);
+        Tested.from_slice_set_empty(tested_buf[GAP_PREFIX..][0..CAP]);
     if (comptime INDEX_LAYOUT == .RING_BUFFER) {
         tested.root_offset = @intCast(ROOT_OFFSET % CAP);
     }
@@ -2327,7 +2334,7 @@ fn runFixedDifferential(
                 const b = tested.remove_one(idx);
                 try Test.expect_equal_src(a, b, @src(), desc, desc_args ++ .{op_i});
             },
-            4 => if (len > 0) {
+            4 => if (len > 0 and comptime INDEX_LAYOUT != .GAP_BUFFER) {
                 const idx: IDX = @intCast(rand.intRangeAtMost(usize, 0, len - 1));
                 const a = model.swap_remove_one(idx);
                 const b = tested.swap_remove_one(idx);
@@ -2339,7 +2346,7 @@ fn runFixedDifferential(
                 model.delete_count(@intCast(start), @intCast(count));
                 tested.delete_count(@intCast(start), @intCast(count));
             },
-            6 => if (len > 0) {
+            6 => if (len > 0 and comptime INDEX_LAYOUT != .GAP_BUFFER) {
                 const start = rand.intRangeAtMost(usize, 0, len - 1);
                 const count = rand.intRangeAtMost(usize, 1, len - start);
                 model.swap_delete_count(@intCast(start), @intCast(count));
@@ -2462,6 +2469,12 @@ test "ListSlice -> fixed-buffer differential (ring wrap and packed ring wrap)" {
     try runFixedDifferential(u3, .PACKED_BITS, .RING_BUFFER, 47, 40, 350, 0x5555555555555555);
     try runFixedDifferential(bool, .PACKED_BITS, .RING_BUFFER, 130, 129, 300, 0x6666666666666666);
     try runFixedDifferential(PackedItem, .PACKED_BITS, .RING_BUFFER, 70, 67, 300, 0x7777777777777777);
+    try runFixedDifferential(u32, .WHOLE_STRUCTS, .GAP_BUFFER, 37, 0, 500, 0x8888888888888888);
+    try runFixedDifferential(SplitItem, .SPLIT_FIELDS, .GAP_BUFFER, 23, 0, 400, 0x9999999999999999);
+    try runFixedDifferential(u5, .PACKED_BITS, .GAP_BUFFER, 100, 0, 500, 0xaaaaaaaaaaaaaaaa);
+    try runFixedDifferential(u3, .PACKED_BITS, .GAP_BUFFER, 47, 0, 400, 0xbbbbbbbbbbbbbbbb);
+    try runFixedDifferential(bool, .PACKED_BITS, .GAP_BUFFER, 130, 0, 350, 0xcccccccccccccccc);
+    try runFixedDifferential(PackedItem, .PACKED_BITS, .GAP_BUFFER, 70, 0, 400, 0xdddddddddddddddd);
 }
 
 test "ListSlice -> ring buffer capacity changes preserve logical contents" {
@@ -3009,5 +3022,370 @@ test "ListSlice -> packed bits blockwise moves" {
 
         try expectListsEqual(Model, PackedSerial, model, serial, @src(), "packed blockwise serial move", .{});
         try expectListsEqual(Model, PackedRing, model, ring, @src(), "packed blockwise ring move", .{});
+    }
+}
+
+test "ListSlice -> GAP_BUFFER basic (all field layouts)" {
+    {
+        const L = ListAllocatedAdvanced(u32, .WHOLE_STRUCTS, .GAP_BUFFER);
+        var list = L.allocate_new(8, std.testing.allocator);
+        defer list.free(std.testing.allocator);
+        for (0..5) |i| list.append_one(@intCast(i + 1), std.testing.allocator);
+        try expectListEqual(L, list, &.{ 1, 2, 3, 4, 5 }, @src(), "gap whole append", .{});
+        list.insert_one(2, 99, std.testing.allocator);
+        try expectListEqual(L, list, &.{ 1, 2, 99, 3, 4, 5 }, @src(), "gap whole insert", .{});
+        _ = list.remove_one(0);
+        try expectListEqual(L, list, &.{ 2, 99, 3, 4, 5 }, @src(), "gap whole remove", .{});
+        list.prepend_one(7, std.testing.allocator);
+        try expectListEqual(L, list, &.{ 7, 2, 99, 3, 4, 5 }, @src(), "gap whole prepend", .{});
+        list.delete_range(1, 3);
+        try expectListEqual(L, list, &.{ 7, 3, 4, 5 }, @src(), "gap whole delete range", .{});
+        _ = list.swap_remove_one(1);
+        try Test.expect_equal_src(list.get_len(), 3, @src(), "gap whole swap remove len", .{});
+    }
+    {
+        const Item = struct { a: u32, b: u16, c: u8 };
+        const L = ListNotAllocatedAdvanced(Item, .SPLIT_FIELDS, .GAP_BUFFER);
+        const P = L.IMPL.HEADER_UNITS;
+        var buf: [16 + P]Item = undefined;
+        var list = L.from_slice_set_empty(buf[P..][0..16]);
+        for (0..6) |i| list.append_one_assume_cap(.{ .a = @intCast(i + 1), .b = @intCast(i + 10), .c = @intCast(i) });
+        try Test.expect_equal_src(list.get(2).a, 3, @src(), "gap split get a", .{});
+        try Test.expect_equal_src(list.get(2).b, 12, @src(), "gap split get b", .{});
+        list.insert_one_assume_cap(1, .{ .a = 99, .b = 98, .c = 97 });
+        try Test.expect_equal_src(list.get(1).a, 99, @src(), "gap split insert a", .{});
+        try Test.expect_equal_src(list.get(2).a, 2, @src(), "gap split insert shifted", .{});
+        _ = list.remove_one(1);
+        try Test.expect_equal_src(list.get(1).a, 2, @src(), "gap split remove", .{});
+    }
+    {
+        const PackedItem = packed struct { a: u3, b: u2, c: u1 };
+        const L = ListNotAllocatedAdvanced(PackedItem, .PACKED_BITS, .GAP_BUFFER);
+        const P = L.IMPL.HEADER_UNITS;
+        const BLOCKS = (20 * @bitSizeOf(PackedItem) + @bitSizeOf(L.IMPL.BACKING_INT) - 1) / @bitSizeOf(L.IMPL.BACKING_INT);
+        var buf: [BLOCKS + P]L.IMPL.BACKING_INT = @splat(0);
+        var list = L.from_packed_slice_set_empty(buf[P..]);
+        for (0..10) |i| list.append_one_assume_cap(.{ .a = @intCast(i % 8), .b = @intCast(i % 4), .c = @intCast(i % 2) });
+        try Test.expect_equal_src(list.get(3).a, 3, @src(), "gap packed get a", .{});
+        try Test.expect_equal_src(list.get(3).b, 3, @src(), "gap packed get b", .{});
+        list.insert_one_assume_cap(2, .{ .a = 7, .b = 3, .c = 1 });
+        try Test.expect_equal_src(list.get(2).a, 7, @src(), "gap packed insert", .{});
+        try Test.expect_equal_src(list.get(3).a, 2, @src(), "gap packed insert shifted", .{});
+        _ = list.remove_one(2);
+        try Test.expect_equal_src(list.get(2).a, 2, @src(), "gap packed remove", .{});
+    }
+}
+
+test "ListSlice -> GAP_BUFFER owned-not-allocated capacity changes" {
+    {
+        const L = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .GAP_BUFFER);
+        const P = L.IMPL.HEADER_UNITS;
+        var buf: [32 + P]u32 = undefined;
+        var list = L.from_slice_set_empty(buf[P..][0..16]);
+        for (0..6) |i| list.append_one_assume_cap(@intCast(i + 1));
+        try expectListEqual(L, list, &.{ 1, 2, 3, 4, 5, 6 }, @src(), "gap nalloc setup", .{});
+        list.set_root_cap(8);
+        try expectListEqual(L, list, &.{ 1, 2, 3, 4, 5, 6 }, @src(), "gap nalloc grow", .{});
+        list.append_one_assume_cap(7);
+        list.append_one_assume_cap(8);
+        try expectListEqual(L, list, &.{ 1, 2, 3, 4, 5, 6, 7, 8 }, @src(), "gap nalloc append", .{});
+        list.decr_root_cap(3);
+        try expectListEqual(L, list, &.{ 1, 2, 3, 4, 5 }, @src(), "gap nalloc shrink truncates", .{});
+        list.incr_root_cap(2);
+        list.append_one_assume_cap(6);
+        try expectListEqual(L, list, &.{ 1, 2, 3, 4, 5, 6 }, @src(), "gap nalloc grow again", .{});
+    }
+    {
+        const Item = struct { a: u32, b: u16, c: u8 };
+        const L = ListNotAllocatedAdvanced(Item, .SPLIT_FIELDS, .GAP_BUFFER);
+        const P = L.IMPL.HEADER_UNITS;
+        var buf: [40 + P]Item = undefined;
+        var list = L.from_slice_set_empty(buf[P..][0..32]);
+        for (0..6) |i| list.append_one_assume_cap(.{ .a = @intCast(i + 1), .b = @intCast(i + 11), .c = @intCast(i) });
+        list.set_root_cap(16);
+        try Test.expect_equal_src(list.get(5).a, 6, @src(), "gap split nalloc grow a", .{});
+        try Test.expect_equal_src(list.get(5).b, 16, @src(), "gap split nalloc grow b", .{});
+        list.decr_root_cap(4);
+        try Test.expect_equal_src(list.get_len(), 6, @src(), "gap split nalloc shrink len", .{});
+        try Test.expect_equal_src(list.get(5).c, 5, @src(), "gap split nalloc shrink c", .{});
+    }
+    {
+        const Item = packed struct { a: u3, b: u2, c: u1 };
+        const L = ListNotAllocatedAdvanced(Item, .PACKED_BITS, .GAP_BUFFER);
+        const P = L.IMPL.HEADER_UNITS;
+        const BITS = @bitSizeOf(Item);
+        const BB = @bitSizeOf(L.IMPL.BACKING_INT);
+        const BLOCKS = (80 * BITS + BB - 1) / BB;
+        var buf: [BLOCKS + P]L.IMPL.BACKING_INT = @splat(0);
+        var list = L.from_packed_slice_set_empty(buf[P..]);
+        for (0..10) |i| list.append_one_assume_cap(.{ .a = @intCast(i % 8), .b = @intCast(i % 4), .c = @intCast(i % 2) });
+        list.set_root_cap(40);
+        try Test.expect_equal_src(list.get(9).a, 1, @src(), "gap packed nalloc grow a", .{});
+        try Test.expect_equal_src(list.get(9).b, 1, @src(), "gap packed nalloc grow b", .{});
+        list.decr_root_cap(30);
+        try Test.expect_equal_src(list.get_len(), 10, @src(), "gap packed nalloc shrink len", .{});
+        try Test.expect_equal_src(list.get(9).c, 1, @src(), "gap packed nalloc shrink c", .{});
+    }
+}
+
+test "ListSlice -> GAP_BUFFER referenced mutable views and split slices" {
+    const L = ListAllocatedAdvanced(u32, .WHOLE_STRUCTS, .GAP_BUFFER);
+    const alloc = std.testing.allocator;
+    var list = L.allocate_new(16, alloc);
+    defer list.free(std.testing.allocator);
+    for (0..8) |i| list.append_one(@intCast(i + 1), alloc);
+    var view = list.slice(2, 6);
+    try expectListEqual(L, list, &.{ 1, 2, 3, 4, 5, 6, 7, 8 }, @src(), "gap view setup", .{});
+    view.set(0, 99);
+    try Test.expect_equal_src(list.get(2), 99, @src(), "gap view set visible to owner", .{});
+    view.reverse();
+    try expectListEqual(L, list, &.{ 1, 2, 6, 5, 4, 99, 7, 8 }, @src(), "gap view reverse", .{});
+    const gs_before = L.IMPL.gap_header(list).gap_start;
+    const ge_before = L.IMPL.gap_header(list).gap_end;
+    view.move_block_left_overwrite(1, 3, 0);
+    try expectListEqual(L, list, &.{ 1, 2, 5, 4, 4, 99, 7, 8 }, @src(), "gap view move block", .{});
+    try Test.expect_equal_src(L.IMPL.gap_header(list).gap_start, gs_before, @src(), "gap view leaves gap_start", .{});
+    try Test.expect_equal_src(L.IMPL.gap_header(list).gap_end, ge_before, @src(), "gap view leaves gap_end", .{});
+
+    // The whole-struct 2-run API is available for wholegap and must be in order.
+    const split = list.zig_split_slices_in_order(0, list.get_len());
+    var rebuilt: [8]u32 = undefined;
+    var n: usize = 0;
+    for (split[0]) |v| {
+        rebuilt[n] = v;
+        n += 1;
+    }
+    for (split[1]) |v| {
+        rebuilt[n] = v;
+        n += 1;
+    }
+    try Test.expect_equal_src(n, 8, @src(), "gap split slices count", .{});
+    const expected_split = [_]u32{ 1, 2, 5, 4, 4, 99, 7, 8 };
+    for (rebuilt[0..8], expected_split, 0..) |v, e, i| {
+        try Test.expect_equal_src(v, e, @src(), "gap split slices order {d}", .{i});
+    }
+}
+
+test "ListSlice -> GAP_BUFFER swap delete preserves multiset (single and range)" {
+    const L = ListAllocatedAdvanced(u32, .WHOLE_STRUCTS, .GAP_BUFFER);
+    const alloc = std.testing.allocator;
+    var list = L.allocate_new(16, alloc);
+    defer list.free(std.testing.allocator);
+    for (0..10) |i| list.append_one(@intCast(i), alloc);
+    // Move the gap to the middle without changing contents: insert then remove.
+    list.insert_one(2, 999, alloc);
+    _ = list.remove_one(2);
+    try expectListEqual(L, list, &.{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 }, @src(), "gap swap setup", .{});
+
+    const removed = list.swap_remove_one(4);
+    try Test.expect_equal_src(removed, 4, @src(), "gap swap single removed", .{});
+    try Test.expect_equal_src(list.get_len(), 9, @src(), "gap swap single len", .{});
+    var counts: [16]u8 = @splat(0);
+    for (0..list.get_len()) |i| counts[list.get(@intCast(i))] += 1;
+    for (0..10) |v| {
+        if (v == 4) continue;
+        try Test.expect_equal_src(counts[v], 1, @src(), "gap swap single multiset {d}", .{v});
+    }
+
+    // Rebuild and force the tier-3 same-side source path: gap after 2 elements,
+    // delete a range in B longer than the whole A run.
+    var list2 = L.allocate_new(16, alloc);
+    defer list2.free(std.testing.allocator);
+    for (0..10) |i| list2.append_one(@intCast(i), alloc);
+    list2.insert_one(2, 999, alloc);
+    _ = list2.remove_one(2);
+    list2.swap_delete_count(3, 5);
+    try Test.expect_equal_src(list2.get_len(), 5, @src(), "gap swap range len", .{});
+    var counts2: [16]u8 = @splat(0);
+    for (0..list2.get_len()) |i| counts2[list2.get(@intCast(i))] += 1;
+    const kept = [_]u32{ 0, 1, 2, 8, 9 };
+    for (kept) |v| try Test.expect_equal_src(counts2[v], 1, @src(), "gap swap range kept {d}", .{v});
+    for (3..8) |v| try Test.expect_equal_src(counts2[v], 0, @src(), "gap swap range removed {d}", .{v});
+}
+
+test "ListSlice -> std reader/writer with GAP_BUFFER" {
+    const alloc = std.testing.allocator;
+    const values = [_]u32{ 0x01020304, 0x11121314, 0x21222324, 0x31323334, 0x41424344, 0x51525354 };
+
+    const L = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .GAP_BUFFER);
+    const P = L.IMPL.HEADER_UNITS;
+    var buf: [16 + P]u32 = undefined;
+    var list = L.from_slice_set_empty(buf[P..][0..16]);
+    for (values) |v| list.append_one_assume_cap(v);
+
+    var expected_bytes: [values.len * @sizeOf(u32)]u8 = undefined;
+    for (values, 0..) |v, i| {
+        const bytes: [@sizeOf(u32)]u8 = @bitCast(v);
+        @memcpy(expected_bytes[i * @sizeOf(u32) ..][0..@sizeOf(u32)], bytes[0..]);
+    }
+
+    var read_buffer: [3]u8 = undefined;
+    var reader = list.std_reader(read_buffer[0..]);
+    var actual_bytes: [expected_bytes.len]u8 = undefined;
+    var pos: usize = 0;
+    while (pos < actual_bytes.len) {
+        const chunk = @min(3, actual_bytes.len - pos);
+        try reader.interface().readSliceAll(actual_bytes[pos..][0..chunk]);
+        pos += chunk;
+    }
+    try Test.expect_slices_equal_t_src(u8, expected_bytes[0..], actual_bytes[0..], @src(), "gap std_reader partial bytes", .{});
+
+    const LAlloc = ListAllocatedAdvanced(u32, .WHOLE_STRUCTS, .GAP_BUFFER);
+    var written = LAlloc.allocate_new(4, alloc);
+    defer written.free_if_non_zero(alloc);
+    var write_buffer: [5]u8 = undefined;
+    var writer = written.std_writer_with_alloc(write_buffer[0..], alloc, .GROW_BY_100_PERCENT);
+    pos = 0;
+    while (pos < expected_bytes.len) {
+        const chunk = @min(3, expected_bytes.len - pos);
+        try writer.interface().writeAll(expected_bytes[pos..][0..chunk]);
+        pos += chunk;
+    }
+    try writer.interface().flush();
+    try Test.expect_equal_src(written.get_len(), @as(u32, @intCast(values.len)), @src(), "gap std_writer len", .{});
+    for (values, 0..) |v, i| {
+        try Test.expect_equal_src(written.get(@intCast(i)), v, @src(), "gap std_writer value {d}", .{i});
+    }
+}
+
+test "ListSlice -> GAP_BUFFER u8 header alignment, set_len, and reference metadata" {
+    const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .GAP_BUFFER);
+    const P = L.IMPL.HEADER_UNITS;
+    var buf: [64 + P]u8 = undefined;
+    var list = L.from_slice_set_empty(buf[P..][0..64]);
+    for (0..10) |i| list.append_one_assume_cap(@intCast(0xA0 + i));
+    list.insert_one_assume_cap(3, 0xEE);
+    _ = list.remove_one(3);
+    try Test.expect_equal_src(list.get(0), 0xA0, @src(), "gap u8 first", .{});
+    try Test.expect_equal_src(list.get(9), 0xA9, @src(), "gap u8 last", .{});
+    list.set_len(15);
+    try Test.expect_equal_src(list.get_len(), 15, @src(), "gap u8 set_len grow", .{});
+    list.set_len(4);
+    try Test.expect_equal_src(list.get_len(), 4, @src(), "gap u8 set_len shrink", .{});
+    try Test.expect_equal_src(list.get(3), 0xA3, @src(), "gap u8 shrink keeps prefix", .{});
+
+    var view = list.slice(1, 3);
+    view.set(0, 0x11);
+    try Test.expect_equal_src(list.get(1), 0x11, @src(), "gap u8 reference set", .{});
+    view.set_len(1);
+    try Test.expect_equal_src(view.get_len(), 1, @src(), "gap u8 reference set_len", .{});
+    try Test.expect_equal_src(list.get_len(), 4, @src(), "gap u8 reference len isolated", .{});
+    view.clear();
+    try Test.expect_equal_src(view.get_len(), 0, @src(), "gap u8 reference clear", .{});
+    try Test.expect_equal_src(list.get_len(), 4, @src(), "gap u8 reference clear isolated", .{});
+    const cview = list.slice_const(0, list.get_len());
+    try Test.expect_equal_src(cview.get(0), 0xA0, @src(), "gap u8 const view read 0", .{});
+    try Test.expect_equal_src(cview.get(3), 0xA3, @src(), "gap u8 const view read 3", .{});
+}
+
+test "ListSlice -> GAP_BUFFER remove_range into a serial list" {
+    const L = ListAllocatedAdvanced(u32, .WHOLE_STRUCTS, .GAP_BUFFER);
+    const D = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    var dest_buf: [8]u32 = undefined;
+    var dest = D.from_slice_set_empty(dest_buf[0..]);
+    var list = L.allocate_new(16, std.testing.allocator);
+    defer list.free(std.testing.allocator);
+    for (0..8) |i| list.append_one(@intCast(i), std.testing.allocator);
+    list.insert_one(3, 99, std.testing.allocator);
+    _ = list.remove_one(3);
+    list.remove_range(2, 5, &dest);
+    try expectListEqual(D, dest, &.{ 2, 3, 4 }, @src(), "gap remove_range dest", .{});
+    try expectListEqual(L, list, &.{ 0, 1, 5, 6, 7 }, @src(), "gap remove_range source", .{});
+}
+
+test "ListSlice -> GAP_BUFFER external keep_data constructors" {
+    {
+        const L = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .GAP_BUFFER);
+        const P = L.IMPL.HEADER_UNITS;
+        var buf: [8 + P]u32 = undefined;
+        for (0..8) |i| buf[P + i] = @intCast(i + 1);
+        var list = L.from_slice_keep_data(buf[P..][0..8]);
+        try Test.expect_equal_src(list.get_len(), 8, @src(), "gap keep_data len", .{});
+        try Test.expect_equal_src(list.get_cap(), 8, @src(), "gap keep_data cap", .{});
+        try Test.expect_equal_src(list.get(7), 8, @src(), "gap keep_data last", .{});
+        _ = list.remove_one(0);
+        list.insert_one_assume_cap(0, 99);
+        try Test.expect_equal_src(list.get(0), 99, @src(), "gap keep_data insert", .{});
+        try Test.expect_equal_src(list.get(7), 8, @src(), "gap keep_data shifted", .{});
+    }
+    {
+        const Item = packed struct { a: u3, b: u2, c: u1 };
+        const L = ListNotAllocatedAdvanced(Item, .PACKED_BITS, .GAP_BUFFER);
+        const P = L.IMPL.HEADER_UNITS;
+        const BB = @bitSizeOf(L.IMPL.BACKING_INT);
+        const BLOCKS = (16 * @bitSizeOf(Item) + BB - 1) / BB;
+        var buf: [BLOCKS + P]L.IMPL.BACKING_INT = @splat(0);
+        var list = L.from_packed_slice_keep_data(buf[P..]);
+        list.set_len(16);
+        list.set(0, .{ .a = 1, .b = 2, .c = 1 });
+        list.set(1, .{ .a = 3, .b = 0, .c = 0 });
+        try Test.expect_equal_src(list.get_len(), 16, @src(), "gap packed keep_data len", .{});
+        try Test.expect_equal_src(list.get(0).a, 1, @src(), "gap packed keep_data a", .{});
+        try Test.expect_equal_src(list.get(1).a, 3, @src(), "gap packed keep_data b", .{});
+    }
+}
+
+test "ListSlice -> GAP_BUFFER randomized swap delete preserves multiset" {
+    const L = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .GAP_BUFFER);
+    const P = L.IMPL.HEADER_UNITS;
+    var buf: [64 + P]u32 = undefined;
+    var list = L.from_slice_set_empty(buf[P..][0..64]);
+    var rand_impl = Root.Rand.create_new_default_prng_seeded_from_num(0x13579bdf2468ace0);
+    const rand = rand_impl.random();
+
+    var iter: usize = 0;
+    while (iter < 400) : (iter += 1) {
+        list.clear();
+        const len = rand.intRangeAtMost(usize, 1, 40);
+        for (0..len) |i| list.append_one_assume_cap(@intCast(i));
+        // Move the gap to a random logical position without changing contents.
+        const gap_pos = rand.intRangeAtMost(usize, 0, len);
+        if (gap_pos < len) {
+            list.insert_one_assume_cap(@intCast(gap_pos), 1000);
+            _ = list.remove_one(@intCast(gap_pos));
+        } else {
+            list.append_one_assume_cap(1000);
+            _ = list.remove_one(@intCast(len));
+        }
+        try Test.expect_equal_src(list.get_len(), @as(u32, @intCast(len)), @src(), "gap rand swap len setup", .{});
+
+        var expected: [40]u32 = undefined;
+        for (0..len) |i| expected[i] = @intCast(i);
+        if (rand.boolean()) {
+            const idx = rand.intRangeAtMost(usize, 0, len - 1);
+            const removed = list.swap_remove_one(@intCast(idx));
+            try Test.expect_equal_src(removed, expected[idx], @src(), "gap rand swap removed", .{});
+            var w: usize = idx;
+            while (w + 1 < len) : (w += 1) expected[w] = expected[w + 1];
+            expected[len - 1] = 0;
+        } else {
+            const s = rand.intRangeAtMost(usize, 0, len - 1);
+            const c = rand.intRangeAtMost(usize, 1, len - s);
+            list.swap_delete_count(@intCast(s), @intCast(c));
+            const e = s + c;
+            var w: usize = s;
+            var r: usize = e;
+            while (r < len) : ({
+                w += 1;
+                r += 1;
+            }) expected[w] = expected[r];
+            var z = len - c;
+            while (z < len) : (z += 1) expected[z] = 0;
+        }
+        const new_len: usize = len - 1 + @intFromBool(false);
+        _ = new_len;
+        var counts: [64]u8 = @splat(0);
+        for (0..list.get_len()) |i| counts[list.get(@intCast(i))] += 1;
+        for (0..len) |v| {
+            var expected_count: u8 = 0;
+            for (0..len) |k| {
+                if (expected[k] == v) expected_count += 1;
+            }
+            // Only values below the original len can appear; removed slots are 0
+            // which never collides because the original values include 0 exactly once
+            // and expected is compacted with unused slots set to 0.
+            if (v == 0) continue;
+            try Test.expect_equal_src(counts[v], expected_count, @src(), "gap rand swap multiset {d}", .{v});
+        }
     }
 }
