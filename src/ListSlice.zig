@@ -375,8 +375,11 @@ pub fn ListFullDefinition(
     comptime OWNERSHIP: Ownership,
     comptime ALLOC_SOURCE: AllocSource,
 ) type {
+    @setEvalBranchQuota(1_000_000);
     const GEN_ID_ = Utils.src_loc_hash(@src());
     assert_with_reason(Type.type_is_unsigned_int(IDX), @src(), "IDX type must be an unsigned integer, got type `{s}`", .{@typeName(IDX)});
+    assert_with_reason(@bitSizeOf(IDX) > 0, @src(), "IDX type must not be zero-sized", .{});
+    assert_with_reason(INDEX_LAYOUT == .SERIAL_INDEXES or @sizeOf(ELEM) > 0, @src(), "ELEM type must not be zero-sized, got type `{s}`", .{@typeName(ELEM)});
     if (FIELD_LAYOUT == .PACKED_BITS) {
         const ELEM_INFO = @typeInfo(ELEM);
         switch (ELEM_INFO) {
@@ -569,6 +572,36 @@ pub fn ListFullDefinition(
         pub inline fn from_packed_slice_const_keep_data(data_slice: []const IMPL.BACKING_INT) SliceConst {
             return IMPL.from_packed_slice_const_keep_data(data_slice);
         }
+        /// Creates a list from a complete header-plus-data backing allocation.
+        /// `data_cap` is measured in logical elements; trailing backing bytes are permitted.
+        pub inline fn from_slice_with_header_keep_data(backing_slice: anytype, data_cap: IDX) ListSelf {
+            return IMPL.from_slice_with_header_keep_data(backing_slice, data_cap);
+        }
+        /// Creates a list from a complete header-plus-data backing allocation.
+        /// `data_cap` is measured in logical elements; trailing backing bytes are permitted.
+        pub inline fn from_slice_with_header_set_empty(backing_slice: anytype, data_cap: IDX) ListSelf {
+            return IMPL.from_slice_with_header_set_empty(backing_slice, data_cap);
+        }
+        /// Creates a list from a complete header-plus-data backing allocation.
+        /// `data_cap` is measured in logical elements; trailing backing bytes are permitted.
+        pub inline fn from_slice_with_header_const_keep_data(backing_slice: anytype, data_cap: IDX) SliceConst {
+            return IMPL.from_slice_with_header_const_keep_data(backing_slice, data_cap);
+        }
+        /// Creates a list from a complete header-plus-data backing allocation.
+        /// `data_cap` is measured in logical elements; trailing backing bytes are permitted.
+        pub inline fn from_packed_slice_with_header_keep_data(backing_slice: anytype, data_cap: IDX) ListSelf {
+            return IMPL.from_packed_slice_with_header_keep_data(backing_slice, data_cap);
+        }
+        /// Creates a list from a complete header-plus-data backing allocation.
+        /// `data_cap` is measured in logical elements; trailing backing bytes are permitted.
+        pub inline fn from_packed_slice_with_header_set_empty(backing_slice: anytype, data_cap: IDX) ListSelf {
+            return IMPL.from_packed_slice_with_header_set_empty(backing_slice, data_cap);
+        }
+        /// Creates a list from a complete header-plus-data backing allocation.
+        /// `data_cap` is measured in logical elements; trailing backing bytes are permitted.
+        pub inline fn from_packed_slice_with_header_const_keep_data(backing_slice: anytype, data_cap: IDX) SliceConst {
+            return IMPL.from_packed_slice_with_header_const_keep_data(backing_slice, data_cap);
+        }
         pub inline fn allocate_new(init_cap: IDX, init_alloc: InitAlloc) ListAlloc {
             return IMPL.allocate_new(init_cap, init_alloc);
         }
@@ -589,6 +622,18 @@ pub fn ListFullDefinition(
         }
         pub inline fn from_allocated_packed_slice_set_empty(data_slice: []IMPL.BACKING_INT, alloc: CachedAlloc) ListAlloc {
             return IMPL.from_allocated_packed_slice_set_empty(data_slice, alloc);
+        }
+        pub inline fn from_allocated_slice_with_header_keep_data(backing_slice: anytype, data_cap: IDX, alloc: CachedAlloc) ListAlloc {
+            return IMPL.from_allocated_slice_with_header_keep_data(backing_slice, data_cap, alloc);
+        }
+        pub inline fn from_allocated_slice_with_header_set_empty(backing_slice: anytype, data_cap: IDX, alloc: CachedAlloc) ListAlloc {
+            return IMPL.from_allocated_slice_with_header_set_empty(backing_slice, data_cap, alloc);
+        }
+        pub inline fn from_allocated_packed_slice_with_header_keep_data(backing_slice: anytype, data_cap: IDX, alloc: CachedAlloc) ListAlloc {
+            return IMPL.from_allocated_packed_slice_with_header_keep_data(backing_slice, data_cap, alloc);
+        }
+        pub inline fn from_allocated_packed_slice_with_header_set_empty(backing_slice: anytype, data_cap: IDX, alloc: CachedAlloc) ListAlloc {
+            return IMPL.from_allocated_packed_slice_with_header_set_empty(backing_slice, data_cap, alloc);
         }
 
         //****************
@@ -614,6 +659,10 @@ pub fn ListFullDefinition(
         }
         pub inline fn memset_cap(self: ListSelf, val: ELEM) void {
             return IMPL.memset_cap(self, val);
+        }
+        /// Memsets only storage outside the current logical data range.
+        pub inline fn memset_unused(self: ListSelf, val: ELEM) void {
+            return IMPL.memset_unused(self, val);
         }
         pub inline fn memset_field_range(self: ListSelf, comptime field: Field, val: FieldType(field), start: IDX, end_exclusive: IDX) void {
             return IMPL.memset_field_range(self, field, val, start, end_exclusive);
