@@ -27,7 +27,7 @@ const build = @import("builtin");
 const Root = @import("./_root.zig");
 const Cast = Root.Cast;
 const MathX = Root.Math;
-const ListFull = Root.ListSlice.ListFullDefinition;
+const ListFull = Root.ListSlice.ListSlice;
 const BitTrackedBlocksPoolModule = Root.Pool.BitTrackedBlocksModule;
 const BitBlockPool = Root.Pool.BitTrackedBlocksPool;
 const AABB2 = Root.AABB2;
@@ -222,8 +222,8 @@ pub fn LayeredRowPacker(comptime DEF: PackerDef) type {
         const NULL_HOLE_IDX: RECT_IDX = HolePool.NULL_SLOT_IDX;
         const MAX_HEIGHT: SIZE_TYPE = MathX.max_value(SIZE_TYPE);
 
-        const RowList = ListFull(Row, ROW_IDX, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, ALLOC_SOURCE);
-        const LayerList = ListFull(Layer, LAYER_IDX, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, ALLOC_SOURCE);
+        const RowList = ListFull(.{ .ELEM = Row, .IDX = ROW_IDX, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = ALLOC_SOURCE });
+        const LayerList = ListFull(.{ .ELEM = Layer, .IDX = LAYER_IDX, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = ALLOC_SOURCE });
 
         const HolePool = BitBlockPool(.{
             .ELEM = Hole,

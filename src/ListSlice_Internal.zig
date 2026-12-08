@@ -62,7 +62,7 @@ const kind_info = KindInfo.get_kind_info;
 
 const GLS = Root.ListSlice;
 const ListDef = GLS.ListDef;
-const ListFullDefinition = GLS.ListFullDefinition;
+const ListSlice = GLS.ListSlice;
 const QuicksortSettings = GLS.QuicksortSettings;
 const AllocMode = GLS.AllocMode;
 const GrowthMode = GLS.GrowthMode;
@@ -229,10 +229,10 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 return TrueIdx{ .idx = block_idx, .bit_idx = bit_idx };
             }
         };
-        pub const Slice = ListFullDefinition(ELEM, IDX, FIELD_LAYOUT, INDEX_LAYOUT, .REFERENCED_MUTABLE, ALLOC_MODE);
-        pub const SliceConst = ListFullDefinition(ELEM, IDX, FIELD_LAYOUT, INDEX_LAYOUT, .REFERENCED_IMMUTABLE, ALLOC_MODE);
-        pub const ListAlloc = ListFullDefinition(ELEM, IDX, FIELD_LAYOUT, INDEX_LAYOUT, .OWNED_ALLOCATED, ALLOC_MODE);
-        pub const ListNotAlloc = ListFullDefinition(ELEM, IDX, FIELD_LAYOUT, INDEX_LAYOUT, .OWNED_NOT_ALLOCATED, ALLOC_MODE);
+        pub const Slice = ListSlice(.{ .ELEM = ELEM, .IDX = IDX, .FIELD_LAYOUT = FIELD_LAYOUT, .INDEX_LAYOUT = INDEX_LAYOUT, .OWNERSHIP = .REFERENCED_MUTABLE, .ALLOC_SOURCE = ALLOC_MODE });
+        pub const SliceConst = ListSlice(.{ .ELEM = ELEM, .IDX = IDX, .FIELD_LAYOUT = FIELD_LAYOUT, .INDEX_LAYOUT = INDEX_LAYOUT, .OWNERSHIP = .REFERENCED_IMMUTABLE, .ALLOC_SOURCE = ALLOC_MODE });
+        pub const ListAlloc = ListSlice(.{ .ELEM = ELEM, .IDX = IDX, .FIELD_LAYOUT = FIELD_LAYOUT, .INDEX_LAYOUT = INDEX_LAYOUT, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = ALLOC_MODE });
+        pub const ListNotAlloc = ListSlice(.{ .ELEM = ELEM, .IDX = IDX, .FIELD_LAYOUT = FIELD_LAYOUT, .INDEX_LAYOUT = INDEX_LAYOUT, .OWNERSHIP = .OWNED_NOT_ALLOCATED, .ALLOC_SOURCE = ALLOC_MODE });
         pub const IdxElemPair = struct { IDX, ELEM };
         pub const NULL_IDX = math.maxInt(IDX);
         pub const MAX_LEN = math.maxInt(IDX);
@@ -8128,7 +8128,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 };
                 pub const HAS_NEXT_SIBLING_FIELD = OPT_NEXT_SIBLING_FIELD != null;
                 pub const NEXT_SIBLING_FIELD = if (OPT_NEXT_SIBLING_FIELD) |F| F else {};
-                pub const Stack = ListFullDefinition(StackFrame, IDX, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, ALLOC_MODE);
+                pub const Stack = ListSlice(.{ .ELEM = StackFrame, .IDX = IDX, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = ALLOC_MODE });
                 pub const AllowedPaths = union(enum) {
                     ALL: void,
                     WHITELIST: [NUM_CHILD_PATHS]bool,

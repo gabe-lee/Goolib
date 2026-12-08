@@ -59,7 +59,7 @@ const ListNotAllocatedAdvanced = GooListSliceModule.ListNotAllocatedAdvanced;
 const ListAllocatedAdvanced = GooListSliceModule.ListAllocatedAdvanced;
 const SliceMutableAdvanced = GooListSliceModule.SliceMutableAdvanced;
 const SliceImmutableAdvanced = GooListSliceModule.SliceImmutableAdvanced;
-const ListFullDefinition = GooListSliceModule.ListFullDefinition;
+const ListSlice = GooListSliceModule.ListSlice;
 const FieldLayout = GooListSliceModule.FieldLayout;
 const IndexLayout = GooListSliceModule.IndexLayout;
 
@@ -761,8 +761,8 @@ test "ListSlice -> Traverser" {
         buf: [15]u8 = undefined,
         idx: u8 = 0,
     };
-    const TravList = ListFullDefinition(Node, u8, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_NOT_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
-    const TravListDual = ListFullDefinition(NodeDual, u8, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_NOT_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
+    const TravList = ListSlice(.{ .ELEM = Node, .IDX = u8, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_NOT_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
+    const TravListDual = ListSlice(.{ .ELEM = NodeDual, .IDX = u8, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_NOT_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
     const Trav = TravList.ForwardLinkedTraverser(&.{TravList.Field.first_child}, TravList.Field.next_sibling, .MAX_STACK_LEN_NOT_IMPORTANT);
     const TravDual = TravListDual.ForwardLinkedTraverser(&.{ TravListDual.Field.first_child_lower, TravListDual.Field.first_child_upper }, TravListDual.Field.next_sibling, .MAX_STACK_LEN_NOT_IMPORTANT);
     const PROTO = struct {
@@ -1229,7 +1229,7 @@ test "ListSlice -> allocated and cached alloc" {
     try Test.expect_equal_src(list.get_cap(), 12, @src(), "resize exact might error", .{});
     list.free(alloc);
 
-    const LC = ListFullDefinition(u32, u32, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, .CACHED_ALLOCATOR_INTERFACE);
+    const LC = ListSlice(.{ .ELEM = u32, .IDX = u32, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = .CACHED_ALLOCATOR_INTERFACE });
     var cached = LC.allocate_new(2, alloc);
     cached.append_one(1, {});
     cached.append_one(2, {});
@@ -3541,7 +3541,7 @@ test "ListSlice -> generic header backing constructors" {
 }
 
 test "ListSlice -> small IDX packed and ring arithmetic" {
-    const L = ListFullDefinition(u3, u8, .PACKED_BITS, .RING_BUFFER, .OWNED_NOT_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
+    const L = ListSlice(.{ .ELEM = u3, .IDX = u8, .FIELD_LAYOUT = .PACKED_BITS, .INDEX_LAYOUT = .RING_BUFFER, .OWNERSHIP = .OWNED_NOT_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
     var blocks: [11]L.IMPL.BACKING_INT = @splat(0);
     var list = L.from_packed_slice_set_empty(blocks[0..]);
     list.set_root_cap(200);
@@ -3564,7 +3564,7 @@ test "ListSlice -> small IDX packed and ring arithmetic" {
     expected[100] = 3;
     for (0..200) |j| try Test.expect_equal_src(list.get(@intCast(j)), expected[j], @src(), "small IDX ring edits {d}", .{j});
 
-    const G = ListFullDefinition(u3, u8, .PACKED_BITS, .GAP_BUFFER, .OWNED_NOT_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
+    const G = ListSlice(.{ .ELEM = u3, .IDX = u8, .FIELD_LAYOUT = .PACKED_BITS, .INDEX_LAYOUT = .GAP_BUFFER, .OWNERSHIP = .OWNED_NOT_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
     const P = G.IMPL.HEADER_UNITS;
     var gap_blocks: [11 + P]G.IMPL.BACKING_INT = @splat(0);
     var gap = G.from_packed_slice_with_header_set_empty(gap_blocks[0..], 200);

@@ -281,7 +281,7 @@ pub const ListDefNoElem = struct {
     ALLOC: AllocSource = .PASSED_ALLOCATOR_INTERFACE,
 
     pub inline fn List(comptime self: ListDefNoElem, comptime T: type) type {
-        return ListFullDefinition(T, self.IDX, self.FIELD_LAYOUT, self.INDEX_LAYOUT, self.OWNERSHIP, self.ALLOC);
+        return ListSlice(self.with_type(T));
     }
 
     pub fn with_type(comptime self: ListDefNoElem, comptime new_type: type) ListDef {
@@ -314,7 +314,7 @@ pub const ListDef = struct {
     ALLOC_SOURCE: AllocSource = .PASSED_ALLOCATOR_INTERFACE,
 
     pub inline fn List(comptime self: ListDef) type {
-        return ListFullDefinition(self.ELEM, self.IDX, self.FIELD_LAYOUT, self.INDEX_LAYOUT, self.OWNERSHIP, self.ALLOC_SOURCE);
+        return ListSlice(self);
     }
 
     pub fn with_type(comptime self: ListDef, comptime new_type: type) ListDef {
@@ -339,42 +339,37 @@ pub const ListDef = struct {
     }
 };
 pub fn ListNotAllocated(comptime T: type) type {
-    return ListFullDefinition(T, u32, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_NOT_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
+    return ListSlice(.{ .ELEM = T, .IDX = u32, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_NOT_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
 }
 pub fn ListAllocated(comptime T: type) type {
-    return ListFullDefinition(T, u32, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
+    return ListSlice(.{ .ELEM = T, .IDX = u32, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
 }
 pub fn SliceMutable(comptime T: type) type {
-    return ListFullDefinition(T, u32, .WHOLE_STRUCTS, .SERIAL_INDEXES, .REFERENCED_MUTABLE, .PASSED_ALLOCATOR_INTERFACE);
+    return ListSlice(.{ .ELEM = T, .IDX = u32, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .REFERENCED_MUTABLE, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
 }
 pub fn SliceImmutable(comptime T: type) type {
-    return ListFullDefinition(T, u32, .WHOLE_STRUCTS, .SERIAL_INDEXES, .REFERENCED_IMMUTABLE, .PASSED_ALLOCATOR_INTERFACE);
+    return ListSlice(.{ .ELEM = T, .IDX = u32, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .REFERENCED_IMMUTABLE, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
 }
 pub fn ListNotAllocatedAdvanced(comptime T: type, comptime FIELD_LAYOUT: FieldLayout, comptime INDEX_LAYOUT: IndexLayout) type {
-    return ListFullDefinition(T, u32, FIELD_LAYOUT, INDEX_LAYOUT, .OWNED_NOT_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
+    return ListSlice(.{ .ELEM = T, .IDX = u32, .FIELD_LAYOUT = FIELD_LAYOUT, .INDEX_LAYOUT = INDEX_LAYOUT, .OWNERSHIP = .OWNED_NOT_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
 }
 pub fn ListAllocatedAdvanced(comptime T: type, comptime FIELD_LAYOUT: FieldLayout, comptime INDEX_LAYOUT: IndexLayout) type {
-    return ListFullDefinition(T, u32, FIELD_LAYOUT, INDEX_LAYOUT, .OWNED_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
+    return ListSlice(.{ .ELEM = T, .IDX = u32, .FIELD_LAYOUT = FIELD_LAYOUT, .INDEX_LAYOUT = INDEX_LAYOUT, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
 }
 pub fn SliceMutableAdvanced(comptime T: type, comptime FIELD_LAYOUT: FieldLayout, comptime INDEX_LAYOUT: IndexLayout) type {
-    return ListFullDefinition(T, u32, FIELD_LAYOUT, INDEX_LAYOUT, .REFERENCED_MUTABLE, .PASSED_ALLOCATOR_INTERFACE);
+    return ListSlice(.{ .ELEM = T, .IDX = u32, .FIELD_LAYOUT = FIELD_LAYOUT, .INDEX_LAYOUT = INDEX_LAYOUT, .OWNERSHIP = .REFERENCED_MUTABLE, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
 }
 pub fn SliceImmutableAdvanced(comptime T: type, comptime FIELD_LAYOUT: FieldLayout, comptime INDEX_LAYOUT: IndexLayout) type {
-    return ListFullDefinition(T, u32, FIELD_LAYOUT, INDEX_LAYOUT, .REFERENCED_IMMUTABLE, .PASSED_ALLOCATOR_INTERFACE);
+    return ListSlice(.{ .ELEM = T, .IDX = u32, .FIELD_LAYOUT = FIELD_LAYOUT, .INDEX_LAYOUT = INDEX_LAYOUT, .OWNERSHIP = .REFERENCED_IMMUTABLE, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
 }
 
-pub inline fn ListFullWithDef(comptime DEF: ListDef) type {
-    return ListFullDefinition(DEF.ELEM, DEF.IDX, DEF.FIELD_LAYOUT, DEF.INDEX_LAYOUT, DEF.OWNERSHIP, DEF.ALLOC_SOURCE);
-}
-
-pub fn ListFullDefinition(
-    comptime ELEM: type,
-    comptime IDX: type,
-    comptime FIELD_LAYOUT: FieldLayout,
-    comptime INDEX_LAYOUT: IndexLayout,
-    comptime OWNERSHIP: Ownership,
-    comptime ALLOC_SOURCE: AllocSource,
-) type {
+pub fn ListSlice(comptime DEF: ListDef) type {
+    const ELEM = DEF.ELEM;
+    const IDX = DEF.IDX;
+    const FIELD_LAYOUT = DEF.FIELD_LAYOUT;
+    const INDEX_LAYOUT = DEF.INDEX_LAYOUT;
+    const OWNERSHIP = DEF.OWNERSHIP;
+    const ALLOC_SOURCE = DEF.ALLOC_SOURCE;
     @setEvalBranchQuota(1_000_000);
     const GEN_ID_ = Utils.src_loc_hash(@src());
     assert_with_reason(Type.type_is_unsigned_int(IDX), @src(), "IDX type must be an unsigned integer, got type `{s}`", .{@typeName(IDX)});
@@ -395,7 +390,14 @@ pub fn ListFullDefinition(
         // Byte-aligned power-of-two element sizes get no meaningful savings from
         // sub-byte packing, so use the normal whole-struct layout instead.
         if (ELEM_BITS >= 8 and math.isPowerOfTwo(ELEM_BITS)) {
-            return ListFullDefinition(ELEM, IDX, .WHOLE_STRUCTS, INDEX_LAYOUT, OWNERSHIP, ALLOC_SOURCE);
+            return ListSlice(.{
+                .ELEM = ELEM,
+                .IDX = IDX,
+                .FIELD_LAYOUT = .WHOLE_STRUCTS,
+                .INDEX_LAYOUT = INDEX_LAYOUT,
+                .OWNERSHIP = OWNERSHIP,
+                .ALLOC_SOURCE = ALLOC_SOURCE,
+            });
         }
     }
     if (FIELD_LAYOUT == .SPLIT_FIELDS) {

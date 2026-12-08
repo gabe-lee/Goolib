@@ -226,7 +226,7 @@ pub fn FontAndGlyphManager(comptime DEF: GlyphManagerDef) type {
         pub const LockIoInit = DEF.LOCK_MODE.null_io();
 
         const FLDEF = DEF.FONT_LIST_DEF;
-        const FontList = ListFull(FontWithInfo, FLDEF.IDX, FLDEF.FIELD_LAYOUT, FLDEF.INDEX_LAYOUT, FLDEF.OWNERSHIP, FLDEF.ALLOC_SOURCE);
+        const FontList = ListFull(.{ .ELEM = FontWithInfo, .IDX = FLDEF.IDX, .FIELD_LAYOUT = FLDEF.FIELD_LAYOUT, .INDEX_LAYOUT = FLDEF.INDEX_LAYOUT, .OWNERSHIP = FLDEF.OWNERSHIP, .ALLOC_SOURCE = FLDEF.ALLOC_SOURCE });
         const FontListInitAlloc = FontList.InitAlloc;
         const FontListPassAlloc = FontList.PassedAlloc;
         const FontListNilPassedAlloc = FontList.NilPassedAlloc;

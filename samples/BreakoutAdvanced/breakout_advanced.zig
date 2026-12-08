@@ -44,9 +44,9 @@ const Cast = Goolib.Cast;
 const c_strings_equal = Goolib.Utils.c_strings_equal;
 const ANSI = Goolib.ANSI;
 const ListSlice = Goolib.ListSlice;
-const ListU16 = ListSlice.ListFullDefinition(u16, u16, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
-const ListFVec = ListSlice.ListFullDefinition(FVec, u16, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
-const ListU32 = ListSlice.ListFullDefinition(u32, u16, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
+const ListU16 = ListSlice.ListFullDefinition(.{ .ELEM = u16, .IDX = u16, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
+const ListFVec = ListSlice.ListFullDefinition(.{ .ELEM = FVec, .IDX = u16, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
+const ListU32 = ListSlice.ListFullDefinition(.{ .ELEM = u32, .IDX = u16, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
 const Allocator = std.mem.Allocator;
 const alloc = std.heap.smp_allocator;
 

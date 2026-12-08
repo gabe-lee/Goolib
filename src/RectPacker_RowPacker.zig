@@ -27,7 +27,7 @@ const build = @import("builtin");
 const Root = @import("./_root.zig");
 const Cast = Root.Cast;
 const MathX = Root.Math;
-const ListFull = Root.ListSlice.ListFullDefinition;
+const ListFull = Root.ListSlice.ListSlice;
 // const Pool = Root.Pool.Pool;
 const BitTrackedBlocksPoolModule = Root.Pool.BitTrackedBlocksModule;
 const BitBlockPool = Root.Pool.BitTrackedBlocksPool;
@@ -176,7 +176,7 @@ pub fn RowPacker(comptime DEF: PackerDef) type {
         pub const AABB = AABB2.define_aabb2_type(SIZE_TYPE);
         pub const Rect = Rect2.define_rect2_type(SIZE_TYPE);
         pub const Vec = Vec2.define_vec2_type(SIZE_TYPE);
-        const RowList = ListFull(ConstrainedRow, IDX, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, ALLOC_SOURCE);
+        const RowList = ListFull(.{ .ELEM = ConstrainedRow, .IDX = IDX, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = ALLOC_SOURCE });
         const CAN_RELEASE = RELEASE_MODE == .CLAIM_AND_RELEASE;
         const Lock = LOCK_KIND.lock_type(LOCK_ASSERT);
         const LOCK_INIT = LOCK_KIND.init_lock(LOCK_ASSERT);

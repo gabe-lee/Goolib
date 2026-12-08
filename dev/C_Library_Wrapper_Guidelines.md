@@ -1,0 +1,51 @@
+# C-to-Zig wrapper library bindings guidelines
+1. For any of the below rules that are blatantly harmful to the C API, ignore that rule but add a comment with the //VERIFY(rule #.#) prefix nearby describing why the rule could not be followed.
+2. For any of the below rules that require specific knowledge of the actual C library documentation to actually make an informed decision, look for that documentation either directly in the vendored/cached repository, or online. If the source cannot be found or a definite determination cannot be made either way, leave the wrapping code as close to the C version as possible and leave a comment nearby with the //VERIFY(rule #.#) prefix describing the decision that could not be made.
+3. The true `translate_c` zig header should be publicly available at `pub const C = @import(<c_translated_module_name>);`
+    1. The library's license should be included directly above the `pub const C` import in a doc-comment
+4. Public concrete types in the translated Zig-to-C header file should have exactly-equal `extern struct` counterparts created in the wrapper file.
+    1. Each field should take up the same size and be at the same offset, though the field names may change.
+    2. The field types may ALSO change under specific circumstances:
+        1. The type has an analogous type in this Zig library with the same purpose and semantics.
+        2. The type can be replaced by a single-field extern struct wrapper, or by a non-exhaustive enum with an explicit backing integer, such that it has semantic meaning, methods, identical size/alignment, and an identical bit pattern.
+        3. The bitwise representations of the two types are exactly equal.
+        4. Passing the type across the ABI by value does not violate the C ABI. Passing as a pointer should always work assuming the other rules are followed.
+    3. Function pointer/callback types must preserve the C parameter and return ABI exactly. Wrapper structs may be used only when verified for the target ABI; otherwise callbacks use the raw C scalar type and convert inside the callback body manually, if desired.
+    4. Always explicitly convert from the Zig wrapper struct to the C-translated struct before calling the C implementation, and cast results back to the Zig version.
+        1. The c-conversion prototype utilities in Cast.zig can be used for this.
+        2. If there is an outlier case where the Zig wrapper struct is not trivially convertable to the C struct, write a manual conversion function for it. If it is passed by pointer, flag the code with a comment with the //FIXME //VERIFY(rule #.#) prefix and reason it cannot convert, because passing by pointer will almost certainly corrupt the data
+5. Opaque types in the translated Zig-to-C header file should have `opaque` counterparts in the wrapper file.
+6. C constants that are analagous to enums should use Zig enums instead. If it cannot be determined whether undocumented bit patterns are possible for the value, make the enum non-exhaustive.
+7. C constants that are analagous to bitflags should use the `Flags.zig` -> `SimpleFlags(INT, ENUM)` type and create a non-exhaustive enum type for named constants that is passed into the `SimpleFlags` definition.
+8. For both enums and flags also consider the folloing:
+    1. The backing integer type should be chosen based on the actual usage in function parameters or struct fields, giving struct fields more importance.
+    2. If the same constants are used as fields in two different structs with two different expected integer types, make a separate enum type for each with identical tag names, and conversion funcs between the two.
+    3. If there is a discrepancy between the integer type in a struct and the type passed to a function, but they are clearly the same semantic value, use integer casts to convert from the struct type to the parameter type
+9. C constants that are not truly enums or flags should be moved into the struct namespace that is most closely related to where they are used, or a new separate static struct should be used to namespace them. Constants that remain at the module scope should be only those that are truly important to keep at that level.
+10. All functions that effectively act on a primary object should be put INTO that struct/enum/union namespace as a method where it makes as much sense as possible. Also include conversion functions (`from_x`, `to_x`) as methods
+11. Convert as many [*c]Object pointers into `?*Object`, `*Object`, `?[*]Object`, `[*]Object`, `[]Object`, or `?[]Object` pointers as possible with the following rules/guidelines:
+    1. If possible, look up the C documentation to discover the stated expectations about the pointer paramters
+    2. If the pointer is the primary object being acted upon and it makes no sense to let it be nullable, make it non-null.
+        1. If the function acts on more than one object as a 'primary' object, you may choose to include a distinct version in each structure's namespace with an adjusted parameter order to make it a 'method' of both objects, accepting the other object as an extra input.
+    3. Function inputs that could possibly be null for optional inputs/values, let them remain nullable.
+    4. Only convert to a zero-sentinel pointer `[*:0]u8` when the documentation guarantees NUL termination, or when the type is conventionally a C string and no length parameter is present.
+    5. When a C function takes a contiguous, non-optional pointer plus a length, prefer a Zig slice. Keep pointer + length for strided arrays, optional buffers, in/out arrays, or buffers where null has special meaning.
+12. Remove as much library prefixing from function names, type names, and constant names as possible. Use Zig's builtin struct namespacing to group methods and types where they are most logical. if you cannot determine the meaning of a common name prefix, leave it but add a comment with the //VERIFY(rule #.#) prefix somewhere nearby describing the inablility to remove the prefix.
+13. Types should always have Pascal Case naming, while methods, fields, and function parameters should all have snake case.
+14. Integer types that act as objects (for example `pub const Tag = u32` or `pub const Color = u32`) should use a wrapper `extern struct` with a single field that matches the integer type to more clearly indicate their intended usage, and to act as containers for methods that can act on those integer types.
+15. Common data types that have a direct counterpart in this library with the exact same memory layout (such as Vec2, Vec3, Color) should use this library's version (or a specific concrete version of the generic type in this library) and cast between the two.
+    1. Uncommon functionality that would normally be attatched to the C version can be instead put in a static container, such as `pub const ColorUtils = struct {...}`
+16. Integer types that act as booleans (for example `pub const Bool = u32`) should use the `BoolInt(TYPE)` type as a stand-in replacement found in CommonTypes.zig
+    1. Function paramters and return values should use the zig `bool` where possible and convert to/from the `BoolInt` type
+    2. struct fields should remain the `BoolInt` type
+17. For Pointer/Concrete conversion between C and Zig types, use the utilities in Cast.zig or Pointer.Zig as much as possible.
+18. Functions that are obviously static and not methods should be located in a struct namespace as close to where they are expected to be called as possible, or within their own stand-alone static struct group with other functions of a similar nature or usage
+    1. Static constructors (functions that return a single value that is either the exact type of a wrapper struct, or can be trivially converted to the analagous wrapper struct) should especially be considered as good candidates to place within that struct's namespace, as Zig has special ergonomic  syntax sugar for constructors located within a struct namespace.
+    2. Module-level static functions should usually be reserved for initialization or meta-data access on the library as a whole.
+19. Type names, function names, and field names should prefer more descriptive identifiers over shorthand identifiers.
+    1. Function names should accurately describe what action is going to occur. Usually this either is a command-statement ("change this value" or "get the state of this value") or a query statement ("is this value in this state"). If a function has a non-obvious or unconventional return value, try to describe the return value in the identifier (instead of just "delete items that match x" with a u32 return, maybe call it "delete items that match x get delete count")
+    2. Identifiers should avoid abbreviation unless the abbreviation is extremely common and well understood in programming ("Vec2" is fine, "V2" could be anything, "Vector2" is not necessary to be that verbose but its fine. "BoundingBox" is more descriptive than "BBox". "var p0: Vec2" and "var p1: Vec2" are borderline, but "var start_point: Vec2" and "var end_point: Vec2" tell you more.)
+    3. Identifiers should give the clearest picture possible for what the value represents or is used for. Some effort should be made to not create extremely long identifiers, but more info is easier to read.
+20. Memory regions given to the user by the C library should clearly define whether the user owns that memory, the C library code owns that memory, whether the user has to manually free it or whether the library handles it automatically.
+    1. The safest way would be to pass the memory back in a wrapper struct that communicates the 'allocated' nature of the memory that includes a "free" method for memory that the user needs to free or return to the C library in some way (whatever way is correct for that library, for that memory region type).
+    2. If the memory is static or is somehow automatically handled by the C library, it is fine to pass back a bare memory region, or as an alternative, a wrapper struct with no free method that communicates that the region does not need any special handling.

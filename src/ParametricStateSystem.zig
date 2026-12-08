@@ -414,11 +414,11 @@ pub fn ParametricStateSystem(
         const PackagePool = BitTrackedPool(.{ .ELEM = UpdatePackage, .IDX = u32, .LOCK_MODE = .NO_LOCKS, .SLOTS_PER_BLOCK = 64 });
         const DepPool = BitTrackedPool(.{ .ELEM = DependantNode, .IDX = u32, .LOCK_MODE = .NO_LOCKS, .SLOTS_PER_BLOCK = 64 });
 
-        const ListAlloc = Root.ListSlice.ListFullDefinition;
-        const MetaList = ListAlloc(ParamMeta, IndexType, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
-        const QueueList = ListAlloc(UpdateQueueItem, u32, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
-        const DeleteList = ListAlloc(ParamRef, u32, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
-        const FuncList = ListAlloc(FunctionDependants, u32, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
+        const ListAlloc = Root.ListSlice.ListSlice;
+        const MetaList = ListAlloc(.{ .ELEM = ParamMeta, .IDX = IndexType, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
+        const QueueList = ListAlloc(.{ .ELEM = UpdateQueueItem, .IDX = u32, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
+        const DeleteList = ListAlloc(.{ .ELEM = ParamRef, .IDX = u32, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
+        const FuncList = ListAlloc(.{ .ELEM = FunctionDependants, .IDX = u32, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
 
         pub var initialized: bool = false;
         var system_allocator: Allocator = DummyAllocator.allocator_panic_free_noop;

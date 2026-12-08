@@ -120,7 +120,7 @@ const Utils = Root.Utils;
 const Allocator = std.mem.Allocator;
 const DummyAllocator = Root.Allocator.Dummy;
 const List = Root.ListSlice.ListAllocated;
-const ListFull = Root.ListSlice.ListFullDefinition;
+const ListFull = Root.ListSlice.ListSlice;
 const ListSlice = Root.ListSlice;
 const Vec2 = Root.Vec2;
 const AABB2 = Root.AABB2;
@@ -999,7 +999,7 @@ pub const TrueTypeFont = struct {
         text_utf8: []const u8,
         scale: f32,
         comptime ALLOC_SOURCE: AllocSource,
-        list: *ListFull(ShapedGlyph, u32, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, ALLOC_SOURCE),
+        list: *ListFull(.{ .ELEM = ShapedGlyph, .IDX = u32, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = ALLOC_SOURCE }),
         allocator: ALLOC_SOURCE.PARAM_TYPE(),
     ) !void {
         const valid, const count = Utils.UTF8.utf8_validate_slice_and_count_codepoints(text_utf8, .cannot_encode_surrogate_half);
