@@ -33,7 +33,7 @@ const BitTrackedBlocksPoolModule = Root.Pool.BitTrackedBlocksModule;
 const BitBlockPool = Root.Pool.BitTrackedBlocksPool;
 const AABB2 = Root.AABB2;
 const Rect2 = Root.Rect2;
-const Vec2 = Root.Vec2;
+const Vec2Module = Root.Vec2;
 const Allocator = std.mem.Allocator;
 const DummyAlloc = Root.Allocator.Dummy;
 const Assert = Root.Assert;
@@ -175,7 +175,7 @@ pub fn RowPacker(comptime DEF: PackerDef) type {
         pub const Userdata = DEF.USERDATA_TYPE;
         pub const AABB = AABB2.define_aabb2_type(SIZE_TYPE);
         pub const Rect = Rect2.Rect2(SIZE_TYPE);
-        pub const Vec = Vec2.Vec2(SIZE_TYPE);
+        pub const Vec = Vec2Module.Vec2(SIZE_TYPE);
         const RowList = ListFull(.{ .ELEM = ConstrainedRow, .IDX = IDX, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = ALLOC_SOURCE });
         const CAN_RELEASE = RELEASE_MODE == .CLAIM_AND_RELEASE;
         const Lock = LOCK_KIND.lock_type(LOCK_ASSERT);

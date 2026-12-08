@@ -32,7 +32,7 @@ const DummyAllocator = Root.Allocator.Dummy;
 const Flags = Root.Flags;
 const ListModule = Root.ListSlice;
 const List = ListModule.ListAllocated;
-const Vec2 = Root.Vec2;
+const Vec2Module = Root.Vec2;
 const AABB2 = Root.AABB2;
 const MathX = Root.Math;
 
@@ -51,8 +51,8 @@ pub fn LinearBezier(comptime T: type) type {
     return struct {
         const Self = @This();
 
-        const Point = Vec2.Vec2(T);
-        const PointF = Vec2.Vec2(Point.F);
+        const Point = Vec2Module.Vec2(T);
+        const PointF = Vec2Module.Vec2(Point.F);
         const Vector = Point;
         const VectorF = PointF;
         const AABB = AABB2.define_aabb2_type(T);
@@ -198,8 +198,8 @@ pub fn QuadraticBezier(comptime T: type) type {
     return struct {
         const Self = @This();
 
-        const Point = Vec2.Vec2(T);
-        const PointF = Vec2.Vec2(Point.F);
+        const Point = Vec2Module.Vec2(T);
+        const PointF = Vec2Module.Vec2(Point.F);
         const Vector = Point;
         const VectorF = PointF;
         const AABB = AABB2.define_aabb2_type(T);
@@ -557,8 +557,8 @@ pub fn CubicBezier(comptime T: type) type {
     return struct {
         const Self = @This();
 
-        const Point = Vec2.Vec2(T);
-        const PointF = Vec2.Vec2(Point.F);
+        const Point = Vec2Module.Vec2(T);
+        const PointF = Vec2Module.Vec2(Point.F);
         const Vector = Point;
         const VectorF = PointF;
         const AABB = AABB2.define_aabb2_type(T);

@@ -26,8 +26,8 @@ const testing = std.testing;
 
 const Root = @import("./_root.zig");
 const Math = Root.Math;
-const Vec2 = Root.Vec2;
-const V = Vec2.Vec2(f32);
+const Vec2Module = Root.Vec2;
+const V = Vec2Module.Vec2(f32);
 
 fn expectVecApprox(actual: V, expected: V, epsilon: f32) !void {
     try testing.expectApproxEqAbs(expected.x, actual.x, epsilon);

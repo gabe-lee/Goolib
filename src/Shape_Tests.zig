@@ -34,7 +34,7 @@ const Flags = Root.Flags;
 const List = Root.ListSlice.ListAllocated;
 const Slice = Root.ListSlice.SliceMutable;
 const SliceConst = Root.ListSlice.SliceImmutable;
-const Vec2 = Root.Vec2;
+const Vec2Module = Root.Vec2;
 const Mat3x3 = Root.Matrix.Mat3x3;
 const AABB2 = Root.AABB2;
 const MathX = Root.Math;
@@ -60,16 +60,16 @@ const Contour = ShapeModule.Contour;
 const Shape = ShapeModule.Shape;
 const ScanlineRasterizer = ShapeModule.ScanlineRasterizer;
 const CellAccumulatorRasterizer = ShapeModule.ASCA_Rasterizer;
-const Vec = Vec2.Vec2(f32);
+const Vec = Vec2Module.Vec2(f32);
 
 const DEBUG_VAL = Root.Utils.DebugPrint.debug_val;
 
-pub const TEST_TRI_OUTER = [3]Vec2.Vec2(f32){
+pub const TEST_TRI_OUTER = [3]Vec2Module.Vec2(f32){
     Vec.new(2, 2),
     Vec.new(27, 52),
     Vec.new(52, 2),
 };
-pub const TEST_TRI_INNER = [3]Vec2.Vec2(f32){
+pub const TEST_TRI_INNER = [3]Vec2Module.Vec2(f32){
     Vec.new(10, 6),
     Vec.new(27, 42),
     Vec.new(44, 6),

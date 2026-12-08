@@ -36,7 +36,7 @@ const Flags = Root.Flags;
 const ListAllocated = Root.ListSlice.ListAllocated;
 const Color_ = Root.Color;
 const MathX = Root.Math;
-const Vec2 = Root.Vec2;
+const Vec2Module = Root.Vec2;
 
 const assert_with_reason = Assert.assert_with_reason;
 const assert_allocation_failure = Assert.assert_allocation_failure;
@@ -185,7 +185,7 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
         pub const CellPtrMany = CellList.ElemPtrMany;
         pub const CellPtrManyConst = CellList.ElemPtrManyConst;
         pub const Idx = DEFINITION.LIST_DEF.IDX;
-        pub const IVec = Vec2.Vec2(Idx);
+        pub const IVec = Vec2Module.Vec2(Idx);
         pub const CELL_BYTE_SIZE = @sizeOf(Cell);
         pub const ROW_COLUMN_ORDER = DEFINITION.ROW_COLUMN_ORDER;
         pub const X_ORDER = DEFINITION.X_ORDER;
@@ -828,7 +828,7 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
             PROVIDER_FUNC_FROM_GRID,
         };
 
-        const Vec = Vec2.Vec2(Idx);
+        const Vec = Vec2Module.Vec2(Idx);
 
         pub const RegionSource = union(SourceKind) {
             EXISTING: struct {

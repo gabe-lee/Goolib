@@ -49,7 +49,7 @@ const Cast = Root.Cast;
 const Flags = Root.Flags.Flags;
 const Utils = Root.Utils;
 const Assert = Root.Assert;
-const Vec2 = Root.Vec2;
+const Vec2Module = Root.Vec2;
 const Vec3 = Root.Vec3;
 const Vec4 = Root.Vec4;
 const Matrix = Root.Matrix;
@@ -72,7 +72,7 @@ const assert_comptime_write_failure = Assert.assert_comptime_write_failure;
 const num_cast = Cast.num_cast;
 const bitcast = Cast.bitcast;
 
-const Vec2 = Vec2.Vec2;
+const Vec2 = Vec2Module.Vec2;
 const define_vec3_type = Vec3.define_vec3_type;
 const define_vec4_type = Vec4.define_vec4_type;
 const define_matx_type = Matrix.define_rectangular_RxC_matrix_type;

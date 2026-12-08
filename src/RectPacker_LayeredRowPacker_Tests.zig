@@ -25,7 +25,7 @@ const std = @import("std");
 
 const Root = @import("./_root.zig");
 const RectPacker = Root.RectPacker;
-const Vec2 = Root.Vec2;
+const Vec2Module = Root.Vec2;
 const Rect2 = Root.Rect2;
 
 const PackerU32 = RectPacker.LayeredRowPacker(.{
@@ -53,7 +53,7 @@ const PackerMixedIdx = RectPacker.LayeredRowPacker(.{
     .ALLOC_SOURCE = .CACHED_ALLOCATOR_INTERFACE,
 });
 
-const VecU = Vec2.define_vec2_type(u32);
+const VecU = Vec2Module.Vec2(u32);
 const RectU = Rect2.Rect2(u32);
 
 fn expectRectU(actual: RectU, expected: RectU) !void {

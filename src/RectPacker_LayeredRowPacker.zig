@@ -32,7 +32,7 @@ const BitTrackedBlocksPoolModule = Root.Pool.BitTrackedBlocksModule;
 const BitBlockPool = Root.Pool.BitTrackedBlocksPool;
 const AABB2 = Root.AABB2;
 const Rect2 = Root.Rect2;
-const Vec2 = Root.Vec2;
+const Vec2Module = Root.Vec2;
 const Assert = Root.Assert;
 const HashMapModule = Root.HashMap.SwissTableHashMapModule;
 const HashMap = HashMapModule.SwissHashMap;
@@ -205,7 +205,7 @@ pub fn LayeredRowPacker(comptime DEF: PackerDef) type {
 
         pub const AABB = AABB2.define_aabb2_type(SIZE_TYPE);
         pub const Rect = Rect2.Rect2(SIZE_TYPE);
-        pub const Vec = Vec2.Vec2(SIZE_TYPE);
+        pub const Vec = Vec2Module.Vec2(SIZE_TYPE);
 
         const CAN_RELEASE = RELEASE_MODE == .CLAIM_AND_RELEASE;
         const Lock = LOCK_KIND.lock_type(LOCK_ASSERT);

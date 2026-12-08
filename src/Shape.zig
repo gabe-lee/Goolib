@@ -38,7 +38,7 @@ const Flags = Root.Flags;
 const List = Root.ListSlice.ListAllocated;
 const Slice = Root.ListSlice.SliceMutable;
 const SliceConst = Root.ListSlice.SliceImmutable;
-const Vec2 = Root.Vec2;
+const Vec2Module = Root.Vec2;
 const Mat3x3 = Root.Matrix.Mat3x3;
 const AABB2 = Root.AABB2;
 const MathX = Root.Math;
@@ -90,8 +90,8 @@ pub fn Point(comptime T: type) type {
     return struct {
         const Self = @This();
         const Matrix = Root.Matrix.Mat3x3(T);
-        const Vector = Vec2.Vec2(T);
-        const VectorF = Vec2.Vec2(Vector.F);
+        const Vector = Vec2Module.Vec2(T);
+        const VectorF = Vec2Module.Vec2(Vector.F);
         const AABB = AABB2.define_aabb2_type(T);
 
         p: [1]Vector,
@@ -240,8 +240,8 @@ pub fn Line(comptime T: type) type {
     return struct {
         const Self = @This();
         const Matrix = Root.Matrix.Mat3x3(T);
-        const Vector = Vec2.Vec2(T);
-        const VectorF = Vec2.Vec2(Vector.F);
+        const Vector = Vec2Module.Vec2(T);
+        const VectorF = Vec2Module.Vec2(Vector.F);
         const AABB = AABB2.define_aabb2_type(T);
 
         p: [2]Vector,
@@ -429,8 +429,8 @@ pub fn QuadraticBezier(comptime T: type) type {
     return struct {
         const Self = @This();
         const Matrix = Root.Matrix.Mat3x3(T);
-        const Vector = Vec2.Vec2(T);
-        const VectorF = Vec2.Vec2(Vector.F);
+        const Vector = Vec2Module.Vec2(T);
+        const VectorF = Vec2Module.Vec2(Vector.F);
         const AABB = AABB2.define_aabb2_type(T);
 
         p: [3]Vector,
@@ -837,8 +837,8 @@ pub fn CubicBezier(comptime T: type) type {
     return struct {
         const Self = @This();
         const Matrix = Root.Matrix.Mat3x3(T);
-        const Vector = Vec2.Vec2(T);
-        const VectorF = Vec2.Vec2(Vector.F);
+        const Vector = Vec2Module.Vec2(T);
+        const VectorF = Vec2Module.Vec2(Vector.F);
         const AABB = AABB2.define_aabb2_type(T);
 
         p: [4]Vector,
@@ -1243,8 +1243,8 @@ pub fn EdgeWithUserdata(comptime T: type, comptime USERDATA: type, comptime USER
     return struct {
         const Self = @This();
         const Matrix = Root.Matrix.Mat3x3(T);
-        const Vector = Vec2.Vec2(T);
-        const VectorF = Vec2.Vec2(Vector.F);
+        const Vector = Vec2Module.Vec2(T);
+        const VectorF = Vec2Module.Vec2(Vector.F);
         const AABB = AABB2.define_aabb2_type(T);
         const EDGE = Edge(T);
 
@@ -1394,8 +1394,8 @@ pub fn Edge(comptime T: type) type {
     return union(EdgeKind) {
         const Self = @This();
         const Matrix = Root.Matrix.Mat3x3(T);
-        const Vector = Vec2.Vec2(T);
-        const VectorF = Vec2.Vec2(Vector.F);
+        const Vector = Vec2Module.Vec2(T);
+        const VectorF = Vec2Module.Vec2(Vector.F);
         const AABB = AABB2.define_aabb2_type(T);
 
         POINT: Point(T),
@@ -1859,8 +1859,8 @@ pub fn Contour(comptime T: type, comptime EDGE_USERDATA: type, comptime EDGE_USE
     return struct {
         const Self = @This();
         const Matrix = Root.Matrix.Mat3x3(T);
-        const Vector = Vec2.Vec2(T);
-        const VectorF = Vec2.Vec2(Vector.F);
+        const Vector = Vec2Module.Vec2(T);
+        const VectorF = Vec2Module.Vec2(Vector.F);
         const AABB = AABB2.define_aabb2_type(T);
         const EDGE = EdgeWithUserdata(T, EDGE_USERDATA, EDGE_USERDATA_DEFAULT_VALUE);
 
@@ -2070,8 +2070,8 @@ pub fn Shape(comptime T: type, comptime EDGE_USERDATA: type, comptime EDGE_USERD
     return struct {
         const Self = @This();
         const Matrix = Root.Matrix.Mat3x3(T);
-        const Vector = Vec2.Vec2(T);
-        const VectorF = Vec2.Vec2(Vector.F);
+        const Vector = Vec2Module.Vec2(T);
+        const VectorF = Vec2Module.Vec2(Vector.F);
         const AABB = AABB2.define_aabb2_type(T);
         const EDGE = EdgeWithUserdata(T, EDGE_USERDATA, EDGE_USERDATA_DEFAULT_VALUE);
         const CONTOUR = Contour(T, EDGE_USERDATA, EDGE_USERDATA_DEFAULT_VALUE);
@@ -2572,7 +2572,7 @@ pub fn TrueAndMultiDistanceAndMedian(comptime T: type) type {
 pub fn TrueDistanceEdgeCache(comptime T: type) type {
     return struct {
         const Self = @This();
-        const Vector = Vec2.Vec2(T);
+        const Vector = Vec2Module.Vec2(T);
 
         point: Vector,
         abs_distance: T,
@@ -2589,8 +2589,8 @@ pub fn TrueDistanceEdgeCache(comptime T: type) type {
 pub fn TrueDistanceSelector(comptime T: type, comptime CONST: EdgeSelectorContants) type {
     return struct {
         const Self = @This();
-        const Vector = Vec2.Vec2(T);
-        const VectorF = Vec2.Vec2(Vector.F);
+        const Vector = Vec2Module.Vec2(T);
+        const VectorF = Vec2Module.Vec2(Vector.F);
         const AABB = AABB2.define_aabb2_type(T);
 
         pub const Distance = TrueDistance(T);
@@ -2644,7 +2644,7 @@ pub fn TrueDistanceSelector(comptime T: type, comptime CONST: EdgeSelectorContan
 
 pub fn PerpendicularDistanceEdgeCache(comptime T: type) type {
     return struct {
-        const Vector = Vec2.Vec2(T);
+        const Vector = Vec2Module.Vec2(T);
 
         point: Vector = .{},
         abs_distance: T = 0,
@@ -2658,8 +2658,8 @@ pub fn PerpendicularDistanceEdgeCache(comptime T: type) type {
 pub fn PerpendicularDistanceSelectorBase(comptime T: type, comptime CONST: EdgeSelectorContants) type {
     return struct {
         const Self = @This();
-        const Vector = Vec2.Vec2(T);
-        const VectorF = Vec2.Vec2(Vector.F);
+        const Vector = Vec2Module.Vec2(T);
+        const VectorF = Vec2Module.Vec2(Vector.F);
         const AABB = AABB2.define_aabb2_type(T);
 
         pub const Distance = TrueDistance(T);
@@ -2756,8 +2756,8 @@ pub fn PerpendicularDistanceSelectorBase(comptime T: type, comptime CONST: EdgeS
 pub fn PerpendicularDistanceSelector(comptime T: type, comptime CONST: EdgeSelectorContants) type {
     return struct {
         const Self = @This();
-        const Vector = Vec2.Vec2(T);
-        const VectorF = Vec2.Vec2(Vector.F);
+        const Vector = Vec2Module.Vec2(T);
+        const VectorF = Vec2Module.Vec2(Vector.F);
         const AABB = AABB2.define_aabb2_type(T);
 
         pub const Distance = TrueDistance(T);
@@ -2908,8 +2908,8 @@ pub const EdgeColor = enum(u8) {
 pub fn MultiDistanceSelector(comptime T: type, comptime CONST: EdgeSelectorContants) type {
     return struct {
         const Self = @This();
-        const Vector = Vec2.Vec2(T);
-        const VectorF = Vec2.Vec2(Vector.F);
+        const Vector = Vec2Module.Vec2(T);
+        const VectorF = Vec2Module.Vec2(Vector.F);
         const AABB = AABB2.define_aabb2_type(T);
 
         pub const Distance = MultiDistance(T);
@@ -3032,8 +3032,8 @@ pub fn MultiDistanceSelector(comptime T: type, comptime CONST: EdgeSelectorConta
 pub fn TrueAndMultiDistanceSelector(comptime T: type, comptime CONST: EdgeSelectorContants) type {
     return struct {
         const Self = @This();
-        const Vector = Vec2.Vec2(T);
-        const VectorF = Vec2.Vec2(Vector.F);
+        const Vector = Vec2Module.Vec2(T);
+        const VectorF = Vec2Module.Vec2(Vector.F);
         const AABB = AABB2.define_aabb2_type(T);
 
         pub const Distance = TrueAndMultiDistance(T);
@@ -3171,7 +3171,7 @@ pub fn OverlappingShapeCombiner(comptime T: type, comptime DISTANCE_MODE: Distan
     return struct {
         const Self = @This();
 
-        const Vector = Vec2.Vec2(T);
+        const Vector = Vec2Module.Vec2(T);
         pub const EdgeSelector = DISTANCE_MODE.get_edge_selector_type(T, EDGE_SELECTOR_CONSTS);
         pub const EdgeCache = EdgeSelector.EdgeCache;
         pub const Distance = DISTANCE_MODE.get_distance_type(T);
@@ -3378,7 +3378,7 @@ pub const TransformModeNoAlter = enum(u8) {
 };
 
 pub fn Transform(comptime T: type) type {
-    const VEC = Vec2.Vec2(T);
+    const VEC = Vec2Module.Vec2(T);
     const MAT = Root.Matrix.Mat3x3(T);
     return union(TransformMode) {
         const Self = @This();
@@ -3416,7 +3416,7 @@ pub fn Transform(comptime T: type) type {
 }
 
 pub fn TransformNoAlter(comptime T: type) type {
-    const VEC = Vec2.Vec2(T);
+    const VEC = Vec2Module.Vec2(T);
     const MAT = Root.Matrix.Mat3x3(T);
     return union(TransformModeNoAlter) {
         const Self = @This();
@@ -3446,7 +3446,7 @@ pub const ScanlineAntiAliasMode = enum(u8) {
 pub fn ScanlineRasterizer(comptime T: type, comptime EDGE_USERDATA: type, comptime EDGE_USERDATA_DEFAULT_VALUE: EDGE_USERDATA, comptime SLOPE_TYPE: type, comptime OUTPUT_DATA_GRID_DEF: DataGridModule.GridDefinition) type {
     return struct {
         const Self = @This();
-        const Vector = Vec2.Vec2(T);
+        const Vector = Vec2Module.Vec2(T);
         const ShapeType = Contour(T, EDGE_USERDATA, EDGE_USERDATA_DEFAULT_VALUE);
         const CompositeShapeType = Shape(T, EDGE_USERDATA, EDGE_USERDATA_DEFAULT_VALUE);
         const EdgeType = EdgeWithUserdata(T, EDGE_USERDATA, EDGE_USERDATA_DEFAULT_VALUE);

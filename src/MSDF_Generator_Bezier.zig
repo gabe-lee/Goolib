@@ -37,7 +37,7 @@ const DummyAllocator = Root.Allocator.Dummy;
 const Flags = Root.Flags;
 const ListModule = Root.ListSlice;
 const List = ListModule.ListAllocated;
-const Vec2 = Root.Vec2;
+const Vec2Module = Root.Vec2;
 const AABB2 = Root.AABB2;
 const MathX = Root.Math;
 const Bezier = Root.Bezier;
@@ -75,7 +75,7 @@ pub fn BezierMultiSignedDistanceFieldGenerator(comptime Float: type, comptime ES
         pub const ARTIFACT_T_EPSILON = 0.01;
         pub const DEFAULT_ANGLE_THRESHOLD_RADIANS = 3.0;
 
-        pub const Point = Vec2.Vec2(Float);
+        pub const Point = Vec2Module.Vec2(Float);
         pub const Vector = Point;
         pub const AABB = AABB2.define_aabb2_type(Float);
         pub const LinearBezier = Bezier.LinearBezier(Float);

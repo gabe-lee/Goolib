@@ -25,7 +25,7 @@ const std = @import("std");
 
 const Root = @import("./_root.zig");
 const RectPacker = Root.RectPacker;
-const Vec2 = Root.Vec2;
+const Vec2Module = Root.Vec2;
 const Rect2 = Root.Rect2;
 
 const PackerF32 = RectPacker.RowPacker(.{ .SIZE_TYPE = f32, .IDX = u16, .RELEASE_MODE = .CLAIM_ONLY, .ALLOC_SOURCE = .CACHED_ALLOCATOR_INTERFACE });
@@ -35,11 +35,11 @@ const PackerF32Release = RectPacker.RowPacker(.{ .SIZE_TYPE = f32, .IDX = u16, .
 const PackerU32Release = RectPacker.RowPacker(.{ .SIZE_TYPE = u32, .IDX = u8, .RELEASE_MODE = .CLAIM_AND_RELEASE, .ALLOC_SOURCE = .CACHED_ALLOCATOR_INTERFACE });
 const PackerF32RwLock = RectPacker.RowPacker(.{ .SIZE_TYPE = f32, .IDX = u16, .RELEASE_MODE = .CLAIM_AND_RELEASE, .ALLOC_SOURCE = .CACHED_ALLOCATOR_INTERFACE, .LOCK_KIND = .RW_SPIN_LOCK });
 
-const VecF = Vec2.define_vec2_type(f32);
+const VecF = Vec2Module.Vec2(f32);
 const RectF = Rect2.Rect2(f32);
-const VecU = Vec2.define_vec2_type(u32);
+const VecU = Vec2Module.Vec2(u32);
 const RectU = Rect2.Rect2(u32);
-const VecU8 = Vec2.define_vec2_type(u8);
+const VecU8 = Vec2Module.Vec2(u8);
 const RectU8 = Rect2.Rect2(u8);
 
 fn expectRectF(actual: RectF, expected: RectF) !void {

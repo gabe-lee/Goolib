@@ -25,7 +25,7 @@ const math = std.math;
 const Allocator = std.mem.Allocator;
 
 const Root = @import("./_root.zig");
-const Vec2 = Root.Vec2;
+const Vec2Module = Root.Vec2;
 const DataGridModule = Root.DataGrid;
 const GridDefinition = DataGridModule.GridDefinition;
 const GridDefinitionNoElem = DataGridModule.GridDefinitionNoElem;
@@ -58,8 +58,8 @@ pub fn CellAccumulatorRasterizer(comptime COMPUTE_GRID_DEF_NO_LIST: GridDefiniti
             .IDX = Idx,
             .OWNERSHIP = .OWNED_ALLOCATED,
         });
-        const Vector = Vec2.Vec2(Float);
-        const VectorI = Vec2.Vec2(Idx);
+        const Vector = Vec2Module.Vec2(Float);
+        const VectorI = Vec2Module.Vec2(Idx);
 
         pub const Cell = struct {
             cover: Float = 0,

@@ -36,7 +36,7 @@ const Type = std.lang.Type;
 const Root = @import("./_root.zig");
 const Assert = Root.Assert;
 const Types = Root.Types;
-const Vec2 = Root.Vec2;
+const Vec2Module = Root.Vec2;
 const Utils = Root.Utils;
 const assert_with_reason = Assert.assert_with_reason;
 const assert_unreachable = Assert.assert_unreachable;
@@ -692,7 +692,7 @@ pub const ScanlineSlopeMode = enum {
 
 pub fn ScanlineIntersectionPointType(comptime POINT_MODE: ScanlinePointMode, comptime AXIS_VALUE_TYPE: type) type {
     return switch (POINT_MODE) {
-        .point => Vec2.Vec2(AXIS_VALUE_TYPE),
+        .point => Vec2Module.Vec2(AXIS_VALUE_TYPE),
         .axis_only => AXIS_VALUE_TYPE,
     };
 }

@@ -30,7 +30,6 @@ const Type = std.lang.Type;
 const Root = @import("./_root.zig");
 const Assert = Root.Assert;
 const Types = Root.Types;
-const Vec2 = Root.Vec2;
 const Utils = Root.Utils;
 const assert_with_reason = Assert.assert_with_reason;
 const assert_unreachable = Assert.assert_unreachable;
