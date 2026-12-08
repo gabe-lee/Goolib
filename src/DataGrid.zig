@@ -21,6 +21,14 @@
 //    misrepresented as being the original software.
 // 3. This notice may not be removed or altered from any source distribution.
 const std = @import("std");
+const build = @import("builtin");
+
+comptime {
+    if (build.is_test) {
+        _ = @import("./DataGrid_Tests.zig");
+    }
+}
+
 const math = std.math;
 const Root = @import("./_root.zig");
 // const SliceAdapter = Root.IList_SliceAdapter;
@@ -97,14 +105,25 @@ pub const GridDefinitionNoElem = struct {
             .ROW_COLUMN_ORDER = self.ROW_COLUMN_ORDER,
             .X_ORDER = self.X_ORDER,
             .Y_ORDER = self.Y_ORDER,
+            .OWNERSHIP = self.OWNERSHIP,
         };
     }
-    pub fn with_ownership(comptime self: GridDefinitionNoElem, comptime OWNERSHIP: Root.ListSlice.Ownership) GridDefinitionNoElem {
+    pub fn with_ownership(comptime self: GridDefinitionNoElem, comptime OWNERSHIP: Ownership) GridDefinitionNoElem {
+        return GridDefinitionNoElem{
+            .LIST_DEF = self.LIST_DEF,
+            .ROW_COLUMN_ORDER = self.ROW_COLUMN_ORDER,
+            .X_ORDER = self.X_ORDER,
+            .Y_ORDER = self.Y_ORDER,
+            .OWNERSHIP = OWNERSHIP,
+        };
+    }
+    pub fn with_list_ownership(comptime self: GridDefinitionNoElem, comptime OWNERSHIP: Root.ListSlice.Ownership) GridDefinitionNoElem {
         return GridDefinitionNoElem{
             .LIST_DEF = self.LIST_DEF.with_ownership(OWNERSHIP),
             .ROW_COLUMN_ORDER = self.ROW_COLUMN_ORDER,
             .X_ORDER = self.X_ORDER,
             .Y_ORDER = self.Y_ORDER,
+            .OWNERSHIP = self.OWNERSHIP,
         };
     }
 };
@@ -125,6 +144,7 @@ pub const GridDefinitionNoList = struct {
             .ROW_COLUMN_ORDER = self.ROW_COLUMN_ORDER,
             .X_ORDER = self.X_ORDER,
             .Y_ORDER = self.Y_ORDER,
+            .OWNERSHIP = self.OWNERSHIP,
         };
     }
 };
@@ -335,11 +355,13 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
         }
         pub inline fn get_x_with_origin_and_span_width(self: Self, origin: Origin, x: Idx, width: Idx, width_direction: XOrder) Idx {
             const xx = self.get_x_with_origin(origin, x);
-            return if (width_direction == X_ORDER) xx else xx - width;
+            if (width == 0) return xx;
+            return if (width_direction == X_ORDER) xx else xx + 1 - width;
         }
         pub inline fn get_y_with_origin_and_span_height(self: Self, origin: Origin, y: Idx, height: Idx, height_direction: YOrder) Idx {
             const yy = self.get_y_with_origin(origin, y);
-            return if (height_direction == Y_ORDER) yy else yy - height;
+            if (height == 0) return yy;
+            return if (height_direction == Y_ORDER) yy else yy + 1 - height;
         }
 
         pub fn move_cell_ptr_many(self: Self, x_delta: isize, y_delta: isize, ptr: CellPtrMany) CellPtrMany {
@@ -485,8 +507,8 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
             return self.lerp_sub_cell_with_origin(origin, x, y, lerp_named_lerp_f32);
         }
         pub fn lerp_sub_cell(self: Self, x: f32, y: f32, lerp_fn: *const fn (cell_a: Cell, cell_b: Cell, percent: f32) Cell) Cell {
-            var xx = MathX.clamp_0_to_max(x, @as(f32, @floatFromInt(self.root_size.x)));
-            var yy = MathX.clamp_0_to_max(y, @as(f32, @floatFromInt(self.root_size.y)));
+            var xx = MathX.clamp_0_to_max(x, @as(f32, @floatFromInt(self.get_size().x)));
+            var yy = MathX.clamp_0_to_max(y, @as(f32, @floatFromInt(self.get_size().y)));
             xx -= 0.5;
             yy -= 0.5;
             const left_i: isize = @intFromFloat(@floor(xx));
@@ -495,17 +517,17 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
             const top_i: isize = bot_i + 1;
             const percent_left_to_right: f32 = xx - @as(f32, @floatFromInt(left_i));
             const percent_top_to_bottom: f32 = yy - @as(f32, @floatFromInt(bot_i));
-            const left: Idx = @intCast(MathX.clamp_0_to_max(left_i, self.root_size.x - 1));
-            const right: Idx = @intCast(MathX.clamp_0_to_max(right_i, self.root_size.x - 1));
-            const top: Idx = @intCast(MathX.clamp_0_to_max(top_i, self.root_size.y - 1));
-            const bot: Idx = @intCast(MathX.clamp_0_to_max(bot_i, self.root_size.y - 1));
+            const left: Idx = @intCast(MathX.clamp_0_to_max(left_i, self.get_size().x - 1));
+            const right: Idx = @intCast(MathX.clamp_0_to_max(right_i, self.get_size().x - 1));
+            const top: Idx = @intCast(MathX.clamp_0_to_max(top_i, self.get_size().y - 1));
+            const bot: Idx = @intCast(MathX.clamp_0_to_max(bot_i, self.get_size().y - 1));
             const subcell_top_lr = lerp_fn(self.get_cell(left, top), self.get_cell(right, top), percent_left_to_right);
             const subcell_bot_lr = lerp_fn(self.get_cell(left, bot), self.get_cell(right, bot), percent_left_to_right);
             return lerp_fn(subcell_top_lr, subcell_bot_lr, percent_top_to_bottom);
         }
         pub fn lerp_sub_cell_with_origin(self: Self, origin: Origin, x: f32, y: f32, lerp_fn: *const fn (cell_a: Cell, cell_b: Cell, percent: f32) Cell) Cell {
-            var xx = MathX.clamp_0_to_max(x, @as(f32, @floatFromInt(self.root_size.x)));
-            var yy = MathX.clamp_0_to_max(y, @as(f32, @floatFromInt(self.root_size.y)));
+            var xx = MathX.clamp_0_to_max(x, @as(f32, @floatFromInt(self.get_size().x)));
+            var yy = MathX.clamp_0_to_max(y, @as(f32, @floatFromInt(self.get_size().y)));
             xx -= 0.5;
             yy -= 0.5;
             const left_i: isize = @intFromFloat(@floor(xx));
@@ -514,10 +536,10 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
             const top_i: isize = bot_i + 1;
             const percent_left_to_right: f32 = xx - @as(f32, @floatFromInt(left_i));
             const percent_top_to_bottom: f32 = yy - @as(f32, @floatFromInt(bot_i));
-            const left: Idx = @intCast(MathX.clamp_0_to_max(left_i, self.root_size.x - 1));
-            const right: Idx = @intCast(MathX.clamp_0_to_max(right_i, self.root_size.x - 1));
-            const top: Idx = @intCast(MathX.clamp_0_to_max(top_i, self.root_size.y - 1));
-            const bot: Idx = @intCast(MathX.clamp_0_to_max(bot_i, self.root_size.y - 1));
+            const left: Idx = @intCast(MathX.clamp_0_to_max(left_i, self.get_size().x - 1));
+            const right: Idx = @intCast(MathX.clamp_0_to_max(right_i, self.get_size().x - 1));
+            const top: Idx = @intCast(MathX.clamp_0_to_max(top_i, self.get_size().y - 1));
+            const bot: Idx = @intCast(MathX.clamp_0_to_max(bot_i, self.get_size().y - 1));
             const subcell_top_lr = lerp_fn(self.get_cell_with_origin(origin, left, top), self.get_cell_with_origin(origin, right, top), percent_left_to_right);
             const subcell_bot_lr = lerp_fn(self.get_cell_with_origin(origin, left, bot), self.get_cell_with_origin(origin, right, bot), percent_left_to_right);
             return lerp_fn(subcell_top_lr, subcell_bot_lr, percent_top_to_bottom);
@@ -612,15 +634,15 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
             switch (ROW_COLUMN_ORDER) {
                 .ROW_MAJOR => {
                     for (min_y_copy_old..max_y_copy_old, min_y_copy_new..max_y_copy_new) |old_y, new_y| {
-                        const old_line = self.get_h_scanline(min_x_copy_old, old_y, min_width);
-                        const new_line = new_grid.get_h_scanline(min_x_copy_new, new_y, min_width);
+                        const old_line = self.get_h_scanline(min_x_copy_old, @intCast(old_y), min_width);
+                        const new_line = new_grid.get_h_scanline(min_x_copy_new, @intCast(new_y), min_width);
                         old_line.copy_entire_self_to_dest_start(new_line);
                     }
                 },
                 .COLUMN_MAJOR => {
                     for (min_x_copy_old..max_x_copy_old, min_x_copy_new..max_x_copy_new) |old_x, new_x| {
-                        const old_line = self.get_v_scanline(min_y_copy_old, old_x, min_height);
-                        const new_line = new_grid.get_v_scanline(min_y_copy_new, new_x, min_height);
+                        const old_line = self.get_v_scanline(@intCast(old_x), min_y_copy_old, min_height);
+                        const new_line = new_grid.get_v_scanline(@intCast(new_x), min_y_copy_new, min_height);
                         old_line.copy_entire_self_to_dest_start(new_line);
                     }
                 },
@@ -654,6 +676,7 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
         }
 
         fn fill_rect_internal(self: Self, x1: Idx, y1: Idx, x2: Idx, y2: Idx, width: Idx, height: Idx, fill_value: Cell) void {
+            if (width == 0 or height == 0) return;
             switch (ROW_COLUMN_ORDER) {
                 .ROW_MAJOR => {
                     if (y2 != y1) {
@@ -685,10 +708,11 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
         }
 
         pub fn fill_all(self: Self, fill_color: Cell) void {
-            self.fill_rect(0, 0, self.root_size.x, self.root_size.y, fill_color);
+            self.fill_rect(0, 0, self.get_width(), self.get_height(), fill_color);
         }
         pub fn fill_rect(self: Self, x: Idx, y: Idx, width: Idx, height: Idx, fill_val: Cell) void {
-            assert_with_reason(x + width <= self.root_size.x and y + height <= self.root_size.y, @src(), "bottom-right coordinate ({d}, {d}) is outside the DataGrid width/height ({d}, {d})", .{ x + width, y + height, self.root_size.x, self.root_size.y });
+            assert_with_reason(x + width <= self.get_size().x and y + height <= self.get_size().y, @src(), "bottom-right coordinate ({d}, {d}) is outside the DataGrid width/height ({d}, {d})", .{ x + width, y + height, self.get_size().x, self.get_size().y });
+            assert_with_reason(self.get_offset().x + x + width <= self.root_size.x and self.get_offset().y + y + height <= self.root_size.y, @src(), "bottom-right coordinate ({d}, {d}) is outside the root DataGrid width/height ({d}, {d})", .{ self.get_offset().x + x + width, self.get_offset().y + y + height, self.root_size.x, self.root_size.y });
             const x2 = x + width;
             const y2 = y + height;
             self.fill_rect_internal(x, y, x2, y2, width, height, fill_val);
@@ -696,15 +720,17 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
         pub fn fill_rect_with_origin(self: Self, origin: Origin, x: Idx, y: Idx, width: Idx, height: Idx, width_dir: XOrder, height_dir: YOrder, fill_val: Cell) void {
             const x1 = self.get_x_with_origin_and_span_width(origin, x, width, width_dir);
             const y1 = self.get_y_with_origin_and_span_height(origin, y, height, height_dir);
-            assert_with_reason(x1 + width <= self.root_size.x and y1 + height <= self.root_size.y, @src(), "max extent coordinate ({d}, {d}) is outside the DataGrid width/height ({d}, {d})", .{ x1 + width, y1 + height, self.root_size.x, self.root_size.y });
-            const x2 = x + width;
-            const y2 = y + height;
+            assert_with_reason(x1 + width <= self.get_size().x and y1 + height <= self.get_size().y, @src(), "max extent coordinate ({d}, {d}) is outside the DataGrid width/height ({d}, {d})", .{ x1 + width, y1 + height, self.get_size().x, self.get_size().y });
+            assert_with_reason(self.get_offset().x + x1 + width <= self.root_size.x and self.get_offset().y + y1 + height <= self.root_size.y, @src(), "max extent coordinate ({d}, {d}) is outside the root DataGrid width/height ({d}, {d})", .{ self.get_offset().x + x1 + width, self.get_offset().y + y1 + height, self.root_size.x, self.root_size.y });
+            const x2 = x1 + width;
+            const y2 = y1 + height;
             self.fill_rect_internal(x1, y1, x2, y2, width, height, fill_val);
         }
         pub fn fill_rect_xy(self: Self, x1: Idx, y1: Idx, x2: Idx, y2: Idx, fill_val: Cell) void {
             assert_with_reason(x1 <= x2, @src(), "x2 ({d}) is smaller than x1 ({d})", .{ x2, x1 });
             assert_with_reason(y1 <= y2, @src(), "y2 ({d}) is smaller than y1 ({d})", .{ y2, y1 });
-            assert_with_reason(x2 <= self.root_size.x and y2 <= self.root_size.y, @src(), "bottom-right coordinate ({d}, {d}) is outside the DataGrid width/height ({d}, {d})", .{ x2, y2, self.root_size.x, self.root_size.y });
+            assert_with_reason(x2 <= self.get_size().x and y2 <= self.get_size().y, @src(), "bottom-right coordinate ({d}, {d}) is outside the DataGrid width/height ({d}, {d})", .{ x2, y2, self.get_size().x, self.get_size().y });
+            assert_with_reason(self.get_offset().x + x2 <= self.root_size.x and self.get_offset().y + y2 <= self.root_size.y, @src(), "bottom-right coordinate ({d}, {d}) is outside the root DataGrid width/height ({d}, {d})", .{ self.get_offset().x + x2, self.get_offset().y + y2, self.root_size.x, self.root_size.y });
             const width = x2 - x1;
             const height = y2 - y1;
             self.fill_rect_internal(x1, y1, x2, y2, width, height, fill_val);
@@ -714,17 +740,96 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
             assert_with_reason(y1 <= y2, @src(), "y2 ({d}) is smaller than y1 ({d})", .{ y2, y1 });
             const width = x2 - x1;
             const height = y2 - y1;
-            const xx1 = self.get_x_with_origin(origin, x1);
-            const xx2 = self.get_x_with_origin(origin, x2);
-            const yy1 = self.get_y_with_origin(origin, y1);
-            const yy2 = self.get_y_with_origin(origin, y2);
-            assert_with_reason(xx2 <= self.root_size.x and yy2 <= self.root_size.y, @src(), "max extent coordinate ({d}, {d}) is outside the DataGrid width/height ({d}, {d})", .{ xx2, yy2, self.root_size.x, self.root_size.y });
+            if (width == 0 or height == 0) return;
+            const x_a = self.get_x_with_origin(origin, x1);
+            const x_b = self.get_x_with_origin(origin, x2 - 1);
+            const y_a = self.get_y_with_origin(origin, y1);
+            const y_b = self.get_y_with_origin(origin, y2 - 1);
+            const xx1 = @min(x_a, x_b);
+            const xx2 = @max(x_a, x_b) + 1;
+            const yy1 = @min(y_a, y_b);
+            const yy2 = @max(y_a, y_b) + 1;
+            assert_with_reason(xx2 <= self.get_size().x and yy2 <= self.get_size().y, @src(), "max extent coordinate ({d}, {d}) is outside the DataGrid width/height ({d}, {d})", .{ xx2, yy2, self.get_size().x, self.get_size().y });
+            assert_with_reason(self.get_offset().x + xx2 <= self.root_size.x and self.get_offset().y + yy2 <= self.root_size.y, @src(), "max extent coordinate ({d}, {d}) is outside the root DataGrid width/height ({d}, {d})", .{ self.get_offset().x + xx2, self.get_offset().y + yy2, self.root_size.x, self.root_size.y });
             self.fill_rect_internal(xx1, yy1, xx2, yy2, width, height, fill_val);
         }
 
-        fn copy_rect_to_internal(source: Self, x_src: Idx, y_src: Idx, width: Idx, height: Idx, dest: Self, x_dest: Idx, y_dest: Idx) void {
-            assert_with_reason(source.get_offset().x + x_src + width <= source.root_size.x and source.get_offset().y + y_src + height <= source.root_size.y, @src(), "bottom-right source coordinate ({d}, {d}) is outside the source DataGrid width/height ({d}, {d})", .{ source.get_offset().x + x_src + width, source.get_offset().y + y_src + height, source.root_size.x, source.root_size.y });
-            assert_with_reason(dest.get_offset().x + x_dest + width <= dest.root_size.x and dest.get_offset().y + y_dest + height <= dest.root_size.y, @src(), "bottom-right destination coordinate ({d}, {d}) is outside the destination DataGrid width/height ({d}, {d})", .{ dest.get_offset().x + x_dest + width, dest.get_offset().y + y_dest + height, dest.root_size.x, dest.root_size.y });
+        fn copy_rect_overlapping(source: Self, x_src: Idx, y_src: Idx, width: Idx, height: Idx, dest: Self, x_dest: Idx, y_dest: Idx) void {
+            const src_start = source.get_idx(x_src, y_src);
+            const dest_start = dest.get_idx(x_dest, y_dest);
+            const copy_backwards = dest_start > src_start;
+            switch (ROW_COLUMN_ORDER) {
+                .ROW_MAJOR => {
+                    if (copy_backwards) {
+                        var iy: Idx = height;
+                        while (iy > 0) {
+                            iy -= 1;
+                            var ix: Idx = width;
+                            while (ix > 0) {
+                                ix -= 1;
+                                dest.set_cell(x_dest + ix, y_dest + iy, source.get_cell(x_src + ix, y_src + iy));
+                            }
+                        }
+                    } else {
+                        var iy: Idx = 0;
+                        while (iy < height) : (iy += 1) {
+                            var ix: Idx = 0;
+                            while (ix < width) : (ix += 1) {
+                                dest.set_cell(x_dest + ix, y_dest + iy, source.get_cell(x_src + ix, y_src + iy));
+                            }
+                        }
+                    }
+                },
+                .COLUMN_MAJOR => {
+                    if (copy_backwards) {
+                        var ix: Idx = width;
+                        while (ix > 0) {
+                            ix -= 1;
+                            var iy: Idx = height;
+                            while (iy > 0) {
+                                iy -= 1;
+                                dest.set_cell(x_dest + ix, y_dest + iy, source.get_cell(x_src + ix, y_src + iy));
+                            }
+                        }
+                    } else {
+                        var ix: Idx = 0;
+                        while (ix < width) : (ix += 1) {
+                            var iy: Idx = 0;
+                            while (iy < height) : (iy += 1) {
+                                dest.set_cell(x_dest + ix, y_dest + iy, source.get_cell(x_src + ix, y_src + iy));
+                            }
+                        }
+                    }
+                },
+            }
+        }
+
+        fn copy_rect_to_internal(source: Self, x_src: Idx, y_src: Idx, width: Idx, height: Idx, dest: Self, x_dest: Idx, y_dest: Idx, possible_overlap: bool) void {
+            assert_with_reason(x_src + width <= source.get_size().x and y_src + height <= source.get_size().y, @src(), "bottom-right source coordinate ({d}, {d}) is outside the source DataGrid width/height ({d}, {d})", .{ x_src + width, y_src + height, source.get_size().x, source.get_size().y });
+            assert_with_reason(source.get_offset().x + x_src + width <= source.root_size.x and source.get_offset().y + y_src + height <= source.root_size.y, @src(), "bottom-right source coordinate ({d}, {d}) is outside the source root DataGrid width/height ({d}, {d})", .{ source.get_offset().x + x_src + width, source.get_offset().y + y_src + height, source.root_size.x, source.root_size.y });
+            assert_with_reason(x_dest + width <= dest.get_size().x and y_dest + height <= dest.get_size().y, @src(), "bottom-right destination coordinate ({d}, {d}) is outside the destination DataGrid width/height ({d}, {d})", .{ x_dest + width, y_dest + height, dest.get_size().x, dest.get_size().y });
+            assert_with_reason(dest.get_offset().x + x_dest + width <= dest.root_size.x and dest.get_offset().y + y_dest + height <= dest.root_size.y, @src(), "bottom-right destination coordinate ({d}, {d}) is outside the destination root DataGrid width/height ({d}, {d})", .{ dest.get_offset().x + x_dest + width, dest.get_offset().y + y_dest + height, dest.root_size.x, dest.root_size.y });
+            if (width == 0 or height == 0) return;
+            if (possible_overlap) {
+                if (DEFINITION.LIST_DEF.FIELD_LAYOUT == .PACKED_BITS) {
+                    copy_rect_overlapping(source, x_src, y_src, width, height, dest, x_dest, y_dest);
+                    return;
+                }
+                assert_with_reason(source.root_cell_count() > 0 and dest.root_cell_count() > 0, @src(), "cannot copy between empty DataGrids", .{});
+                const same_storage = source.cells.get_ptr(0) == dest.cells.get_ptr(0);
+                if (same_storage) {
+                    const src_x1 = source.get_offset().x + x_src;
+                    const src_y1 = source.get_offset().y + y_src;
+                    const dest_x1 = dest.get_offset().x + x_dest;
+                    const dest_y1 = dest.get_offset().y + y_dest;
+                    const overlaps = src_x1 < dest_x1 + width and dest_x1 < src_x1 + width and
+                        src_y1 < dest_y1 + height and dest_y1 < src_y1 + height;
+                    if (overlaps) {
+                        copy_rect_overlapping(source, x_src, y_src, width, height, dest, x_dest, y_dest);
+                        return;
+                    }
+                }
+            }
             const y_src_2 = y_src + height;
             const x_src_2 = x_src + width;
             const y_dest_2 = y_dest + height;
@@ -734,12 +839,12 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
                     if (y_src_2 != y_src) {
                         if (x_src == 0 and x_dest == 0 and width == source.root_size.x and width == dest.root_size.x) {
                             const from_block = source.get_h_scanline(x_src, y_src, source.root_size.x * (height));
-                            const to_block = source.get_h_scanline(x_dest, y_dest, dest.root_size.x * (height));
+                            const to_block = dest.get_h_scanline(x_dest, y_dest, dest.root_size.x * (height));
                             from_block.copy_entire_self_to_dest_start(to_block);
                         } else {
                             for (y_src..y_src_2, y_dest..y_dest_2) |y, yy| {
-                                const from_line = source.get_h_scanline(x_src, y, width);
-                                const to_line = source.get_h_scanline(x_dest, yy, width);
+                                const from_line = source.get_h_scanline(x_src, @intCast(y), width);
+                                const to_line = dest.get_h_scanline(x_dest, @intCast(yy), width);
                                 from_line.copy_entire_self_to_dest_start(to_line);
                             }
                         }
@@ -749,12 +854,12 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
                     if (x_src_2 != x_src) {
                         if (y_src == 0 and y_dest == 0 and height == source.root_size.y and height == dest.root_size.y) {
                             const from_block = source.get_v_scanline(x_src, y_src, source.root_size.y * (width));
-                            const to_block = source.get_v_scanline(x_dest, y_dest, dest.root_size.y * (width));
+                            const to_block = dest.get_v_scanline(x_dest, y_dest, dest.root_size.y * (width));
                             from_block.copy_entire_self_to_dest_start(to_block);
                         } else {
                             for (x_src..x_src_2, x_dest..x_dest_2) |x, xx| {
-                                const from_line = source.get_v_scanline(x, y_src, height);
-                                const to_line = source.get_v_scanline(xx, y_dest, height);
+                                const from_line = source.get_v_scanline(@intCast(x), y_src, height);
+                                const to_line = dest.get_v_scanline(@intCast(xx), y_dest, height);
                                 from_line.copy_entire_self_to_dest_start(to_line);
                             }
                         }
@@ -792,7 +897,7 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
             return GridRegion{
                 .cells = self.cells,
                 .root_size = self.root_size,
-                .offset = .new(x, y),
+                .offset = .new(self.get_offset().x + x, self.get_offset().y + y),
                 .size = .new(width, height),
             };
         }
@@ -817,8 +922,15 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
             const yy2 = @max(y1, y2);
             const width = xx2 - xx1;
             const height = yy2 - yy1;
-            const xxx1 = self.get_x_with_origin(origin, x1);
-            const yyy1 = self.get_y_with_origin(origin, y1);
+            if (width == 0 or height == 0) {
+                return self.get_region(self.get_x_with_origin(origin, xx1), self.get_y_with_origin(origin, yy1), width, height);
+            }
+            const x_a = self.get_x_with_origin(origin, xx1);
+            const x_b = self.get_x_with_origin(origin, xx2 - 1);
+            const y_a = self.get_y_with_origin(origin, yy1);
+            const y_b = self.get_y_with_origin(origin, yy2 - 1);
+            const xxx1 = @min(x_a, x_b);
+            const yyy1 = @min(y_a, y_b);
             return self.get_region(xxx1, yyy1, width, height);
         }
 
@@ -870,14 +982,14 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
                 };
             }
             pub fn obtain_region_with_padding(self: RegionSource, width: Idx, height: Idx, pad_x: Idx, pad_y: Idx) ?GridRegion {
-                var with_pad = self.obtain_grid(width + (2 * pad_x), height + (2 * pad_y)) orelse return null;
+                const with_pad = self.obtain_region(width + (2 * pad_x), height + (2 * pad_y)) orelse return null;
                 const without_pad = with_pad.get_region(pad_x, pad_y, width, height);
                 return without_pad;
             }
             pub fn obtain_region_block(self: RegionSource, width: Idx, height: Idx, comptime SUB_GRID_X_COUNT: Idx, comptime SUB_GRID_Y_COUNT: Idx) ?[SUB_GRID_X_COUNT][SUB_GRID_Y_COUNT]GridRegion {
                 const total_width = width * SUB_GRID_X_COUNT;
                 const total_height = height * SUB_GRID_Y_COUNT;
-                const total = self.obtain_grid(total_width, total_height) orelse return null;
+                const total = self.obtain_region(total_width, total_height) orelse return null;
                 var out: [SUB_GRID_X_COUNT][SUB_GRID_Y_COUNT]GridRegion = undefined;
                 var px: Idx = 0;
                 var py: Idx = 0;
@@ -897,14 +1009,14 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
                 const height_and_pad = height + (2 * pad_y);
                 const total_width = width_and_pad * SUB_GRID_X_COUNT;
                 const total_height = height_and_pad * SUB_GRID_Y_COUNT;
-                const total = self.obtain_grid(total_width, total_height) orelse return null;
+                const total = self.obtain_region(total_width, total_height) orelse return null;
                 var out: [SUB_GRID_X_COUNT][SUB_GRID_Y_COUNT]GridRegion = undefined;
                 var px: Idx = 0;
                 var py: Idx = 0;
                 for (0..SUB_GRID_Y_COUNT) |gy| {
                     px = 0;
                     for (0..SUB_GRID_X_COUNT) |gx| {
-                        const dg_adjusted = total.data_grid.get_region(px + pad_x, py + pad_y, width, height);
+                        const dg_adjusted = total.get_region(px + pad_x, py + pad_y, width, height);
                         out[gx][gy] = dg_adjusted;
                         px += width_and_pad;
                     }
