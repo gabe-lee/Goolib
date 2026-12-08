@@ -367,7 +367,7 @@ pub fn DefineLayoutManager(comptime T_DIMENSION: type, comptime T_DIMENSION_SMAL
     return struct {
         pub const LayoutManager = @This();
         pub const AABB = Root.AABB2.define_aabb2_type(T_DIMENSION);
-        pub const Pos = Root.Vec2.define_vec2_type(T_DIMENSION);
+        pub const Pos = Root.Vec2.Vec2(T_DIMENSION);
         pub const Size = Pos;
         const IDX = T_IDX;
         const T = T_DIMENSION;

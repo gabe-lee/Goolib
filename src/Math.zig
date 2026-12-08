@@ -692,7 +692,7 @@ pub const ScanlineSlopeMode = enum {
 
 pub fn ScanlineIntersectionPointType(comptime POINT_MODE: ScanlinePointMode, comptime AXIS_VALUE_TYPE: type) type {
     return switch (POINT_MODE) {
-        .point => Vec2.define_vec2_type(AXIS_VALUE_TYPE),
+        .point => Vec2.Vec2(AXIS_VALUE_TYPE),
         .axis_only => AXIS_VALUE_TYPE,
     };
 }

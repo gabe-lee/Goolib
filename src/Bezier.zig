@@ -51,8 +51,8 @@ pub fn LinearBezier(comptime T: type) type {
     return struct {
         const Self = @This();
 
-        const Point = Vec2.define_vec2_type(T);
-        const PointF = Vec2.define_vec2_type(Point.F);
+        const Point = Vec2.Vec2(T);
+        const PointF = Vec2.Vec2(Point.F);
         const Vector = Point;
         const VectorF = PointF;
         const AABB = AABB2.define_aabb2_type(T);
@@ -198,8 +198,8 @@ pub fn QuadraticBezier(comptime T: type) type {
     return struct {
         const Self = @This();
 
-        const Point = Vec2.define_vec2_type(T);
-        const PointF = Vec2.define_vec2_type(Point.F);
+        const Point = Vec2.Vec2(T);
+        const PointF = Vec2.Vec2(Point.F);
         const Vector = Point;
         const VectorF = PointF;
         const AABB = AABB2.define_aabb2_type(T);
@@ -557,8 +557,8 @@ pub fn CubicBezier(comptime T: type) type {
     return struct {
         const Self = @This();
 
-        const Point = Vec2.define_vec2_type(T);
-        const PointF = Vec2.define_vec2_type(Point.F);
+        const Point = Vec2.Vec2(T);
+        const PointF = Vec2.Vec2(Point.F);
         const Vector = Point;
         const VectorF = PointF;
         const AABB = AABB2.define_aabb2_type(T);

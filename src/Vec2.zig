@@ -73,7 +73,7 @@ pub const AspectRatio = enum(u1) {
     RATIO_Y_TO_X_IS,
 };
 
-pub fn define_vec2_type(comptime T: type) type {
+pub fn Vec2(comptime T: type) type {
     return extern struct {
         const Vec2 = @This();
         const AABB = AABB2.define_aabb2_type(T);
@@ -152,8 +152,8 @@ pub fn define_vec2_type(comptime T: type) type {
             return .{ .x = vec[0], .y = vec[1] };
         }
 
-        pub fn change_component_type(self: Vec2, comptime NEW_T: type) define_vec2_type(NEW_T) {
-            const V = define_vec2_type(NEW_T);
+        pub fn change_component_type(self: Vec2, comptime NEW_T: type) Vec2(NEW_T) {
+            const V = Vec2(NEW_T);
             return V{ .x = num_cast(self.x, NEW_T), .y = num_cast(self.y, NEW_T) };
         }
 
@@ -765,7 +765,7 @@ pub fn define_vec2_type(comptime T: type) type {
                 .outer_point = outer_point,
             };
         }
-        
+
         pub fn miter_different_widths_with_inner_normal(corner: Vec2, prev_point: Vec2, prev_segment_width: anytype, next_point: Vec2, next_segment_width: anytype) MiterResult {
             var result = corner.miter_different_widths_no_inner_normal(prev_point, prev_segment_width, next_point, next_segment_width);
             result.inner_miter_offset_norm = result.inner_offset.normalize_may_be_zero(.NORM_ZERO_IS_ZERO);

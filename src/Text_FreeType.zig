@@ -1030,7 +1030,7 @@ pub const Stream = extern struct {
     pub const from_c_ptr_const = c_non_opaque_conversions(Stream, C.struct_FT_StreamRec_).from_c_ptr_const;
 };
 
-pub const Vector = Root.Vec2.define_vec2_type(IntPos);
+pub const Vector = Root.Vec2.Vec2(IntPos);
 
 pub const VectorUtils = struct {
     pub const to_c = c_non_opaque_conversions(Vector, C.struct_FT_Vector_).to_c;
@@ -1263,7 +1263,7 @@ pub const RasterFuncs = extern struct {
     pub const from_c_ptr_const = c_non_opaque_conversions(RasterFuncs, C.struct_FT_Raster_Funcs_).from_c_ptr_const;
 };
 
-pub const UnitVector = Root.Vec2.define_vec2_type(F2Dot14);
+pub const UnitVector = Root.Vec2.Vec2(F2Dot14);
 
 pub const UnitVectorUtils = struct {
     pub const to_c = c_non_opaque_conversions(UnitVector, C.struct_FT_UnitVector_).to_c;

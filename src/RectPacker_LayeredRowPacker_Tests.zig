@@ -54,7 +54,7 @@ const PackerMixedIdx = RectPacker.LayeredRowPacker(.{
 });
 
 const VecU = Vec2.define_vec2_type(u32);
-const RectU = Rect2.define_rect2_type(u32);
+const RectU = Rect2.Rect2(u32);
 
 fn expectRectU(actual: RectU, expected: RectU) !void {
     try std.testing.expectEqual(expected.pos.x, actual.pos.x);

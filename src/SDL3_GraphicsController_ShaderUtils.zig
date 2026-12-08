@@ -72,7 +72,7 @@ const assert_comptime_write_failure = Assert.assert_comptime_write_failure;
 const num_cast = Cast.num_cast;
 const bitcast = Cast.bitcast;
 
-const define_vec2_type = Vec2.define_vec2_type;
+const Vec2 = Vec2.Vec2;
 const define_vec3_type = Vec3.define_vec3_type;
 const define_vec4_type = Vec4.define_vec4_type;
 const define_matx_type = Matrix.define_rectangular_RxC_matrix_type;
@@ -955,17 +955,17 @@ pub const GPUType = struct {
 
     // 2D VECTORS
     pub const GPU_f32_2 = GPUType{
-        .cpu_type = define_vec2_type(f32),
+        .cpu_type = Vec2(f32),
         .sdl_format = .F32_x2,
         .hlsl_name = HLSL_NAME.float2,
     };
     pub const GPU_u32_2 = GPUType{
-        .cpu_type = define_vec2_type(u32),
+        .cpu_type = Vec2(u32),
         .sdl_format = .U32_x2,
         .hlsl_name = HLSL_NAME.uint2,
     };
     pub const GPU_i32_2 = GPUType{
-        .cpu_type = define_vec2_type(i32),
+        .cpu_type = Vec2(i32),
         .sdl_format = .I32_x2,
         .hlsl_name = HLSL_NAME.int2,
     };
@@ -1183,9 +1183,9 @@ pub const GPUType = struct {
     pub const GPU_u8_4 = GPU_u32.with_cpu_and_sdl_type(define_vec4_type(u8), .U8_x4);
     pub const GPU_i8_4 = GPU_u32.with_cpu_and_sdl_type(define_vec4_type(i8), .I8_x4);
     pub const GPU_bool_4 = GPU_u32.with_cpu_and_sdl_type(define_vec4_type(bool), .U8_x4);
-    pub const GPU_f16_2 = GPU_u32.with_cpu_and_sdl_type(define_vec2_type(f16), .F16_x2);
-    pub const GPU_u16_2 = GPU_u32.with_cpu_and_sdl_type(define_vec2_type(u16), .U16_x2);
-    pub const GPU_i16_2 = GPU_u32.with_cpu_and_sdl_type(define_vec2_type(i16), .I16_x2);
+    pub const GPU_f16_2 = GPU_u32.with_cpu_and_sdl_type(Vec2(f16), .F16_x2);
+    pub const GPU_u16_2 = GPU_u32.with_cpu_and_sdl_type(Vec2(u16), .U16_x2);
+    pub const GPU_i16_2 = GPU_u32.with_cpu_and_sdl_type(Vec2(i16), .I16_x2);
     // -- 8 bytes
     pub const GPU_u8_8 = GPU_u32_2.with_cpu_and_sdl_type([8]u8, .U32_x2);
     pub const GPU_i8_8 = GPU_u32_2.with_cpu_and_sdl_type([8]i8, .U32_x2);
@@ -1203,9 +1203,9 @@ pub const GPUType = struct {
     pub const GPU_f16_8 = GPU_u32_2.with_cpu_and_sdl_type([8]f16, .U32_x4);
     pub const GPU_u16_8 = GPU_u32_2.with_cpu_and_sdl_type([8]u16, .U32_x4);
     pub const GPU_i16_8 = GPU_u32_2.with_cpu_and_sdl_type([8]i16, .U32_x4);
-    pub const GPU_f64_2 = GPU_u32_4.with_cpu_and_sdl_type_and_align(define_vec2_type(f64), .U32_x4, 8);
-    pub const GPU_u64_2 = GPU_u32_4.with_cpu_and_sdl_type_and_align(define_vec2_type(u64), .U32_x4, 8);
-    pub const GPU_i64_2 = GPU_u32_4.with_cpu_and_sdl_type_and_align(define_vec2_type(i64), .U32_x4, 8);
+    pub const GPU_f64_2 = GPU_u32_4.with_cpu_and_sdl_type_and_align(Vec2(f64), .U32_x4, 8);
+    pub const GPU_u64_2 = GPU_u32_4.with_cpu_and_sdl_type_and_align(Vec2(u64), .U32_x4, 8);
+    pub const GPU_i64_2 = GPU_u32_4.with_cpu_and_sdl_type_and_align(Vec2(i64), .U32_x4, 8);
 
     // SPECIAL
     pub fn GPU_enum32(comptime ENUM_TYPE: type) GPUType {

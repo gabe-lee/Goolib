@@ -99,7 +99,7 @@ fn c_opaque_conversions(comptime ZIG_TYPE: type, comptime C_TYPE: type) type {
 
 /// Box2D works in single precision by default.  The library's `Vec2` type has
 /// the exact same memory layout and all the expected vector helpers.
-pub const Vec2 = Root.Vec2.define_vec2_type(f32);
+pub const Vec2 = Root.Vec2.Vec2(f32);
 
 pub const Vec2Utils = struct {
     pub const to_c = c_non_opaque_conversions(Vec2, C.b2Vec2).to_c;

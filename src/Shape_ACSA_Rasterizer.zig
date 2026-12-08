@@ -58,8 +58,8 @@ pub fn CellAccumulatorRasterizer(comptime COMPUTE_GRID_DEF_NO_LIST: GridDefiniti
             .IDX = Idx,
             .OWNERSHIP = .OWNED_ALLOCATED,
         });
-        const Vector = Vec2.define_vec2_type(Float);
-        const VectorI = Vec2.define_vec2_type(Idx);
+        const Vector = Vec2.Vec2(Float);
+        const VectorI = Vec2.Vec2(Idx);
 
         pub const Cell = struct {
             cover: Float = 0,

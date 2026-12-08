@@ -141,10 +141,10 @@ const File = Io.File;
 
 const AABB_i32 = AABB2.define_aabb2_type(i32);
 const AABB_i16 = AABB2.define_aabb2_type(i16);
-const Vec_i16 = Vec2.define_vec2_type(i16);
-const Vec_i32 = Vec2.define_vec2_type(i32);
-const Vec_u32 = Vec2.define_vec2_type(u32);
-const Vec_f32 = Vec2.define_vec2_type(f32);
+const Vec_i16 = Vec2.Vec2(i16);
+const Vec_i32 = Vec2.Vec2(i32);
+const Vec_u32 = Vec2.Vec2(u32);
+const Vec_f32 = Vec2.Vec2(f32);
 
 const DEBUG = std.debug.print;
 const DEBUG_VAL = Utils.DebugPrint.debug_val;
@@ -312,7 +312,7 @@ pub const Vertex = struct {
     }
 };
 
-pub const Point_f32 = Vec2.define_vec2_type(f32);
+pub const Point_f32 = Vec2.Vec2(f32);
 
 const Edge = struct {
     x0: f32,
@@ -1892,7 +1892,7 @@ pub fn convert_vertex_list_to_shape(vertex_list: *List(Vertex), comptime T: type
 }
 
 pub fn convert_vertex_list_to_shape_with_userdata(vertex_list: *List(Vertex), comptime T: type, comptime EDGE_USERDATA: type, comptime EDGE_USERDATA_DEFAULT: EDGE_USERDATA, shape: *Shape(T, EDGE_USERDATA, EDGE_USERDATA_DEFAULT), shape_allocator: Allocator) ShapeConvertError!void {
-    const VEC = Vec2.define_vec2_type(T);
+    const VEC = Vec2.Vec2(T);
     const EDGE = ShapeModule.EdgeWithUserdata(T, EDGE_USERDATA, EDGE_USERDATA_DEFAULT);
     const CONTOUR = Contour(T, EDGE_USERDATA, EDGE_USERDATA_DEFAULT);
     var started_a_contour: bool = false;

@@ -36,7 +36,7 @@ const List = Root.IList_List.List;
 const Range = Root.IList.Range;
 const MathX = Root.Math;
 const File = std.fs.File;
-const Vec2 = Root.Vec2.define_vec2_type;
+const Vec2 = Root.Vec2.Vec2;
 
 const assert_with_reason = Assert.assert_with_reason;
 const assert_unreachable = Assert.assert_unreachable;

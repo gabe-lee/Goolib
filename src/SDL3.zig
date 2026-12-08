@@ -204,13 +204,13 @@ inline fn nonempty_const_str_or_fail_err(result: ?[*:0]const u8) Error![*:0]cons
     return Error.SDL_operation_failure;
 }
 
-pub const Rect = Root.Rect2.define_rect2_type(c_int);
-pub const RectU32 = Root.Rect2.define_rect2_type(c_uint);
-pub const RectF = Root.Rect2.define_rect2_type(f32);
-pub const Vec2i = Root.Vec2.define_vec2_type(c_int);
-pub const Vec2u = Root.Vec2.define_vec2_type(c_uint);
-pub const Vec2i16 = Root.Vec2.define_vec2_type(i16);
-pub const Vec2f = Root.Vec2.define_vec2_type(f32);
+pub const Rect = Root.Rect2.Rect2(c_int);
+pub const RectU32 = Root.Rect2.Rect2(c_uint);
+pub const RectF = Root.Rect2.Rect2(f32);
+pub const Vec2i = Root.Vec2.Vec2(c_int);
+pub const Vec2u = Root.Vec2.Vec2(c_uint);
+pub const Vec2i16 = Root.Vec2.Vec2(i16);
+pub const Vec2f = Root.Vec2.Vec2(f32);
 pub const Vec3u = Root.Vec3.define_vec3_type(u32);
 pub const Color = Root.Color.Color(u8, .RGBA);
 pub const FColor = Root.Color.Color(f32, .RGBA);

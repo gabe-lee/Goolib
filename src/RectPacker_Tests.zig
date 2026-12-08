@@ -36,11 +36,11 @@ const PackerU32Release = RectPacker.RowPacker(.{ .SIZE_TYPE = u32, .IDX = u8, .R
 const PackerF32RwLock = RectPacker.RowPacker(.{ .SIZE_TYPE = f32, .IDX = u16, .RELEASE_MODE = .CLAIM_AND_RELEASE, .ALLOC_SOURCE = .CACHED_ALLOCATOR_INTERFACE, .LOCK_KIND = .RW_SPIN_LOCK });
 
 const VecF = Vec2.define_vec2_type(f32);
-const RectF = Rect2.define_rect2_type(f32);
+const RectF = Rect2.Rect2(f32);
 const VecU = Vec2.define_vec2_type(u32);
-const RectU = Rect2.define_rect2_type(u32);
+const RectU = Rect2.Rect2(u32);
 const VecU8 = Vec2.define_vec2_type(u8);
-const RectU8 = Rect2.define_rect2_type(u8);
+const RectU8 = Rect2.Rect2(u8);
 
 fn expectRectF(actual: RectF, expected: RectF) !void {
     try std.testing.expectEqual(expected.pos.x, actual.pos.x);

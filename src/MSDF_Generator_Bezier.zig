@@ -75,7 +75,7 @@ pub fn BezierMultiSignedDistanceFieldGenerator(comptime Float: type, comptime ES
         pub const ARTIFACT_T_EPSILON = 0.01;
         pub const DEFAULT_ANGLE_THRESHOLD_RADIANS = 3.0;
 
-        pub const Point = Vec2.define_vec2_type(Float);
+        pub const Point = Vec2.Vec2(Float);
         pub const Vector = Point;
         pub const AABB = AABB2.define_aabb2_type(Float);
         pub const LinearBezier = Bezier.LinearBezier(Float);

@@ -59,10 +59,10 @@ pub const LockKind = Root.Threading.LocksModule.LockKind;
 const AABB_i32 = AABB2.define_aabb2_type(i32);
 const AABB_i16 = AABB2.define_aabb2_type(i16);
 const AABB_f32 = AABB2.define_aabb2_type(f32);
-const Vec_i16 = Vec2.define_vec2_type(i16);
-const Vec_i32 = Vec2.define_vec2_type(i32);
-const Vec_u32 = Vec2.define_vec2_type(u32);
-const Vec_f32 = Vec2.define_vec2_type(f32);
+const Vec_i16 = Vec2.Vec2(i16);
+const Vec_i32 = Vec2.Vec2(i32);
+const Vec_u32 = Vec2.Vec2(u32);
+const Vec_f32 = Vec2.Vec2(f32);
 
 const DEBUG = std.debug.print;
 const DEBUG_VAL = Utils.DebugPrint.debug_val;
@@ -259,8 +259,8 @@ pub fn FontAndGlyphManager(comptime DEF: GlyphManagerDef) type {
         pub const Rect = Atlas.Rect;
         pub const PackedRect = Atlas.PackedRect;
         pub const PackedAABB = Atlas.PackedAABB;
-        pub const Size = Vec2.define_vec2_type(FontFloat);
-        pub const Pos = Vec2.define_vec2_type(FontFloat);
+        pub const Size = Vec2.Vec2(FontFloat);
+        pub const Pos = Vec2.Vec2(FontFloat);
 
         const FontWithInfo = struct {
             font: TrueTypeFont,

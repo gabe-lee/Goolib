@@ -29,11 +29,11 @@ const mem = std.mem;
 const Root = @import("./_root.zig");
 const num_cast = Root.Cast.num_cast;
 
-pub fn define_rect2_type(comptime T: type) type {
+pub fn Rect2(comptime T: type) type {
     return extern struct {
         const T_Rect2 = @This();
         const T_AABB2 = Root.AABB2.define_aabb2_type(T);
-        const T_Vec2 = Root.Vec2.define_vec2_type(T);
+        const T_Vec2 = Root.Vec2.Vec2(T);
         const INF = if (@typeInfo(T).int) math.maxInt(T) else math.inf(T);
         const NEG_INF = if (@typeInfo(T).int) math.minInt(T) else -math.inf(T);
         const IS_FLOAT = switch (T) {
@@ -123,8 +123,8 @@ pub fn define_rect2_type(comptime T: type) type {
             };
         }
 
-        pub fn to_new_type(self: T_Rect2, comptime NEW_T: type) define_rect2_type(NEW_T) {
-            const R = define_rect2_type(NEW_T);
+        pub fn to_new_type(self: T_Rect2, comptime NEW_T: type) Rect2(NEW_T) {
+            const R = Rect2(NEW_T);
             return R{
                 .pos = .new(num_cast(self.pos.x, NEW_T), num_cast(self.pos.y, NEW_T)),
                 .size = .new(num_cast(self.size.x, NEW_T), num_cast(self.size.y, NEW_T)),

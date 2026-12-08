@@ -39,8 +39,8 @@ pub fn define_aabb2_type(comptime T: type) type {
     return extern struct {
         const T_AABB2 = @This();
         const Axis = Root.Vec2.Axis;
-        const T_Vec2 = Root.Vec2.define_vec2_type(T);
-        const T_Rect2 = Root.Rect2.define_rect2_type(T);
+        const T_Vec2 = Root.Vec2.Vec2(T);
+        const T_Rect2 = Root.Rect2.Rect2(T);
         const INF = if (@typeInfo(T) == .int) math.maxInt(T) else math.inf(T);
         const NEG_INF = if (@typeInfo(T) == .int) math.minInt(T) else -math.inf(T);
         const IS_FLOAT = switch (T) {

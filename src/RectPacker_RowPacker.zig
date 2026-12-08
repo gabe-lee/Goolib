@@ -174,8 +174,8 @@ pub fn RowPacker(comptime DEF: PackerDef) type {
         const HOLE_POOL_STATE_UINT = DEF.HOLE_POOL_STATE_UINT;
         pub const Userdata = DEF.USERDATA_TYPE;
         pub const AABB = AABB2.define_aabb2_type(SIZE_TYPE);
-        pub const Rect = Rect2.define_rect2_type(SIZE_TYPE);
-        pub const Vec = Vec2.define_vec2_type(SIZE_TYPE);
+        pub const Rect = Rect2.Rect2(SIZE_TYPE);
+        pub const Vec = Vec2.Vec2(SIZE_TYPE);
         const RowList = ListFull(ConstrainedRow, IDX, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, ALLOC_SOURCE);
         const CAN_RELEASE = RELEASE_MODE == .CLAIM_AND_RELEASE;
         const Lock = LOCK_KIND.lock_type(LOCK_ASSERT);

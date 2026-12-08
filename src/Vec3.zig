@@ -62,7 +62,7 @@ pub const Component = enum(u8) {
 pub fn define_vec3_type(comptime T: type) type {
     return extern struct {
         const Vec3 = @This();
-        const Vec2 = Vec2Module.define_vec2_type(T);
+        const Vec2 = Vec2Module.Vec2(T);
         const IS_FLOAT = switch (T) {
             f16, f32, f64, f80, f128, c_longdouble => true,
             else => false,

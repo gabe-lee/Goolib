@@ -48,6 +48,10 @@ const assert_with_reason = Assert.assert_with_reason;
 const assert_with_reason_debug_only = Assert.assert_with_reason_debug_only;
 const assert_unreachable = Assert.assert_unreachable;
 const assert_unreachable_err = Assert.assert_unreachable_err;
+const ct_assert_with_reason = Assert.ct_assert_with_reason;
+const ct_assert_with_reason_debug_only = Assert.ct_assert_with_reason_debug_only;
+const ct_assert_unreachable = Assert.ct_assert_unreachable;
+const ct_assert_unreachable_err = Assert.ct_assert_unreachable_err;
 const num_cast = Cast.num_cast;
 
 const DEBUG_VAL = Utils.DebugPrint.debug_val;

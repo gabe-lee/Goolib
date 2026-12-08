@@ -1986,7 +1986,7 @@ test "ParametricStateSystem - main test" {
         TOP_RIGHT_PLUS_MARGIN,
     };
     const CatDef = CategoryTypeDef(Cats);
-    const Vec = Root.Vec2.define_vec2_type(f32);
+    const Vec = Root.Vec2.Vec2(f32);
     const F32_ZERO: f32 = 0;
     const PROTO = struct {
         fn f32_equals(a: f32, b: f32) bool {
