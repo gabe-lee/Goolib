@@ -2019,8 +2019,8 @@ test "AllocatorAdapter -> static resolver pointer source stays in wrapper form" 
 test "AllocatorAdapter -> ListSlice stores the matching Pointer wrapper" {
     const Item = struct { a: u32, b: u16, c: u8 };
     const SOURCE = AllocSource.compliant_instantiated_allocator_cached_ptr(ResolverLocalAlloc);
-    const FlatList = Root.ListSlice.ListFullDefinition(u32, u32, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, SOURCE);
-    const SplitList = Root.ListSlice.ListFullDefinition(Item, u32, .SPLIT_FIELDS, .SERIAL_INDEXES, .OWNED_ALLOCATED, SOURCE);
+    const FlatList = Root.ListSlice.ListSlice(.{ .ELEM = u32, .IDX = u32, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = SOURCE });
+    const SplitList = Root.ListSlice.ListSlice(.{ .ELEM = Item, .IDX = u32, .FIELD_LAYOUT = .SPLIT_FIELDS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = SOURCE });
 
     // The root field must be a wrapper tied to the allocator's pointer source.
     try testing.expect(@TypeOf((FlatList{}).root_ptr) == FlatList.RootPtr);
@@ -2137,7 +2137,7 @@ test "AllocatorAdapter -> compliant instantiated sources expose the right pointe
 
 test "AllocatorAdapter -> ListSlice .GAP_BUFFER with static resolver source" {
     const SOURCE = AllocSource.compliant_instantiated_allocator_cached_ptr(ResolverLocalAlloc);
-    const GapList = Root.ListSlice.ListFullDefinition(u32, u32, .WHOLE_STRUCTS, .GAP_BUFFER, .OWNED_ALLOCATED, SOURCE);
+    const GapList = Root.ListSlice.ListSlice(.{ .ELEM = u32, .IDX = u32, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .GAP_BUFFER, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = SOURCE });
     resolver_alloc_state = .{};
     var list = GapList.allocate_new(4, &resolver_alloc_state);
     defer list.free_if_non_zero({});

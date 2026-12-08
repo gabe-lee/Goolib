@@ -230,7 +230,7 @@ pub fn BitTrackedPool(comptime DEF: PoolDef) type {
         const BACK_STRAT = DEF.BACK_POINT_STRATEGY;
         const STABLE_INDEX_METADATA = (BACK_STRAT == .SORTED_BLOCKS_BINARY_SEARCH and DEF.ENABLE_STABLE_INDEXING);
         const STABLE_INDEX_ALLOWED = (BACK_STRAT != .SORTED_BLOCKS_BINARY_SEARCH or DEF.ENABLE_STABLE_INDEXING);
-        const DataBlockSlice = ListSliceMoule.ListFullDefinition(DataBlockPtr, IDX, .WHOLE_STRUCTS, .SERIAL_INDEXES, .REFERENCED_MUTABLE, .NEVER_ALLOCATES);
+        const DataBlockSlice = ListSliceMoule.ListSlice(.{ .ELEM = DataBlockPtr, .IDX = IDX, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .REFERENCED_MUTABLE, .ALLOC_SOURCE = .NEVER_ALLOCATES });
         pub const DataBlockPtr = Alloc.Pointer(DataBlock);
         pub const DataBlockConstPtr = Alloc.ConstPointer(DataBlock);
         pub const DataBlockPtrPtr = Alloc.Pointer(DataBlockPtr);

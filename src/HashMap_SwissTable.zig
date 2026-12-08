@@ -59,7 +59,7 @@ const kind_info = KindInfo.get_kind_info;
 
 const GLS = Root.ListSlice;
 const ListDef = GLS.ListDef;
-const ListFullDefinition = GLS.ListFullDefinition;
+const ListSlice = GLS.ListSlice;
 const QuicksortSettings = GLS.QuicksortSettings;
 const AllocMode = GLS.AllocMode;
 const GrowthMode = GLS.GrowthMode;
@@ -85,7 +85,14 @@ fn BackingListSlot(comptime KEY: type, comptime VAL: type) type {
 /// This defines a backing list with a Struct-of-Arrays layout where the `state`, `key`, and `val`
 /// fields of the prototype `BackingListSlot(VAL)` struct are all stored in separate contiguous memory regions,
 fn BackingList(comptime KEY: type, comptime VAL: type) type {
-    return ListFullDefinition(BackingListSlot(KEY, VAL), u64, .SPLIT_FIELDS, .SERIAL_INDEXES, .OWNED_ALLOCATED);
+    return ListSlice(.{
+        .ELEM = BackingListSlot(KEY, VAL),
+        .IDX = u64,
+        .FIELD_LAYOUT = .SPLIT_FIELDS,
+        .INDEX_LAYOUT = .SERIAL_INDEXES,
+        .OWNERSHIP = .OWNED_ALLOCATED,
+        .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE,
+    });
 }
 
 pub const DefaultHash = std.hash.Wyhash;

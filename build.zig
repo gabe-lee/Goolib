@@ -14,6 +14,7 @@ const ZLib = @import("./build/ZLib.zig");
 const FuzzTests = @import("./build/FuzzTests.zig");
 const BenchTests = @import("./build/BenchTests.zig");
 const Tests = @import("./build/Tests.zig");
+const Check = @import("./build/Check.zig");
 const FORCE_USE_LLVM: bool = false;
 
 pub const Options = struct {
@@ -175,4 +176,5 @@ pub fn build(b: *std.Build) !void {
     Tests.sub_build(b, goolib, opts);
     BenchTests.sub_build(b, goolib, opts);
     FuzzTests.sub_build(b, goolib, opts);
+    Check.sub_build(b, goolib, opts);
 }

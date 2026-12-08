@@ -123,7 +123,7 @@ pub fn Observable(comptime T: type, comptime NOTIFICATION_: type, comptime ALLOC
         pub const ALLOC_SOURCE = ALLOC_SOURCE_;
         const Self = @This();
         const ObserverIface = Observer(NOTIFICATION);
-        const ObserverList = ListSlice.ListFullDefinition(ObserverIface, u32, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, ALLOC_SOURCE);
+        const ObserverList = ListSlice.ListSlice(.{ .ELEM = ObserverIface, .IDX = u32, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = ALLOC_SOURCE });
         const Alloc = AllocAdapter(ALLOC_SOURCE);
         const PassedAlloc = Alloc.PassedAlloc;
         const InitAlloc = Alloc.InitAlloc;

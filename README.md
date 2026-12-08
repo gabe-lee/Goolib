@@ -127,16 +127,16 @@ but I always either write an initial version myself, or ask it to implement a we
 The typical use for AI is as follows:
 1. Fixing my implementation of a feature or type:
   * I write an initial version of a module/struct/functionality I want.
-  * I ask the AI to look at my code for logical errors and fix them with annotations in the comments where it fixed code (unless it is something simple like a type error). The AI works in an isolated worktree that is cloned from the repo
+  * I ask the AI to look at my code for logical errors and fix them with annotations in the comments where it fixed code (unless it is something simple like a type error). The AI works in an isolated worktree that is cloned from the repo.
   * I review the code diffs, read the comments it left, and either accept them or make some final tweaks for personal preference.
   * I ask the AI to write test cases for the (fixed) code. __Unit tests are the largest AI contribution to this library by far. I just don't have time to write/re-write unit tests whenever I make breaking changes to a part of the library__
   * I __manually__ copy the altered files over into the main repo and make the commits
 2. Creating a set of Zig bindings for a C library I depend on
   * I create the build.zig.zon dependency and create an initial version of the build scripts needed.
-  * I ask the LLM to fix the build script if needed, and find any applicable compiler flags I can forward as a build options on this library, if applicable to zig.
-  * I create a stub in the binginds file that imports the `translate_c` Zig header as a public `C` identifier.
+  * I ask the LLM to fix the build script if needed, and find any applicable compiler flags I can forward as a build options on this library, if applicable to zig. The AI works in an isolated worktree that is cloned from the repo.
+  * I create a stub in the bindings file that imports the `translate_c` Zig header as a public `C` identifier.
   * I give the LLM instructions to wrap/bind all public facing API according to a set of guidelines I wrote for just this purpose.
-  * I tell the LLM it can and should attempt to find documention when the C API is not clear, and for anything that would violate the C API, violate the wrapper guidelines, or it just cant figure out get a // VERIFY comment that describes the failure or shortcoming.
+  * I tell the LLM it can and should attempt to find documention when the C API is not clear, and for anything that would violate the C API, violate the wrapper guidelines, or it just cant figure out, it hould write a // VERIFY comment that describes the failure or shortcoming.
   * I review all the verify comments and either send the API back for another round of fixes or accept the current code.
-  * I ask the LLM to make a set of tests that excersize the API.
+  * I ask the LLM to make a set of tests that excersizes the API. __Unit tests are the largest AI contribution to this library by far. I just don't have time to write/re-write unit tests whenever I make breaking changes to a part of the library__
   * I __manually__ copy the altered files over into the main repo and make the commits

@@ -32,7 +32,7 @@ const GridDefinitionNoElem = DataGridModule.GridDefinitionNoElem;
 const GridDefinitionNoList = DataGridModule.GridDefinitionNoList;
 const DataGrid = DataGridModule.DataGrid;
 const ShapeModule = Root.Shape;
-const List = Root.ListSlice.ListFullDefinition;
+const List = Root.ListSlice.ListSlice;
 const Math = Root.Math;
 const Cast = Root.Cast;
 const AABB = Root.AABB2.define_aabb2_type;
@@ -66,9 +66,9 @@ pub fn CellAccumulatorRasterizer(comptime COMPUTE_GRID_DEF_NO_LIST: GridDefiniti
             area: Float = 0,
         };
 
-        const CellList = List(Cell, Idx, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
+        const CellList = List(.{ .ELEM = Cell, .IDX = Idx, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
         const CellGrid = COMPUTE_GRID_DEF.Grid();
-        const CoverList = List(Float, Idx, .WHOLE_STRUCTS, .SERIAL_INDEXES, .OWNED_ALLOCATED, .PASSED_ALLOCATOR_INTERFACE);
+        const CoverList = List(.{ .ELEM = Float, .IDX = Idx, .FIELD_LAYOUT = .WHOLE_STRUCTS, .INDEX_LAYOUT = .SERIAL_INDEXES, .OWNERSHIP = .OWNED_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
         const Contour = ShapeModule.Contour(Float, void, {});
         const Shape = ShapeModule.Shape(Float, void, {});
 
