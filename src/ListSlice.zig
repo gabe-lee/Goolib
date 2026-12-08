@@ -101,6 +101,12 @@ pub const IndexLayout = enum {
     /// data is always at most two contiguous runs. Inserts and ordered-deletes move the
     /// gap to the edit point, then consecutive inserts or deletes at that point are O(1)
     /// until the edit point needs to move; most other operations are piecewise and are unaffected.
+    ///
+    /// The gap state lives on the list itself: `root_offset` is the gap start and
+    /// the gap length is derived from `root_cap - data_len` for owned lists. Views
+    /// store a copy of the gap length because their own `data_len` only describes the
+    /// view. Any structural edit to the owning list invalidates existing views, the
+    /// same rule that already applies to `.RING_BUFFER`.
     GAP_BUFFER,
 };
 
@@ -509,6 +515,7 @@ pub fn ListSlice(comptime DEF: ListDef) type {
         const HAS_ROOT_OFFSET = IMPL.HAS_ROOT_OFFSET;
         const IS_REFERENCE = IMPL.IS_REFERENCE;
         const IS_ALLOCATED = IMPL.IS_ALLOCATED;
+        const IS_GAP_BUFFER = IMPL.IS_GAP;
         pub const FieldType = IMPL.FieldType;
         pub const FilterFnRT = IMPL.FilterFnRT;
         pub const FilterFnCT = IMPL.FilterFnCT;
@@ -533,15 +540,20 @@ pub fn ListSlice(comptime DEF: ListDef) type {
         root_ptr: RootPtr = undefined,
         /// The root capacity of the memory region
         root_cap: IDX = 0,
-        /// The offset from the root pointer that represents
-        /// the 'first' element in the data. For example, this would be used
-        /// in a Ring Buffer configuration, to denote the current starting position
-        /// where index `0` sits
+        /// The offset from the root pointer that represents a data boundary. For example, this would be used
+        /// in a `.RING_BUFFER` configuration to denote the current starting position
+        /// where index `0` sits. In `.GAP_BUFFER` mode this is instead the
+        /// physical index where the gap starts.
         root_offset: if (HAS_ROOT_OFFSET) IDX else void = if (HAS_ROOT_OFFSET) 0 else {},
+        /// The number of unused physical slots in the `.GAP_BUFFER` gap.
+        /// Owned lists derive this from `root_cap - data_len`, so it is only
+        /// stored on views (references), where it is frozen at creation.
+        /// Always zero / absent for other index layouts.
+        gap_len: if (IS_GAP_BUFFER and IS_REFERENCE) IDX else void = if (IS_GAP_BUFFER and IS_REFERENCE) 0 else {},
         /// The length of the data, either its entirety or as a slice
         data_len: IDX = 0,
         /// If the list is a slice, this is the offset from index
-        /// `0` where the slice starts
+        /// `0` where the slice data starts
         slice_offset: if (IS_REFERENCE) IDX else void = if (IS_REFERENCE) 0 else {},
         /// An `AllocatorAdapter(ALLOC_SOURCE)` that may or may not have any data stored
         /// inside it depending on the setting of `ALLOC_SOURCE`
@@ -574,36 +586,6 @@ pub fn ListSlice(comptime DEF: ListDef) type {
         pub inline fn from_packed_slice_const_keep_data(data_slice: []const IMPL.BACKING_INT) SliceConst {
             return IMPL.from_packed_slice_const_keep_data(data_slice);
         }
-        /// Creates a list from a complete header-plus-data backing allocation.
-        /// `data_cap` is measured in logical elements; trailing backing bytes are permitted.
-        pub inline fn from_slice_with_header_keep_data(backing_slice: anytype, data_cap: IDX) ListSelf {
-            return IMPL.from_slice_with_header_keep_data(backing_slice, data_cap);
-        }
-        /// Creates a list from a complete header-plus-data backing allocation.
-        /// `data_cap` is measured in logical elements; trailing backing bytes are permitted.
-        pub inline fn from_slice_with_header_set_empty(backing_slice: anytype, data_cap: IDX) ListSelf {
-            return IMPL.from_slice_with_header_set_empty(backing_slice, data_cap);
-        }
-        /// Creates a list from a complete header-plus-data backing allocation.
-        /// `data_cap` is measured in logical elements; trailing backing bytes are permitted.
-        pub inline fn from_slice_with_header_const_keep_data(backing_slice: anytype, data_cap: IDX) SliceConst {
-            return IMPL.from_slice_with_header_const_keep_data(backing_slice, data_cap);
-        }
-        /// Creates a list from a complete header-plus-data backing allocation.
-        /// `data_cap` is measured in logical elements; trailing backing bytes are permitted.
-        pub inline fn from_packed_slice_with_header_keep_data(backing_slice: anytype, data_cap: IDX) ListSelf {
-            return IMPL.from_packed_slice_with_header_keep_data(backing_slice, data_cap);
-        }
-        /// Creates a list from a complete header-plus-data backing allocation.
-        /// `data_cap` is measured in logical elements; trailing backing bytes are permitted.
-        pub inline fn from_packed_slice_with_header_set_empty(backing_slice: anytype, data_cap: IDX) ListSelf {
-            return IMPL.from_packed_slice_with_header_set_empty(backing_slice, data_cap);
-        }
-        /// Creates a list from a complete header-plus-data backing allocation.
-        /// `data_cap` is measured in logical elements; trailing backing bytes are permitted.
-        pub inline fn from_packed_slice_with_header_const_keep_data(backing_slice: anytype, data_cap: IDX) SliceConst {
-            return IMPL.from_packed_slice_with_header_const_keep_data(backing_slice, data_cap);
-        }
         pub inline fn allocate_new(init_cap: IDX, init_alloc: InitAlloc) ListAlloc {
             return IMPL.allocate_new(init_cap, init_alloc);
         }
@@ -625,19 +607,6 @@ pub fn ListSlice(comptime DEF: ListDef) type {
         pub inline fn from_allocated_packed_slice_set_empty(data_slice: []IMPL.BACKING_INT, alloc: CachedAlloc) ListAlloc {
             return IMPL.from_allocated_packed_slice_set_empty(data_slice, alloc);
         }
-        pub inline fn from_allocated_slice_with_header_keep_data(backing_slice: anytype, data_cap: IDX, alloc: CachedAlloc) ListAlloc {
-            return IMPL.from_allocated_slice_with_header_keep_data(backing_slice, data_cap, alloc);
-        }
-        pub inline fn from_allocated_slice_with_header_set_empty(backing_slice: anytype, data_cap: IDX, alloc: CachedAlloc) ListAlloc {
-            return IMPL.from_allocated_slice_with_header_set_empty(backing_slice, data_cap, alloc);
-        }
-        pub inline fn from_allocated_packed_slice_with_header_keep_data(backing_slice: anytype, data_cap: IDX, alloc: CachedAlloc) ListAlloc {
-            return IMPL.from_allocated_packed_slice_with_header_keep_data(backing_slice, data_cap, alloc);
-        }
-        pub inline fn from_allocated_packed_slice_with_header_set_empty(backing_slice: anytype, data_cap: IDX, alloc: CachedAlloc) ListAlloc {
-            return IMPL.from_allocated_packed_slice_with_header_set_empty(backing_slice, data_cap, alloc);
-        }
-
         //****************
         // SET
         //****************

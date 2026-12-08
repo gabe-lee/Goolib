@@ -2284,21 +2284,15 @@ fn runFixedDifferential(
     var model_buf: [CAP]ELEM = undefined;
     var model = Model.from_slice_set_empty(model_buf[0..]);
 
-    const GAP_PREFIX: usize = if (INDEX_LAYOUT == .GAP_BUFFER) Tested.IMPL.HEADER_UNITS else 0;
-    var tested_buf: [CAP + GAP_PREFIX]ELEM = undefined;
+    var tested_buf: [CAP]ELEM = undefined;
     const BITS = if (FIELD_LAYOUT == .PACKED_BITS) @bitSizeOf(ELEM) else 1;
     const BACKING_BITS = if (FIELD_LAYOUT == .PACKED_BITS) @bitSizeOf(Tested.IMPL.BACKING_INT) else 1;
     const BLOCKS = if (FIELD_LAYOUT == .PACKED_BITS) (CAP * BITS + BACKING_BITS - 1) / BACKING_BITS else 1;
-    var tested_blocks: [BLOCKS + GAP_PREFIX]Tested.IMPL.BACKING_INT = undefined;
+    var tested_blocks: [BLOCKS]Tested.IMPL.BACKING_INT = undefined;
     if (comptime FIELD_LAYOUT == .PACKED_BITS) {
         tested_blocks = @splat(0);
     }
-    var tested = if (comptime INDEX_LAYOUT == .GAP_BUFFER) blk: {
-        if (comptime FIELD_LAYOUT == .PACKED_BITS) {
-            break :blk Tested.from_packed_slice_with_header_set_empty(tested_blocks[0..], CAP);
-        }
-        break :blk Tested.from_slice_with_header_set_empty(tested_buf[0..], CAP);
-    } else if (comptime FIELD_LAYOUT == .PACKED_BITS)
+    var tested = if (comptime FIELD_LAYOUT == .PACKED_BITS)
         Tested.from_packed_slice_set_empty(tested_blocks[0..])
     else
         Tested.from_slice_set_empty(tested_buf[0..]);
@@ -3051,9 +3045,8 @@ test "ListSlice -> GAP_BUFFER basic (all field layouts)" {
     {
         const Item = struct { a: u32, b: u16, c: u8 };
         const L = ListNotAllocatedAdvanced(Item, .SPLIT_FIELDS, .GAP_BUFFER);
-        const P = L.IMPL.HEADER_UNITS;
-        var buf: [16 + P]Item = undefined;
-        var list = L.from_slice_with_header_set_empty(buf[0..], 16);
+        var buf: [16]Item = undefined;
+        var list = L.from_slice_set_empty(buf[0..]);
         for (0..6) |i| list.append_one_assume_cap(.{ .a = @intCast(i + 1), .b = @intCast(i + 10), .c = @intCast(i) });
         try Test.expect_equal_src(list.get(2).a, 3, @src(), "gap split get a", .{});
         try Test.expect_equal_src(list.get(2).b, 12, @src(), "gap split get b", .{});
@@ -3066,10 +3059,9 @@ test "ListSlice -> GAP_BUFFER basic (all field layouts)" {
     {
         const PackedItem = packed struct { a: u3, b: u2, c: u1 };
         const L = ListNotAllocatedAdvanced(PackedItem, .PACKED_BITS, .GAP_BUFFER);
-        const P = L.IMPL.HEADER_UNITS;
         const BLOCKS = (20 * @bitSizeOf(PackedItem) + @bitSizeOf(L.IMPL.BACKING_INT) - 1) / @bitSizeOf(L.IMPL.BACKING_INT);
-        var buf: [BLOCKS + P]L.IMPL.BACKING_INT = @splat(0);
-        var list = L.from_packed_slice_with_header_set_empty(buf[0..], 20);
+        var buf: [BLOCKS]L.IMPL.BACKING_INT = @splat(0);
+        var list = L.from_packed_slice_set_empty(buf[0..]);
         for (0..10) |i| list.append_one_assume_cap(.{ .a = @intCast(i % 8), .b = @intCast(i % 4), .c = @intCast(i % 2) });
         try Test.expect_equal_src(list.get(3).a, 3, @src(), "gap packed get a", .{});
         try Test.expect_equal_src(list.get(3).b, 3, @src(), "gap packed get b", .{});
@@ -3084,9 +3076,8 @@ test "ListSlice -> GAP_BUFFER basic (all field layouts)" {
 test "ListSlice -> GAP_BUFFER owned-not-allocated capacity changes" {
     {
         const L = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .GAP_BUFFER);
-        const P = L.IMPL.HEADER_UNITS;
-        var buf: [32 + P]u32 = undefined;
-        var list = L.from_slice_with_header_set_empty(buf[0..], 16);
+        var buf: [32]u32 = undefined;
+        var list = L.from_slice_set_empty(buf[0..16]);
         for (0..6) |i| list.append_one_assume_cap(@intCast(i + 1));
         try expectListEqual(L, list, &.{ 1, 2, 3, 4, 5, 6 }, @src(), "gap nalloc setup", .{});
         list.set_root_cap(8);
@@ -3103,9 +3094,8 @@ test "ListSlice -> GAP_BUFFER owned-not-allocated capacity changes" {
     {
         const Item = struct { a: u32, b: u16, c: u8 };
         const L = ListNotAllocatedAdvanced(Item, .SPLIT_FIELDS, .GAP_BUFFER);
-        const P = L.IMPL.HEADER_UNITS;
-        var buf: [40 + P]Item = undefined;
-        var list = L.from_slice_with_header_set_empty(buf[0..], 32);
+        var buf: [40]Item = undefined;
+        var list = L.from_slice_set_empty(buf[0..32]);
         for (0..6) |i| list.append_one_assume_cap(.{ .a = @intCast(i + 1), .b = @intCast(i + 11), .c = @intCast(i) });
         list.set_root_cap(16);
         try Test.expect_equal_src(list.get(5).a, 6, @src(), "gap split nalloc grow a", .{});
@@ -3117,12 +3107,12 @@ test "ListSlice -> GAP_BUFFER owned-not-allocated capacity changes" {
     {
         const Item = packed struct { a: u3, b: u2, c: u1 };
         const L = ListNotAllocatedAdvanced(Item, .PACKED_BITS, .GAP_BUFFER);
-        const P = L.IMPL.HEADER_UNITS;
         const BITS = @bitSizeOf(Item);
         const BB = @bitSizeOf(L.IMPL.BACKING_INT);
         const BLOCKS = (80 * BITS + BB - 1) / BB;
-        var buf: [BLOCKS + P]L.IMPL.BACKING_INT = @splat(0);
-        var list = L.from_packed_slice_with_header_set_empty(buf[0..], 80);
+        var buf: [BLOCKS]L.IMPL.BACKING_INT = @splat(0);
+        var list = L.from_packed_slice_set_empty(buf[0..]);
+        list.set_root_cap(80);
         for (0..10) |i| list.append_one_assume_cap(.{ .a = @intCast(i % 8), .b = @intCast(i % 4), .c = @intCast(i % 2) });
         list.set_root_cap(40);
         try Test.expect_equal_src(list.get(9).a, 1, @src(), "gap packed nalloc grow a", .{});
@@ -3145,12 +3135,12 @@ test "ListSlice -> GAP_BUFFER referenced mutable views and split slices" {
     try Test.expect_equal_src(list.get(2), 99, @src(), "gap view set visible to owner", .{});
     view.reverse();
     try expectListEqual(L, list, &.{ 1, 2, 6, 5, 4, 99, 7, 8 }, @src(), "gap view reverse", .{});
-    const gs_before = L.IMPL.header(list).gap_start;
-    const ge_before = L.IMPL.header(list).gap_end;
+    const gs_before = list.root_offset;
+    const gl_before = L.IMPL.get_gap_len(list);
     view.move_block_left_overwrite(1, 3, 0);
     try expectListEqual(L, list, &.{ 1, 2, 5, 4, 4, 99, 7, 8 }, @src(), "gap view move block", .{});
-    try Test.expect_equal_src(L.IMPL.header(list).gap_start, gs_before, @src(), "gap view leaves gap_start", .{});
-    try Test.expect_equal_src(L.IMPL.header(list).gap_end, ge_before, @src(), "gap view leaves gap_end", .{});
+    try Test.expect_equal_src(list.root_offset, gs_before, @src(), "gap view leaves gap_start", .{});
+    try Test.expect_equal_src(L.IMPL.get_gap_len(list), gl_before, @src(), "gap view leaves gap_len", .{});
 
     // The whole-struct 2-run API is available for wholegap and must be in order.
     const split = list.zig_split_slices_in_order(0, list.get_len());
@@ -3213,9 +3203,8 @@ test "ListSlice -> std reader/writer with GAP_BUFFER" {
     const values = [_]u32{ 0x01020304, 0x11121314, 0x21222324, 0x31323334, 0x41424344, 0x51525354 };
 
     const L = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .GAP_BUFFER);
-    const P = L.IMPL.HEADER_UNITS;
-    var buf: [16 + P]u32 = undefined;
-    var list = L.from_slice_with_header_set_empty(buf[0..], 16);
+    var buf: [16]u32 = undefined;
+    var list = L.from_slice_set_empty(buf[0..]);
     for (values) |v| list.append_one_assume_cap(v);
 
     var expected_bytes: [values.len * @sizeOf(u32)]u8 = undefined;
@@ -3253,11 +3242,10 @@ test "ListSlice -> std reader/writer with GAP_BUFFER" {
     }
 }
 
-test "ListSlice -> GAP_BUFFER u8 header alignment, set_len, and reference metadata" {
+test "ListSlice -> GAP_BUFFER u8 set_len and reference metadata" {
     const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .GAP_BUFFER);
-    const P = L.IMPL.HEADER_UNITS;
-    var buf: [64 + P]u8 = undefined;
-    var list = L.from_slice_with_header_set_empty(buf[0..], 64);
+    var buf: [64]u8 = undefined;
+    var list = L.from_slice_set_empty(buf[0..]);
     for (0..10) |i| list.append_one_assume_cap(@intCast(0xA0 + i));
     list.insert_one_assume_cap(3, 0xEE);
     _ = list.remove_one(3);
@@ -3301,10 +3289,9 @@ test "ListSlice -> GAP_BUFFER remove_range into a serial list" {
 test "ListSlice -> GAP_BUFFER external keep_data constructors" {
     {
         const L = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .GAP_BUFFER);
-        const P = L.IMPL.HEADER_UNITS;
-        var buf: [8 + P]u32 = undefined;
-        for (0..8) |i| buf[P + i] = @intCast(i + 1);
-        var list = L.from_slice_with_header_keep_data(buf[0..], 8);
+        var buf: [8]u32 = undefined;
+        for (0..8) |i| buf[i] = @intCast(i + 1);
+        var list = L.from_slice_keep_data(buf[0..]);
         try Test.expect_equal_src(list.get_len(), 8, @src(), "gap keep_data len", .{});
         try Test.expect_equal_src(list.get_cap(), 8, @src(), "gap keep_data cap", .{});
         try Test.expect_equal_src(list.get(7), 8, @src(), "gap keep_data last", .{});
@@ -3316,11 +3303,10 @@ test "ListSlice -> GAP_BUFFER external keep_data constructors" {
     {
         const Item = packed struct { a: u3, b: u2, c: u1 };
         const L = ListNotAllocatedAdvanced(Item, .PACKED_BITS, .GAP_BUFFER);
-        const P = L.IMPL.HEADER_UNITS;
         const BB = @bitSizeOf(L.IMPL.BACKING_INT);
         const BLOCKS = (16 * @bitSizeOf(Item) + BB - 1) / BB;
-        var buf: [BLOCKS + P]L.IMPL.BACKING_INT = @splat(0);
-        var list = L.from_packed_slice_with_header_keep_data(buf[0..], 16);
+        var buf: [BLOCKS]L.IMPL.BACKING_INT = @splat(0);
+        var list = L.from_packed_slice_keep_data(buf[0..]);
         list.set_len(16);
         list.set(0, .{ .a = 1, .b = 2, .c = 1 });
         list.set(1, .{ .a = 3, .b = 0, .c = 0 });
@@ -3332,9 +3318,8 @@ test "ListSlice -> GAP_BUFFER external keep_data constructors" {
 
 test "ListSlice -> GAP_BUFFER randomized swap delete preserves multiset" {
     const L = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .GAP_BUFFER);
-    const P = L.IMPL.HEADER_UNITS;
-    var buf: [64 + P]u32 = undefined;
-    var list = L.from_slice_with_header_set_empty(buf[0..], 64);
+    var buf: [64]u32 = undefined;
+    var list = L.from_slice_set_empty(buf[0..]);
     var rand_impl = Root.Rand.create_new_default_prng_seeded_from_num(0x13579bdf2468ace0);
     const rand = rand_impl.random();
 
@@ -3392,12 +3377,8 @@ test "ListSlice -> GAP_BUFFER randomized swap delete preserves multiset" {
 
 fn testMemsetDomains(comptime layout: IndexLayout) !void {
     const L = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, layout);
-    const P = if (layout == .GAP_BUFFER) L.IMPL.HEADER_UNITS else 0;
-    var buf: [8 + P]u32 = @splat(0xCC);
-    var list = if (comptime layout == .GAP_BUFFER)
-        L.from_slice_with_header_set_empty(buf[0..], 8)
-    else
-        L.from_slice_set_empty(buf[0..]);
+    var buf: [8]u32 = @splat(0xCC);
+    var list = L.from_slice_set_empty(buf[0..]);
     if (comptime layout == .RING_BUFFER) list.root_offset = 6;
     for (0..4) |i| list.append_one_assume_cap(@intCast(i));
     if (comptime layout == .GAP_BUFFER) {
@@ -3471,7 +3452,7 @@ test "ListSlice -> memset data, unused, and capacity domains" {
     try testPackedMemsetDomains(bool, .GAP_BUFFER, .{ false, true, false, true }, true, false);
 }
 
-test "ListSlice -> zero capacity never accesses backing headers" {
+test "ListSlice -> zero capacity never accesses backing state" {
     inline for (.{ IndexLayout.SERIAL_INDEXES, IndexLayout.RING_BUFFER, IndexLayout.GAP_BUFFER }) |layout| {
         const L = ListAllocatedAdvanced(u32, .WHOLE_STRUCTS, layout);
         const alloc = std.testing.allocator;
@@ -3487,9 +3468,8 @@ test "ListSlice -> zero capacity never accesses backing headers" {
     }
     {
         const L = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .GAP_BUFFER);
-        const P = L.IMPL.HEADER_UNITS;
-        var buf: [8 + P]u32 = @splat(0);
-        var list = L.from_slice_with_header_set_empty(buf[0..], 8);
+        var buf: [8]u32 = @splat(0);
+        var list = L.from_slice_set_empty(buf[0..]);
         for (0..4) |i| list.append_one_assume_cap(@intCast(i));
         list.set_root_cap(0);
         try Test.expect_equal_src(list.get_cap(), @as(u32, 0), @src(), "gap fixed shrink to zero cap", .{});
@@ -3499,44 +3479,41 @@ test "ListSlice -> zero capacity never accesses backing headers" {
     }
 }
 
-test "ListSlice -> generic header backing constructors" {
+test "ListSlice -> generic backing constructors" {
     const alloc = std.testing.allocator;
     {
         const L = ListNotAllocatedAdvanced(u32, .WHOLE_STRUCTS, .GAP_BUFFER);
         const C = SliceImmutableAdvanced(u32, .WHOLE_STRUCTS, .GAP_BUFFER);
-        const P = L.IMPL.HEADER_UNITS;
-        var buf: [P + 10]u32 = @splat(0);
-        for (0..4) |i| buf[P + i] = @intCast(i + 11);
-        const list = L.from_slice_with_header_keep_data(buf[0..], 4);
-        try expectListEqual(L, list, &.{ 11, 12, 13, 14 }, @src(), "header keep_data", .{});
-        try Test.expect_equal_src(L.IMPL.header(list).total_len, @as(u32, 4), @src(), "header keep_data total_len", .{});
-        const const_view = C.from_slice_with_header_const_keep_data(buf[0..], 4);
-        for (0..4) |i| try Test.expect_equal_src(const_view.get(@intCast(i)), @as(u32, @intCast(i + 11)), @src(), "header const keep_data {d}", .{i});
+        var buf: [10]u32 = @splat(0);
+        for (0..4) |i| buf[i] = @intCast(i + 11);
+        const list = L.from_slice_keep_data(buf[0..4]);
+        try expectListEqual(L, list, &.{ 11, 12, 13, 14 }, @src(), "backing keep_data", .{});
+        try Test.expect_equal_src(list.get_cap(), @as(u32, 4), @src(), "backing keep_data cap", .{});
+        const const_view = C.from_slice_const_keep_data(buf[0..4]);
+        for (0..4) |i| try Test.expect_equal_src(const_view.get(@intCast(i)), @as(u32, @intCast(i + 11)), @src(), "backing const keep_data {d}", .{i});
 
-        var empty = L.from_slice_with_header_set_empty(buf[0..], 6);
-        try Test.expect_equal_src(empty.get_cap(), @as(u32, 6), @src(), "header set_empty cap with trailing bytes", .{});
+        var empty = L.from_slice_set_empty(buf[0..6]);
+        try Test.expect_equal_src(empty.get_cap(), @as(u32, 6), @src(), "backing set_empty cap with trailing bytes", .{});
         for (0..6) |i| empty.append_one_assume_cap(@intCast(i));
-        try Test.expect_equal_src(L.IMPL.header(empty).total_len, @as(u32, 6), @src(), "header set_empty total_len", .{});
+        try Test.expect_equal_src(empty.get_len(), @as(u32, 6), @src(), "backing set_empty len", .{});
     }
     {
         const L = ListNotAllocatedAdvanced(u5, .PACKED_BITS, .GAP_BUFFER);
         const C = SliceImmutableAdvanced(u5, .PACKED_BITS, .GAP_BUFFER);
-        const P = L.IMPL.HEADER_UNITS;
-        var buf: [P + 3]L.IMPL.BACKING_INT = @splat(0);
-        var list = L.from_packed_slice_with_header_set_empty(buf[0..], 20);
+        var buf: [2]L.IMPL.BACKING_INT = @splat(0);
+        var list = L.from_packed_slice_set_empty(buf[0..]);
         for (0..20) |i| list.append_one_assume_cap(@intCast(i % 32));
-        for (0..20) |i| try Test.expect_equal_src(list.get(@intCast(i)), @as(u5, @intCast(i % 32)), @src(), "packed header values {d}", .{i});
-        const const_view = C.from_packed_slice_with_header_const_keep_data(buf[0..], 20);
-        try Test.expect_equal_src(const_view.get(19), @as(u5, 19), @src(), "packed const header initialized", .{});
+        for (0..20) |i| try Test.expect_equal_src(list.get(@intCast(i)), @as(u5, @intCast(i % 32)), @src(), "packed backing values {d}", .{i});
+        const const_view = C.from_packed_slice_const_keep_data(buf[0..]);
+        try Test.expect_equal_src(const_view.get(19), @as(u5, 19), @src(), "packed const backing initialized", .{});
     }
     {
         const L = ListAllocatedAdvanced(u32, .WHOLE_STRUCTS, .GAP_BUFFER);
-        const units = L.IMPL.total_allocation_units(8);
-        const mem = try alloc.alloc(u32, units);
-        var list = L.from_allocated_slice_with_header_set_empty(mem, 8, {});
+        const mem = try alloc.alloc(u32, 8);
+        var list = L.from_allocated_slice_set_empty(mem, {});
         defer list.free_if_non_zero(alloc);
         for (0..8) |i| list.append_one_assume_cap(@intCast(i));
-        try expectListEqual(L, list, &.{ 0, 1, 2, 3, 4, 5, 6, 7 }, @src(), "allocated header backing", .{});
+        try expectListEqual(L, list, &.{ 0, 1, 2, 3, 4, 5, 6, 7 }, @src(), "allocated backing", .{});
     }
 }
 
@@ -3565,9 +3542,8 @@ test "ListSlice -> small IDX packed and ring arithmetic" {
     for (0..200) |j| try Test.expect_equal_src(list.get(@intCast(j)), expected[j], @src(), "small IDX ring edits {d}", .{j});
 
     const G = ListSlice(.{ .ELEM = u3, .IDX = u8, .FIELD_LAYOUT = .PACKED_BITS, .INDEX_LAYOUT = .GAP_BUFFER, .OWNERSHIP = .OWNED_NOT_ALLOCATED, .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE });
-    const P = G.IMPL.HEADER_UNITS;
-    var gap_blocks: [11 + P]G.IMPL.BACKING_INT = @splat(0);
-    var gap = G.from_packed_slice_with_header_set_empty(gap_blocks[0..], 200);
+    var gap_blocks: [11]G.IMPL.BACKING_INT = @splat(0);
+    var gap = G.from_packed_slice_set_empty(gap_blocks[0..]);
     for (0..150) |j| gap.append_one_assume_cap(@intCast(j % 8));
     gap.insert_one_assume_cap(100, 5);
     for (0..151) |j| {
