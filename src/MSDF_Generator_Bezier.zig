@@ -96,6 +96,7 @@ pub fn BezierMultiSignedDistanceFieldGenerator(comptime Float: type, comptime ES
             magenta = MAGENTA,
             cyan = CYAN,
             white = WHITE,
+            _,
 
             pub const BLACK = 0b000;
             pub const RED = 0b001;
@@ -106,9 +107,9 @@ pub fn BezierMultiSignedDistanceFieldGenerator(comptime Float: type, comptime ES
             pub const CYAN = 0b110;
             pub const WHITE = 0b111;
 
-            pub const EdgeColorFlags = Flags.Flags(EdgeColor, enum(u8) { NONE });
+            pub const EdgeColorFlags = Flags.Flags(EdgeColor);
             pub fn as_flags(self: EdgeColor) EdgeColorFlags {
-                return EdgeColorFlags{ .raw = @backingInt(self) };
+                return EdgeColorFlags.from_enum(self);
             }
             pub fn from_flags(flags: EdgeColorFlags) EdgeColor {
                 return @fromBackingInt(@intCast(flags.raw));
@@ -3372,24 +3373,24 @@ pub fn BezierMultiSignedDistanceFieldGenerator(comptime Float: type, comptime ES
                     const bx_span = (bt - xt) * self.span;
                     // Check if the interpolated median's value is in the expected range based on its distance (span) from boundaries a, b.
                     if (!(xm >= am - ax_span and xm <= am + ax_span and xm >= bm - bx_span and xm <= bm + bx_span)) {
-                        return ArtifactFlags.from_full_group(.candidate_and_artifact);
+                        return ArtifactFlags.from_enum(.candidate_and_artifact);
                     } else {
-                        return ArtifactFlags.from_flag(.candidate);
+                        return ArtifactFlags.from_enum(.candidate);
                     }
                 }
                 return ArtifactFlags{};
             }
 
             pub fn is_artifact(_: BaseArtifactClassifier, _: Float, _: Float, flags: ArtifactFlags, _: Allocator) bool {
-                return flags.has_flag(.artifact);
+                return flags.has_enum(.artifact);
             }
         };
 
         pub const ArtifactFlags = Flags.Flags(enum(u8) {
             candidate = 1 << 0,
             artifact = 1 << 1,
-        }, enum(u8) {
             candidate_and_artifact = 0b11,
+            _,
         });
 
         const FLOAT_ZERO: Float = 0.0;
@@ -3507,8 +3508,8 @@ pub fn BezierMultiSignedDistanceFieldGenerator(comptime Float: type, comptime ES
 
                     /// Returns true if the combined results of the tests performed on the median value m interpolated at t indicate an artifact.
                     pub fn is_artifact(self: ArtifactClassifier, t: Float, _: Float, flags: ArtifactFlags, alloc: Allocator) bool {
-                        if (flags.has_flag(.candidate)) {
-                            if (flags.has_flag(.artifact)) return true;
+                        if (flags.has_enum(.candidate)) {
+                            if (flags.has_enum(.artifact)) return true;
                             const t_vector = self.direction.scale(t);
                             var old_pixel: BMP.Cell = undefined;
                             var new_pixel: BMP.Cell = undefined;
@@ -3560,9 +3561,9 @@ pub fn BezierMultiSignedDistanceFieldGenerator(comptime Float: type, comptime ES
 
                 pub fn edge_mask_between_pixels(pixel_a: BMP.Cell, pixel_b: BMP.Cell) EdgeColor {
                     var flags = EdgeColor.black.as_flags();
-                    flags.set_flag_if_true(.red, edge_is_between_pixels_by_channel(pixel_a, pixel_b, .R));
-                    flags.set_flag_if_true(.green, edge_is_between_pixels_by_channel(pixel_a, pixel_b, .G));
-                    flags.set_flag_if_true(.blue, edge_is_between_pixels_by_channel(pixel_a, pixel_b, .B));
+                    flags = flags.set_enum_if_true(edge_is_between_pixels_by_channel(pixel_a, pixel_b, .R), .red);
+                    flags = flags.set_enum_if_true(edge_is_between_pixels_by_channel(pixel_a, pixel_b, .G), .green);
+                    flags = flags.set_enum_if_true(edge_is_between_pixels_by_channel(pixel_a, pixel_b, .B), .blue);
                     return EdgeColor.from_flags(flags);
                 }
 
@@ -3659,7 +3660,7 @@ pub fn BezierMultiSignedDistanceFieldGenerator(comptime Float: type, comptime ES
                                 const t_end_idx = num_cast(t_extreme_0 > solutions.vals[i], u8);
                                 t_end[t_end_idx] = t_extreme_0;
                                 extreme_medians[t_end_idx] = pixel_a.bilinear_interp_from_terms(pixel_a_linear_coeff, pixel_a_quadratic_coeff, t_extreme_0).median_of_3_channels(.R, .G, .B);
-                                artifact_flags.combine_with(classifier.range_test(t_end[0], t_end[1], solutions.vals[i], extreme_medians[0], extreme_medians[1], interp_median));
+                                artifact_flags = artifact_flags.union_with(classifier.range_test(t_end[0], t_end[1], solutions.vals[i], extreme_medians[0], extreme_medians[1], interp_median));
                             }
                             // Test t_extreme_1
                             if (t_extreme_1 > 0 and t_extreme_1 < 1) {
@@ -3670,7 +3671,7 @@ pub fn BezierMultiSignedDistanceFieldGenerator(comptime Float: type, comptime ES
                                 const t_end_idx = num_cast(t_extreme_1 > solutions.vals[i], u8);
                                 t_end[t_end_idx] = t_extreme_1;
                                 extreme_medians[t_end_idx] = pixel_a.bilinear_interp_from_terms(pixel_a_linear_coeff, pixel_a_quadratic_coeff, t_extreme_1).median_of_3_channels(.R, .G, .B);
-                                artifact_flags.combine_with(classifier.range_test(t_end[0], t_end[1], solutions.vals[i], extreme_medians[0], extreme_medians[1], interp_median));
+                                artifact_flags = artifact_flags.union_with(classifier.range_test(t_end[0], t_end[1], solutions.vals[i], extreme_medians[0], extreme_medians[1], interp_median));
                             }
                             if (classifier.is_artifact(solutions.vals[i], interp_median, artifact_flags, alloc)) {
                                 return true;

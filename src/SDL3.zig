@@ -1111,7 +1111,8 @@ pub const InitFlags = Flags(enum(u32) {
     EVENTS = C.SDL_INIT_EVENTS,
     SENSOR = C.SDL_INIT_SENSOR,
     CAMERA = C.SDL_INIT_CAMERA,
-}, enum(u32) { NONE = 0 });
+    _,
+});
 
 pub const UserFolder = enum(C.SDL_Folder) {
     HOME = C.SDL_FOLDER_HOME,
@@ -1146,7 +1147,8 @@ pub const FileDialogCallback = fn (userdata: ?*anyopaque, selected_files: ?[*:nu
 
 pub const GlobFlags = Flags(enum(u32) {
     CASE_INSENSITIVE = C.SDL_GLOB_CASEINSENSITIVE,
-}, enum(u32) { NONE = 0 });
+    _,
+});
 
 pub const Filesystem = struct {
     pub const EnumerateDirectoryCallback = fn (
@@ -1663,7 +1665,7 @@ pub const HapticDirection = extern struct {
 };
 
 pub const HapticConstant = extern struct {
-    type: HapticType = .blank(),
+    type: HapticType = .no_bits_set(),
     direction: HapticDirection = .{},
     duration_ms: u32 = 0,
     delay_ms: u16 = 0,
@@ -1682,7 +1684,7 @@ pub const HapticConstant = extern struct {
 };
 
 pub const HapticPeriodic = extern struct {
-    type: HapticType = .blank(),
+    type: HapticType = .no_bits_set(),
     direction: HapticDirection = .{},
     duration_ms: u32 = 0,
     delay_ms: u16 = 0,
@@ -1704,7 +1706,7 @@ pub const HapticPeriodic = extern struct {
 };
 
 pub const HapticCondition = extern struct {
-    type: HapticType = .blank(),
+    type: HapticType = .no_bits_set(),
     direction: HapticDirection = .{},
     duration_ms: u32 = 0,
     delay_ms: u16 = 0,
@@ -1724,7 +1726,7 @@ pub const HapticCondition = extern struct {
 };
 
 pub const HapticRamp = extern struct {
-    type: HapticType = .blank(),
+    type: HapticType = .no_bits_set(),
     direction: HapticDirection = .{},
     duration_ms: u32 = 0,
     delay_ms: u16 = 0,
@@ -1744,7 +1746,7 @@ pub const HapticRamp = extern struct {
 };
 
 pub const HapticDualMotor = extern struct {
-    type: HapticType = .blank(),
+    type: HapticType = .no_bits_set(),
     duration_ms: u32 = 0,
     large_magnitude: u16 = 0,
     small_magnitude: u16 = 0,
@@ -1756,7 +1758,7 @@ pub const HapticDualMotor = extern struct {
 };
 
 pub const HapticCustom = extern struct {
-    type: HapticType = .blank(),
+    type: HapticType = .no_bits_set(),
     direction: HapticDirection = .{},
     duration_ms: u32 = 0,
     delay_ms: u16 = 0,
@@ -1794,33 +1796,26 @@ pub const HapticEffect = extern union {
     pub const INFINITE_DURATION: u32 = C.SDL_HAPTIC_INFINITY;
 };
 
-pub const HapticType = Flags(
-    enum(u16) {
-        CONSTANT = C.SDL_HAPTIC_CONSTANT,
-        SINE = C.SDL_HAPTIC_SINE,
-        SQUARE = C.SDL_HAPTIC_SQUARE,
-        TRIANGLE = C.SDL_HAPTIC_TRIANGLE,
-        SAWTOOTHUP = C.SDL_HAPTIC_SAWTOOTHUP,
-        SAWTOOTHDOWN = C.SDL_HAPTIC_SAWTOOTHDOWN,
-        RAMP = C.SDL_HAPTIC_RAMP,
-        SPRING = C.SDL_HAPTIC_SPRING,
-        DAMPER = C.SDL_HAPTIC_DAMPER,
-        INERTIA = C.SDL_HAPTIC_INERTIA,
-        FRICTION = C.SDL_HAPTIC_FRICTION,
-        DUAL_MOTOR = C.SDL_HAPTIC_LEFTRIGHT,
-        CUSTOM = C.SDL_HAPTIC_CUSTOM,
-    },
-    enum(u16) {
-        CONSTANT = C.SDL_HAPTIC_CONSTANT,
-        PERIODIC = C.SDL_HAPTIC_SINE | C.SDL_HAPTIC_SINE | C.SDL_HAPTIC_SQUARE | C.SDL_HAPTIC_TRIANGLE | C.SDL_HAPTIC_SAWTOOTHUP | C.SDL_HAPTIC_SAWTOOTHDOWN,
-        RAMP = C.SDL_HAPTIC_RAMP,
-        CONDITION = C.SDL_HAPTIC_SPRING | C.SDL_HAPTIC_DAMPER | C.SDL_HAPTIC_INERTIA | C.SDL_HAPTIC_FRICTION,
-        DUAL_MOTOR = C.SDL_HAPTIC_LEFTRIGHT,
-        CUSTOM = C.SDL_HAPTIC_CUSTOM,
-    },
-);
+pub const HapticType = Flags(enum(u16) {
+    CONSTANT = C.SDL_HAPTIC_CONSTANT,
+    SINE = C.SDL_HAPTIC_SINE,
+    SQUARE = C.SDL_HAPTIC_SQUARE,
+    TRIANGLE = C.SDL_HAPTIC_TRIANGLE,
+    SAWTOOTHUP = C.SDL_HAPTIC_SAWTOOTHUP,
+    SAWTOOTHDOWN = C.SDL_HAPTIC_SAWTOOTHDOWN,
+    RAMP = C.SDL_HAPTIC_RAMP,
+    SPRING = C.SDL_HAPTIC_SPRING,
+    DAMPER = C.SDL_HAPTIC_DAMPER,
+    INERTIA = C.SDL_HAPTIC_INERTIA,
+    FRICTION = C.SDL_HAPTIC_FRICTION,
+    DUAL_MOTOR = C.SDL_HAPTIC_LEFTRIGHT,
+    CUSTOM = C.SDL_HAPTIC_CUSTOM,
+    PERIODIC = C.SDL_HAPTIC_SINE | C.SDL_HAPTIC_SQUARE | C.SDL_HAPTIC_TRIANGLE | C.SDL_HAPTIC_SAWTOOTHUP | C.SDL_HAPTIC_SAWTOOTHDOWN,
+    CONDITION = C.SDL_HAPTIC_SPRING | C.SDL_HAPTIC_DAMPER | C.SDL_HAPTIC_INERTIA | C.SDL_HAPTIC_FRICTION,
+    _,
+});
 
-pub const HapticFeatures = Root.Flags.SimpleFlags(c_uint, enum(c_uint) {
+pub const HapticFeatures = Flags(enum(c_uint) {
     CONSTANT = C.SDL_HAPTIC_CONSTANT,
     SINE = C.SDL_HAPTIC_SINE,
     SQUARE = C.SDL_HAPTIC_SQUARE,
@@ -1939,14 +1934,14 @@ pub const GlAttr = enum(C.SDL_GLAttr) {
     pub const from_c = c_enum_conversions(GlAttr, C.SDL_GLAttr).from_c;
 };
 
-pub const GlAttrProfileFlags = Root.Flags.SimpleFlags(c_uint, enum(c_uint) {
+pub const GlAttrProfileFlags = Flags(enum(c_uint) {
     CORE = C.SDL_GL_CONTEXT_PROFILE_CORE,
     COMPATIBILITY = C.SDL_GL_CONTEXT_PROFILE_COMPATIBILITY,
     ES = C.SDL_GL_CONTEXT_PROFILE_ES,
     _,
 });
 
-pub const GlAttrContextFlags = Root.Flags.SimpleFlags(c_uint, enum(c_uint) {
+pub const GlAttrContextFlags = Flags(enum(c_uint) {
     DEBUG = C.SDL_GL_CONTEXT_DEBUG_FLAG,
     FORWARD_COMPATIBLE = C.SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG,
     ROBUST_ACCESS = C.SDL_GL_CONTEXT_ROBUST_ACCESS_FLAG,
@@ -1954,13 +1949,13 @@ pub const GlAttrContextFlags = Root.Flags.SimpleFlags(c_uint, enum(c_uint) {
     _,
 });
 
-pub const GlAttrReleaseFlags = Root.Flags.SimpleFlags(c_uint, enum(c_uint) {
+pub const GlAttrReleaseFlags = Flags(enum(c_uint) {
     NONE = C.SDL_GL_CONTEXT_RELEASE_BEHAVIOR_NONE,
     FLUSH = C.SDL_GL_CONTEXT_RELEASE_BEHAVIOR_FLUSH,
     _,
 });
 
-pub const GlAttrResetFlags = Root.Flags.SimpleFlags(c_uint, enum(c_uint) {
+pub const GlAttrResetFlags = Flags(enum(c_uint) {
     NO_NOTIFICATION = C.SDL_GL_CONTEXT_RESET_NO_NOTIFICATION,
     LOSE_CONTEXT = C.SDL_GL_CONTEXT_RESET_LOSE_CONTEXT,
     _,
@@ -2429,7 +2424,7 @@ pub const PixelRect = extern struct {
 };
 
 pub const Surface = extern struct {
-    flags: SurfaceFlags = .blank(),
+    flags: SurfaceFlags = .no_bits_set(),
     format: PixelFormat = .UNKNOWN,
     size: Vec2i,
     bytes_per_row: c_int = 0,
@@ -2697,7 +2692,8 @@ pub const SurfaceFlags = Flags(enum(C.SDL_SurfaceFlags) {
     LOCK_NEEDED = C.SDL_SURFACE_LOCK_NEEDED,
     LOCKED = C.SDL_SURFACE_LOCKED,
     SIMD_ALIGNED = C.SDL_SURFACE_SIMD_ALIGNED,
-}, enum(C.SDL_SurfaceFlags) { NONE });
+    _,
+});
 
 pub const TextureAccessMode = enum(c_uint) {
     STATIC = C.SDL_TEXTUREACCESS_STATIC,
@@ -5661,7 +5657,7 @@ pub const MouseButtonFlags = Flags(enum(u32) {
     SIDE_1 = C.SDL_BUTTON_X1MASK,
     SIDE_2 = C.SDL_BUTTON_X2MASK,
     _,
-}, enum(u32) { NONE });
+});
 
 pub const MouseWheelEvent = extern struct {
     type: EventType = .NONE,
@@ -6717,8 +6713,8 @@ pub const JoystickHatPos = Flags(enum(u8) {
     RIGHT_DOWN = C.SDL_HAT_RIGHTDOWN,
     LEFT_UP = C.SDL_HAT_LEFTUP,
     LEFT_DOWN = C.SDL_HAT_LEFTDOWN,
-}, enum(u8) {
     NOT_CENTERED = C.SDL_HAT_UP | C.SDL_HAT_RIGHT | C.SDL_HAT_DOWN | C.SDL_HAT_LEFT,
+    _,
 });
 
 pub const VirtualJoystickTouchpadDesc = extern struct {
@@ -7250,7 +7246,7 @@ pub const PenInputFlags = Flags(enum(u32) {
     BUTTON_5 = C.SDL_PEN_INPUT_BUTTON_5,
     ERASER_TIP = C.SDL_PEN_INPUT_ERASER_TIP,
     _,
-}, enum(u32) { NONE });
+});
 
 pub const Mouse = struct {
     pub const State = struct {
@@ -8040,11 +8036,12 @@ pub const Keymod = Flags(enum(u16) {
     SHIFT = C.SDL_KMOD_SHIFT,
     ALT = C.SDL_KMOD_ALT,
     GUI = C.SDL_KMOD_GUI,
-}, enum(u16) {
-    ANY_CTRL = C.SDL_KMOD_CTRL,
-    ANY_SHIFT = C.SDL_KMOD_SHIFT,
-    ANY_ALT = C.SDL_KMOD_ALT,
-    ANY_GUI = C.SDL_KMOD_GUI,
+    _,
+
+    pub const ANY_CTRL: @This() = @fromBackingInt(@intCast(C.SDL_KMOD_CTRL));
+    pub const ANY_SHIFT: @This() = @fromBackingInt(@intCast(C.SDL_KMOD_SHIFT));
+    pub const ANY_ALT: @This() = @fromBackingInt(@intCast(C.SDL_KMOD_ALT));
+    pub const ANY_GUI: @This() = @fromBackingInt(@intCast(C.SDL_KMOD_GUI));
 });
 
 pub const Meta = struct {
@@ -9734,7 +9731,8 @@ pub const GpuTextureUsageFlags = Root.Flags.SingleBitFlags(.TAGS_ARE_FLAG_VALUES
 //     COMPUTE_STORAGE_READ = C.SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ,
 //     COMPUTE_STORAGE_WRITE = C.SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE,
 //     COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE = C.SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_SIMULTANEOUS_READ_WRITE,
-// }, null);
+//     _,
+// });
 
 pub const GpuTextureType = enum(c_uint) {
     _2D = C.SDL_GPU_TEXTURETYPE_2D,
@@ -10196,7 +10194,7 @@ pub const AssertionHandlerReturn = struct {
     userdata: ?*anyopaque,
 };
 
-pub const MessageBoxFlags = Root.Flags.SimpleFlags(u32, enum(u32) {
+pub const MessageBoxFlags = Flags(enum(u32) {
     ERROR = C.SDL_MESSAGEBOX_ERROR,
     WARNING = C.SDL_MESSAGEBOX_WARNING,
     INFORMATION = C.SDL_MESSAGEBOX_INFORMATION,
@@ -10205,7 +10203,7 @@ pub const MessageBoxFlags = Root.Flags.SimpleFlags(u32, enum(u32) {
     _,
 });
 
-pub const MessageBoxButtonFlags = Root.Flags.SimpleFlags(u32, enum(u32) {
+pub const MessageBoxButtonFlags = Flags(enum(u32) {
     RETURN_KEY_DEFAULT = C.SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT,
     ESCAPE_KEY_DEFAULT = C.SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,
     _,
@@ -10610,7 +10608,7 @@ pub const TrayEntry = opaque {
 
 pub const TrayCallback = fn (userdata: ?*anyopaque, entry: ?*TrayEntry) callconv(.c) void;
 
-pub const TrayEntryFlags = Root.Flags.SimpleFlags(u32, enum(u32) {
+pub const TrayEntryFlags = Flags(enum(u32) {
     BUTTON = C.SDL_TRAYENTRY_BUTTON,
     CHECKBOX = C.SDL_TRAYENTRY_CHECKBOX,
     SUBMENU = C.SDL_TRAYENTRY_SUBMENU,

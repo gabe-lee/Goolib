@@ -45,7 +45,7 @@ const Common = Root.CommonTypes;
 const Test = Root.Testing;
 const AllocatorModule = Root.Allocator;
 const ListSlice = Root.ListSlice;
-const SimpleFlags = Root.Flags.SimpleFlags;
+const Flags = Root.Flags.Flags;
 
 const dummy_alloc = AllocatorModule.Dummy.allocator_panic_free_noop;
 const assert_with_reason = Assert.assert_with_reason;
@@ -601,7 +601,7 @@ pub const CurveTag = enum(u8) {
     }
 };
 
-pub const OutlineFlags = SimpleFlags(c_int, enum(c_int) {
+pub const OutlineFlags = Flags(enum(c_int) {
     NONE = C.FT_OUTLINE_NONE,
     OWNER = C.FT_OUTLINE_OWNER,
     EVEN_ODD_FILL = C.FT_OUTLINE_EVEN_ODD_FILL,
@@ -615,7 +615,7 @@ pub const OutlineFlags = SimpleFlags(c_int, enum(c_int) {
     _,
 });
 
-pub const RasterFlags = SimpleFlags(c_int, enum(c_int) {
+pub const RasterFlags = Flags(enum(c_int) {
     DEFAULT = C.FT_RASTER_FLAG_DEFAULT,
     AA = C.FT_RASTER_FLAG_AA,
     DIRECT = C.FT_RASTER_FLAG_DIRECT,
@@ -624,7 +624,7 @@ pub const RasterFlags = SimpleFlags(c_int, enum(c_int) {
     _,
 });
 
-pub const FaceFlags = SimpleFlags(c_ulong, enum(c_ulong) {
+pub const FaceFlags = Flags(enum(c_ulong) {
     SCALABLE = C.FT_FACE_FLAG_SCALABLE,
     FIXED_SIZES = C.FT_FACE_FLAG_FIXED_SIZES,
     FIXED_WIDTH = C.FT_FACE_FLAG_FIXED_WIDTH,
@@ -647,13 +647,13 @@ pub const FaceFlags = SimpleFlags(c_ulong, enum(c_ulong) {
     _,
 });
 
-pub const StyleFlags = SimpleFlags(c_ulong, enum(c_ulong) {
+pub const StyleFlags = Flags(enum(c_ulong) {
     ITALIC = C.FT_STYLE_FLAG_ITALIC,
     BOLD = C.FT_STYLE_FLAG_BOLD,
     _,
 });
 
-pub const OpenFlags = SimpleFlags(c_uint, enum(c_uint) {
+pub const OpenFlags = Flags(enum(c_uint) {
     MEMORY = C.FT_OPEN_MEMORY,
     STREAM = C.FT_OPEN_STREAM,
     PATHNAME = C.FT_OPEN_PATHNAME,
@@ -662,7 +662,7 @@ pub const OpenFlags = SimpleFlags(c_uint, enum(c_uint) {
     _,
 });
 
-pub const LoadFlags = SimpleFlags(c_int, enum(c_int) {
+pub const LoadFlags = Flags(enum(c_int) {
     DEFAULT = C.FT_LOAD_DEFAULT,
     NO_SCALE = C.FT_LOAD_NO_SCALE,
     NO_HINTING = C.FT_LOAD_NO_HINTING,
@@ -694,7 +694,7 @@ pub const LoadFlags = SimpleFlags(c_int, enum(c_int) {
     pub const TARGET_NORMAL = @This().DEFAULT;
 });
 
-pub const SubGlyphFlags = SimpleFlags(c_uint, enum(c_uint) {
+pub const SubGlyphFlags = Flags(enum(c_uint) {
     ARGS_ARE_WORDS = C.FT_SUBGLYPH_FLAG_ARGS_ARE_WORDS,
     ARGS_ARE_XY_VALUES = C.FT_SUBGLYPH_FLAG_ARGS_ARE_XY_VALUES,
     ROUND_XY_TO_GRID = C.FT_SUBGLYPH_FLAG_ROUND_XY_TO_GRID,
@@ -705,7 +705,7 @@ pub const SubGlyphFlags = SimpleFlags(c_uint, enum(c_uint) {
     _,
 });
 
-pub const FSTypeFlags = SimpleFlags(c_ushort, enum(c_ushort) {
+pub const FSTypeFlags = Flags(enum(c_ushort) {
     INSTALLABLE_EMBEDDING = C.FT_FSTYPE_INSTALLABLE_EMBEDDING,
     RESTRICTED_LICENSE_EMBEDDING = C.FT_FSTYPE_RESTRICTED_LICENSE_EMBEDDING,
     PREVIEW_AND_PRINT_EMBEDDING = C.FT_FSTYPE_PREVIEW_AND_PRINT_EMBEDDING,
@@ -715,13 +715,13 @@ pub const FSTypeFlags = SimpleFlags(c_ushort, enum(c_ushort) {
     _,
 });
 
-pub const PaletteFlags = SimpleFlags(c_ushort, enum(c_ushort) {
+pub const PaletteFlags = Flags(enum(c_ushort) {
     FOR_LIGHT_BACKGROUND = C.FT_PALETTE_FOR_LIGHT_BACKGROUND,
     FOR_DARK_BACKGROUND = C.FT_PALETTE_FOR_DARK_BACKGROUND,
     _,
 });
 
-pub const ModuleFlags = SimpleFlags(c_ulong, enum(c_ulong) {
+pub const ModuleFlags = Flags(enum(c_ulong) {
     FONT_DRIVER = C.FT_MODULE_FONT_DRIVER,
     RENDERER = C.FT_MODULE_RENDERER,
     HINTER = C.FT_MODULE_HINTER,
@@ -733,7 +733,7 @@ pub const ModuleFlags = SimpleFlags(c_ulong, enum(c_ulong) {
     _,
 });
 
-pub const ValidationFlags = SimpleFlags(c_uint, enum(c_uint) {
+pub const ValidationFlags = Flags(enum(c_uint) {
     BASE = C.FT_VALIDATE_BASE,
     GDEF = C.FT_VALIDATE_GDEF,
     GPOS = C.FT_VALIDATE_GPOS,
@@ -744,12 +744,12 @@ pub const ValidationFlags = SimpleFlags(c_uint, enum(c_uint) {
     _,
 });
 
-pub const VarAxisFlags = SimpleFlags(c_uint, enum(c_uint) {
+pub const VarAxisFlags = Flags(enum(c_uint) {
     HIDDEN = C.FT_VAR_AXIS_FLAG_HIDDEN,
     _,
 });
 
-pub const GaspFlags = SimpleFlags(c_int, enum(c_int) {
+pub const GaspFlags = Flags(enum(c_int) {
     DO_GRIDFIT = C.FT_GASP_DO_GRIDFIT,
     DO_GRAY = C.FT_GASP_DO_GRAY,
     SYMMETRIC_GRIDFIT = C.FT_GASP_SYMMETRIC_GRIDFIT,

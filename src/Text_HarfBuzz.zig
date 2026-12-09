@@ -50,7 +50,7 @@ const assert_unreachable = Assert.assert_unreachable;
 const assert_unreachable_err = Assert.assert_unreachable_err;
 const num_cast = Cast.num_cast;
 const DEBUG_VAL = Utils.DebugPrint.debug_val;
-const SimpleFlags = Root.Flags.SimpleFlags;
+const Flags = Root.Flags.Flags;
 
 pub const C = @import("harfbuzz_c");
 
@@ -832,7 +832,7 @@ pub const OtMetricsTag = enum(c_uint) {
     pub const from_c = c_enum_conversions(OtMetricsTag, C.hb_ot_metrics_tag_t).from_c;
 };
 
-pub const GlyphFlags = SimpleFlags(c_uint, enum(c_uint) {
+pub const GlyphFlags = Flags(enum(c_uint) {
     UNSAFE_TO_BREAK = 1,
     UNSAFE_TO_CONCAT = 2,
     SAFE_TO_INSERT_TATWEEL = 4,
@@ -840,7 +840,7 @@ pub const GlyphFlags = SimpleFlags(c_uint, enum(c_uint) {
     _,
 });
 
-pub const BufferFlags = SimpleFlags(c_uint, enum(c_uint) {
+pub const BufferFlags = Flags(enum(c_uint) {
     DEFAULT = 0,
     BOT = 1,
     EOT = 2,
@@ -854,7 +854,7 @@ pub const BufferFlags = SimpleFlags(c_uint, enum(c_uint) {
     _,
 });
 
-pub const BufferSerializeFlags = SimpleFlags(c_uint, enum(c_uint) {
+pub const BufferSerializeFlags = Flags(enum(c_uint) {
     DEFAULT = 0,
     NO_CLUSTERS = 1,
     NO_POSITIONS = 2,
@@ -866,7 +866,7 @@ pub const BufferSerializeFlags = SimpleFlags(c_uint, enum(c_uint) {
     _,
 });
 
-pub const BufferDiffFlags = SimpleFlags(c_uint, enum(c_uint) {
+pub const BufferDiffFlags = Flags(enum(c_uint) {
     EQUAL = 0,
     CONTENT_TYPE_MISMATCH = 1,
     LENGTH_MISMATCH = 2,
@@ -879,19 +879,19 @@ pub const BufferDiffFlags = SimpleFlags(c_uint, enum(c_uint) {
     _,
 });
 
-pub const OtColorPaletteFlags = SimpleFlags(c_uint, enum(c_uint) {
+pub const OtColorPaletteFlags = Flags(enum(c_uint) {
     DEFAULT = 0,
     USABLE_WITH_LIGHT_BACKGROUND = 1,
     USABLE_WITH_DARK_BACKGROUND = 2,
     _,
 });
 
-pub const OtMathGlyphPartFlags = SimpleFlags(c_uint, enum(c_uint) {
+pub const OtMathGlyphPartFlags = Flags(enum(c_uint) {
     EXTENDER = 1,
     _,
 });
 
-pub const OtVarAxisFlags = SimpleFlags(c_uint, enum(c_uint) {
+pub const OtVarAxisFlags = Flags(enum(c_uint) {
     HIDDEN = 1,
     _,
 });

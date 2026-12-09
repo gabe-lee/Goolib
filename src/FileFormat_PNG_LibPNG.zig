@@ -44,7 +44,7 @@ const Cast = Root.Cast;
 const Common = Root.CommonTypes;
 const Test = Root.Testing;
 const AllocatorModule = Root.Allocator;
-const SimpleFlags = Root.Flags.SimpleFlags;
+const Flags = Root.Flags.Flags;
 
 const dummy_alloc = AllocatorModule.Dummy.allocator_panic_free_noop;
 const num_cast = Cast.num_cast;
@@ -219,7 +219,7 @@ pub const FilterType = enum(c_int) {
 };
 
 /// Filter selection passed to `Context.set_filter`.
-pub const Filter = SimpleFlags(c_int, enum(c_int) {
+pub const Filter = Flags(enum(c_int) {
     NONE = C.PNG_FILTER_NONE,
     SUB = C.PNG_FILTER_SUB,
     UP = C.PNG_FILTER_UP,
@@ -246,7 +246,7 @@ pub const CrcAction = enum(c_int) {
 };
 
 /// Read/write transform flags used by `png_read_png` and `png_write_png`.
-pub const Transform = SimpleFlags(c_int, enum(c_int) {
+pub const Transform = Flags(enum(c_int) {
     IDENTITY = C.PNG_TRANSFORM_IDENTITY,
     STRIP_16 = C.PNG_TRANSFORM_STRIP_16,
     STRIP_ALPHA = C.PNG_TRANSFORM_STRIP_ALPHA,
@@ -268,7 +268,7 @@ pub const Transform = SimpleFlags(c_int, enum(c_int) {
 });
 
 /// Information flags reported by `png_get_valid`.
-pub const InfoFlags = SimpleFlags(c_uint, enum(c_uint) {
+pub const InfoFlags = Flags(enum(c_uint) {
     NONE = 0,
     gAMA = C.PNG_INFO_gAMA,
     sBIT = C.PNG_INFO_sBIT,
@@ -356,7 +356,7 @@ pub const AlphaMode = enum(c_int) {
 };
 
 /// Simplified API output pixel format flags.
-pub const ImageFormat = SimpleFlags(c_uint, enum(c_uint) {
+pub const ImageFormat = Flags(enum(c_uint) {
     GRAY = C.PNG_FORMAT_GRAY,
     GA = C.PNG_FORMAT_GA,
     AG = C.PNG_FORMAT_AG,
@@ -380,7 +380,7 @@ pub const ImageFormat = SimpleFlags(c_uint, enum(c_uint) {
 });
 
 /// Simplified API behavior flags.
-pub const ImageFlags = SimpleFlags(c_uint, enum(c_uint) {
+pub const ImageFlags = Flags(enum(c_uint) {
     NONE = 0,
     COLORSPACE_NOT_sRGB = C.PNG_IMAGE_FLAG_COLORSPACE_NOT_sRGB,
     FAST = C.PNG_IMAGE_FLAG_FAST,

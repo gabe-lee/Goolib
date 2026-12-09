@@ -34,12 +34,12 @@ const expectApproxEqAbs = std.testing.expectApproxEqAbs;
 
 fn initVideoAndEvents() !void {
     try SDL.App.set_hint(SDL.Hint.VIDEO_DRIVER, "dummy");
-    try SDL.App.init(SDL.InitFlags.from_flags(&.{ .VIDEO, .EVENTS }));
+    try SDL.App.init(SDL.InitFlags.from_enums(&.{ .VIDEO, .EVENTS }));
 }
 
 fn initAudio() !void {
     try SDL.App.set_hint(SDL.Hint.AUDIO_DRIVER, "dummy");
-    try SDL.App.init(SDL.InitFlags.from_flags(&.{.AUDIO}));
+    try SDL.App.init(SDL.InitFlags.from_enums(&.{.AUDIO}));
 }
 
 fn tempPath(tmp: *std.testing.TmpDir, buffer: []u8, name: []const u8) ![:0]const u8 {

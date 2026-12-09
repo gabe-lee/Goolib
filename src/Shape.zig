@@ -2840,6 +2840,7 @@ pub const EdgeColor = enum(u8) {
     MAGENTA = _MAGENTA,
     CYAN = _CYAN,
     WHITE = _WHITE,
+    _,
 
     pub const _BLACK = 0b000;
     pub const _RED = 0b001;
@@ -2850,9 +2851,9 @@ pub const EdgeColor = enum(u8) {
     pub const _CYAN = 0b110;
     pub const _WHITE = 0b111;
 
-    pub const EdgeColorFlags = Flags.Flags(EdgeColor, enum(u8) {});
+    pub const EdgeColorFlags = Flags.Flags(EdgeColor);
     pub fn as_flags(self: EdgeColor) EdgeColorFlags {
-        return EdgeColorFlags{ .raw = @backingInt(self) };
+        return EdgeColorFlags.from_enum(self);
     }
     pub fn from_flags(flags: EdgeColorFlags) EdgeColor {
         return @fromBackingInt(@intCast(flags.raw));
@@ -3298,7 +3299,8 @@ pub const ErrorFlags = Flags.Flags(enum(u8) {
     ERROR = 1,
     /// distance marked as protected. Protected distances are only given the error flag if they cause inversion artifacts.
     PROTECTED = 2,
-}, enum(u8) {});
+    _,
+});
 
 pub const ErrorDataGrid = DataGrid(DATA_GRID_DEF.with_cell_type(ErrorFlags));
 
