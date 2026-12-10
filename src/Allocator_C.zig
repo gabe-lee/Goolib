@@ -22,6 +22,8 @@
 // 3. This notice may not be removed or altered from any source distribution.
 
 const std = @import("std");
+const build = @import("builtin");
+const math = std.math;
 const Allocator = std.mem.Allocator;
 const Root = @import("./_root.zig");
 const ListSliceModule = Root.ListSlice;
@@ -38,9 +40,9 @@ const ct_assert_with_reason = Assert.ct_assert_with_reason;
 const ct_assert_unreachable = Assert.ct_assert_unreachable;
 
 pub const MAX_ALIGN_C = @alignOf(std.c.max_align_t);
-pub const MAX_ALIGN_C_STD_ALIGN = std.mem.Alignment.fromByteUnits(MAX_ALIGN_C);
-pub const MAX_ALIGN_C_POW_2 = PowerOf2.alignment_power(MAX_ALIGN_C);
-pub const ENOMEM = 12;
+pub const MAX_ALIGN_C_STD_ALIGN = std.mem.Alignment.fromByteUnits(@as(usize, MAX_ALIGN_C));
+pub const MAX_ALIGN_C_POW_2 = PowerOf2.alignment_power(@as(usize, MAX_ALIGN_C));
+pub const ENOMEM = if (build.link_libc) @backingInt(std.c.E.NOMEM) else 12;
 
 pub const AllocatorC99 = struct {
     object: *anyopaque,
@@ -50,22 +52,28 @@ pub const AllocatorC99 = struct {
         /// Should return a pointer to the new memory or `null` on error
         ///
         /// Must be aligned to `MAX_ALIGN_C`, which is the align of the largest aligned type for the build target
-        malloc: *const fn (obj: *anyopaque, bytes: usize) callconv(.c) ?*anyopaque,
+        ///
+        /// If libc is linked, it should also set `std.c._errno().* = ENOMEM` on allocation failure;
+        malloc: *const fn (obj: *anyopaque, bytes: usize) ?*anyopaque,
 
         /// Should return a pointer to the new memory or `null` on error
         ///
         /// Memory MUST be zeroed
         ///
         /// Must be aligned to `MAX_ALIGN_C`, which is the align of the largest aligned type for the build target
-        calloc: *const fn (obj: *anyopaque, element_count: usize, element_size: usize) callconv(.c) ?*anyopaque,
+        ///
+        /// If libc is linked, it should also set `std.c._errno().* = ENOMEM` on allocation failure;
+        calloc: *const fn (obj: *anyopaque, element_count: usize, element_size: usize) ?*anyopaque,
 
         /// Should return a pointer to the new memory or `null` on error
         ///
         /// Must be aligned to `MAX_ALIGN_C`, which is the align of the largest aligned type for the build target
-        realloc: *const fn (obj: *anyopaque, mem: ?*anyopaque, new_bytes: usize) callconv(.c) ?*anyopaque,
+        ///
+        /// If libc is linked, it should also set `std.c._errno().* = ENOMEM` on allocation failure;
+        realloc: *const fn (obj: *anyopaque, mem: ?*anyopaque, new_bytes: usize) ?*anyopaque,
 
         /// Free the memory unconditionally
-        free: *const fn (obj: *anyopaque, mem: ?*anyopaque) callconv(.c) void,
+        free: *const fn (obj: *anyopaque, mem: ?*anyopaque) void,
     };
 
     /// Returns a pointer to the new memory or `null` on error
@@ -108,9 +116,9 @@ pub const AllocatorC99 = struct {
                 return self.vtable.calloc(self.object, element_count, element_size);
             }
             pub fn realloc(mem: ?*anyopaque, new_bytes: usize) callconv(.c) ?*anyopaque {
-                return self.vtable.calloc(self.object, mem, new_bytes);
+                return self.vtable.realloc(self.object, mem, new_bytes);
             }
-            pub fn free(mem: ?*anyopaque) callconv(.c) ?*anyopaque {
+            pub fn free(mem: ?*anyopaque) callconv(.c) void {
                 return self.vtable.free(self.object, mem);
             }
         };
@@ -131,9 +139,9 @@ pub const AllocatorC99 = struct {
                 return self.*.vtable.calloc(self.object, element_count, element_size);
             }
             pub fn realloc(mem: ?*anyopaque, new_bytes: usize) callconv(.c) ?*anyopaque {
-                return self.*.vtable.calloc(self.object, mem, new_bytes);
+                return self.*.vtable.realloc(self.object, mem, new_bytes);
             }
-            pub fn free(mem: ?*anyopaque) callconv(.c) ?*anyopaque {
+            pub fn free(mem: ?*anyopaque) callconv(.c) void {
                 return self.*.vtable.free(self.object, mem);
             }
         };
@@ -154,9 +162,9 @@ pub const AllocatorC99 = struct {
                 return self.vtable.calloc(self.object, element_count, element_size);
             }
             pub export fn realloc(mem: ?*anyopaque, new_bytes: usize) callconv(.c) ?*anyopaque {
-                return self.vtable.calloc(self.object, mem, new_bytes);
+                return self.vtable.realloc(self.object, mem, new_bytes);
             }
-            pub export fn free(mem: ?*anyopaque) callconv(.c) ?*anyopaque {
+            pub export fn free(mem: ?*anyopaque) callconv(.c) void {
                 return self.vtable.free(self.object, mem);
             }
         };
@@ -177,9 +185,9 @@ pub const AllocatorC99 = struct {
                 return self.*.vtable.calloc(self.object, element_count, element_size);
             }
             pub export fn realloc(mem: ?*anyopaque, new_bytes: usize) callconv(.c) ?*anyopaque {
-                return self.*.vtable.calloc(self.object, mem, new_bytes);
+                return self.*.vtable.realloc(self.object, mem, new_bytes);
             }
-            pub export fn free(mem: ?*anyopaque) callconv(.c) ?*anyopaque {
+            pub export fn free(mem: ?*anyopaque) callconv(.c) void {
                 return self.*.vtable.free(self.object, mem);
             }
         };
@@ -201,9 +209,9 @@ pub const AllocatorC99 = struct {
             }
             pub fn realloc(userdata: ?*anyopaque, mem: ?*anyopaque, new_bytes: usize) callconv(.c) ?*anyopaque {
                 const self: *const AllocatorC99 = @ptrCast(@alignCast(userdata.?));
-                return self.vtable.calloc(self.object, mem, new_bytes);
+                return self.vtable.realloc(self.object, mem, new_bytes);
             }
-            pub fn free(userdata: ?*anyopaque, mem: ?*anyopaque) callconv(.c) ?*anyopaque {
+            pub fn free(userdata: ?*anyopaque, mem: ?*anyopaque) callconv(.c) void {
                 const self: *const AllocatorC99 = @ptrCast(@alignCast(userdata.?));
                 return self.vtable.free(self.object, mem);
             }
@@ -226,9 +234,9 @@ pub const AllocatorC99 = struct {
             }
             pub export fn realloc(userdata: ?*anyopaque, mem: ?*anyopaque, new_bytes: usize) callconv(.c) ?*anyopaque {
                 const self: *const AllocatorC99 = @ptrCast(@alignCast(userdata.?));
-                return self.vtable.calloc(self.object, mem, new_bytes);
+                return self.vtable.realloc(self.object, mem, new_bytes);
             }
-            pub export fn free(userdata: ?*anyopaque, mem: ?*anyopaque) callconv(.c) ?*anyopaque {
+            pub export fn free(userdata: ?*anyopaque, mem: ?*anyopaque) callconv(.c) void {
                 const self: *const AllocatorC99 = @ptrCast(@alignCast(userdata.?));
                 return self.vtable.free(self.object, mem);
             }
@@ -251,9 +259,9 @@ pub const AllocatorC99 = struct {
             }
             pub fn realloc(mem: ?*anyopaque, new_bytes: usize, userdata: ?*anyopaque) callconv(.c) ?*anyopaque {
                 const self: *const AllocatorC99 = @ptrCast(@alignCast(userdata.?));
-                return self.vtable.calloc(self.object, mem, new_bytes);
+                return self.vtable.realloc(self.object, mem, new_bytes);
             }
-            pub fn free(mem: ?*anyopaque, userdata: ?*anyopaque) callconv(.c) ?*anyopaque {
+            pub fn free(mem: ?*anyopaque, userdata: ?*anyopaque) callconv(.c) void {
                 const self: *const AllocatorC99 = @ptrCast(@alignCast(userdata.?));
                 return self.vtable.free(self.object, mem);
             }
@@ -276,9 +284,9 @@ pub const AllocatorC99 = struct {
             }
             pub export fn realloc(mem: ?*anyopaque, new_bytes: usize, userdata: ?*anyopaque) callconv(.c) ?*anyopaque {
                 const self: *const AllocatorC99 = @ptrCast(@alignCast(userdata.?));
-                return self.vtable.calloc(self.object, mem, new_bytes);
+                return self.vtable.realloc(self.object, mem, new_bytes);
             }
-            pub export fn free(mem: ?*anyopaque, userdata: ?*anyopaque) callconv(.c) ?*anyopaque {
+            pub export fn free(mem: ?*anyopaque, userdata: ?*anyopaque) callconv(.c) void {
                 const self: *const AllocatorC99 = @ptrCast(@alignCast(userdata.?));
                 return self.vtable.free(self.object, mem);
             }
@@ -322,14 +330,23 @@ pub fn ZigToC99AllocatorWrapper(comptime ALLOC_SOURCE: AllocSource) type {
             };
         }
 
-        fn alloc_internal(self: Self, bytes: usize, comptime MODE: ZC99AllocInternalMode, old: if (MODE == .REALLOC) []u8 else void) callconv(.c) ?*anyopaque {
+        fn alloc_internal(self: Self, bytes: usize, comptime MODE: ZC99AllocInternalMode, old: if (MODE == .REALLOC) []u8 else void) ?*anyopaque {
+            if (math.maxInt(usize) - MAX_ALIGN_C < bytes) {
+                if (comptime build.link_libc) {
+                    std.c._errno().* = ENOMEM;
+                }
+                return null;
+            }
             const bytes_plus_header = bytes + MAX_ALIGN_C;
             const ptr_or_null: ?[*]u8 = switch (comptime MODE) {
                 .MALLOC, .CALLOC => self.alloc.alloc_raw_native(bytes_plus_header, MAX_ALIGN_C_POW_2, self.passed),
                 .REALLOC => self.alloc.realloc_raw_native(old, old.len, bytes_plus_header, MAX_ALIGN_C_POW_2, self.passed),
             };
             if (ptr_or_null == null) {
-                std.c._errno().* = ENOMEM;
+                if (comptime build.link_libc) {
+                    std.c._errno().* = ENOMEM;
+                }
+
                 return null;
             }
             const header: [*]CAllocationHeader = @ptrCast(@alignCast(ptr_or_null.?));
@@ -357,7 +374,7 @@ pub fn ZigToC99AllocatorWrapper(comptime ALLOC_SOURCE: AllocSource) type {
         /// The allocation will be `@sizeOf(CAllocationHeader)` bytes (`MAX_ALIGN_C` bytes) larger than requested, and the length of the allocation
         /// will be stored in the header. This allows O(1) retrieval of the length with no additional auxiliary tracker.
         pub inline fn malloc(self: Self, bytes: usize) ?*anyopaque {
-            return self.alloc_internal(bytes, .MALLOC, null);
+            return self.alloc_internal(bytes, .MALLOC, {});
         }
 
         /// Returns a pointer to the new memory or `null` on error
@@ -369,8 +386,14 @@ pub fn ZigToC99AllocatorWrapper(comptime ALLOC_SOURCE: AllocSource) type {
         /// The allocation will be `@sizeOf(CAllocationHeader)` bytes (`MAX_ALIGN_C` bytes) larger than requested, and the length of the allocation
         /// will be stored in the header. This allows O(1) retrieval of the length with no additional auxiliary tracker.
         pub inline fn calloc(self: Self, element_count: usize, element_size: usize) ?*anyopaque {
-            const bytes = element_count * element_size;
-            return self.alloc_internal(bytes, .CALLOC, null);
+            const bytes: usize, const overflow: u1 = @mulWithOverflow(element_count, element_size);
+            if (overflow == 1) {
+                if (comptime build.link_libc) {
+                    std.c._errno().* = ENOMEM;
+                }
+                return null;
+            }
+            return self.alloc_internal(bytes, .CALLOC, {});
         }
 
         /// Returns a pointer to the new memory or `null` on error
@@ -389,7 +412,7 @@ pub fn ZigToC99AllocatorWrapper(comptime ALLOC_SOURCE: AllocSource) type {
         pub inline fn free(self: Self, mem: ?*anyopaque) void {
             if (mem == null) return;
             const total_size, const total_ptr = get_size_and_total_ptr(mem.?);
-            self.alloc.free_raw_native(total_ptr[0..total_size], MAX_ALIGN_C_POW_2, {});
+            self.alloc.free_raw_native(total_ptr[0..total_size], MAX_ALIGN_C_POW_2, self.passed);
         }
 
         /// This is one option for providing an allocator to a C library,
@@ -407,7 +430,7 @@ pub fn ZigToC99AllocatorWrapper(comptime ALLOC_SOURCE: AllocSource) type {
                 pub export fn realloc(mem: ?*anyopaque, new_bytes: usize) callconv(.c) ?*anyopaque {
                     return alloc_wrapper.realloc(mem, new_bytes);
                 }
-                pub export fn free(mem: ?*anyopaque) callconv(.c) ?*anyopaque {
+                pub export fn free(mem: ?*anyopaque) callconv(.c) void {
                     return alloc_wrapper.free(mem);
                 }
             };
@@ -428,7 +451,7 @@ pub fn ZigToC99AllocatorWrapper(comptime ALLOC_SOURCE: AllocSource) type {
                 pub export fn realloc(mem: ?*anyopaque, new_bytes: usize) callconv(.c) ?*anyopaque {
                     return alloc_wrapper.*.realloc(mem, new_bytes);
                 }
-                pub export fn free(mem: ?*anyopaque) callconv(.c) ?*anyopaque {
+                pub export fn free(mem: ?*anyopaque) callconv(.c) void {
                     return alloc_wrapper.*.free(mem);
                 }
             };
@@ -449,7 +472,7 @@ pub fn ZigToC99AllocatorWrapper(comptime ALLOC_SOURCE: AllocSource) type {
                 pub fn realloc(mem: ?*anyopaque, new_bytes: usize) callconv(.c) ?*anyopaque {
                     return alloc_wrapper.realloc(mem, new_bytes);
                 }
-                pub fn free(mem: ?*anyopaque) callconv(.c) ?*anyopaque {
+                pub fn free(mem: ?*anyopaque) callconv(.c) void {
                     return alloc_wrapper.free(mem);
                 }
             };
@@ -470,7 +493,7 @@ pub fn ZigToC99AllocatorWrapper(comptime ALLOC_SOURCE: AllocSource) type {
                 pub fn realloc(mem: ?*anyopaque, new_bytes: usize) callconv(.c) ?*anyopaque {
                     return alloc_wrapper.*.realloc(mem, new_bytes);
                 }
-                pub fn free(mem: ?*anyopaque) callconv(.c) ?*anyopaque {
+                pub fn free(mem: ?*anyopaque) callconv(.c) void {
                     return alloc_wrapper.*.free(mem);
                 }
             };
@@ -482,20 +505,20 @@ pub fn ZigToC99AllocatorWrapper(comptime ALLOC_SOURCE: AllocSource) type {
         /// This is for memory callbacks that accept the user allocator structure as the first parameter
         pub fn ExportCallbacksUserdataFirst() type {
             return struct {
-                pub export fn malloc(usersata: ?*anyopaque, bytes: usize) callconv(.c) ?*anyopaque {
-                    const alloc_wrapper: *Self = @ptrCast(@alignCast(usersata.?));
+                pub export fn malloc(userdata: ?*anyopaque, bytes: usize) callconv(.c) ?*anyopaque {
+                    const alloc_wrapper: *Self = @ptrCast(@alignCast(userdata.?));
                     return alloc_wrapper.malloc(bytes);
                 }
-                pub export fn calloc(usersata: ?*anyopaque, element_count: usize, element_size: usize) callconv(.c) ?*anyopaque {
-                    const alloc_wrapper: *Self = @ptrCast(@alignCast(usersata.?));
+                pub export fn calloc(userdata: ?*anyopaque, element_count: usize, element_size: usize) callconv(.c) ?*anyopaque {
+                    const alloc_wrapper: *Self = @ptrCast(@alignCast(userdata.?));
                     return alloc_wrapper.calloc(element_count, element_size);
                 }
-                pub export fn realloc(usersata: ?*anyopaque, mem: ?*anyopaque, new_bytes: usize) callconv(.c) ?*anyopaque {
-                    const alloc_wrapper: *Self = @ptrCast(@alignCast(usersata.?));
+                pub export fn realloc(userdata: ?*anyopaque, mem: ?*anyopaque, new_bytes: usize) callconv(.c) ?*anyopaque {
+                    const alloc_wrapper: *Self = @ptrCast(@alignCast(userdata.?));
                     return alloc_wrapper.realloc(mem, new_bytes);
                 }
-                pub export fn free(usersata: ?*anyopaque, mem: ?*anyopaque) callconv(.c) ?*anyopaque {
-                    const alloc_wrapper: *Self = @ptrCast(@alignCast(usersata.?));
+                pub export fn free(userdata: ?*anyopaque, mem: ?*anyopaque) callconv(.c) void {
+                    const alloc_wrapper: *Self = @ptrCast(@alignCast(userdata.?));
                     return alloc_wrapper.free(mem);
                 }
             };
@@ -507,20 +530,20 @@ pub fn ZigToC99AllocatorWrapper(comptime ALLOC_SOURCE: AllocSource) type {
         /// This is for memory callbacks that accept the user allocator structure as the first parameter
         pub fn CallbacksUserdataFirst() type {
             return struct {
-                pub fn malloc(usersata: ?*anyopaque, bytes: usize) callconv(.c) ?*anyopaque {
-                    const alloc_wrapper: *Self = @ptrCast(@alignCast(usersata.?));
+                pub fn malloc(userdata: ?*anyopaque, bytes: usize) callconv(.c) ?*anyopaque {
+                    const alloc_wrapper: *Self = @ptrCast(@alignCast(userdata.?));
                     return alloc_wrapper.malloc(bytes);
                 }
-                pub fn calloc(usersata: ?*anyopaque, element_count: usize, element_size: usize) callconv(.c) ?*anyopaque {
-                    const alloc_wrapper: *Self = @ptrCast(@alignCast(usersata.?));
+                pub fn calloc(userdata: ?*anyopaque, element_count: usize, element_size: usize) callconv(.c) ?*anyopaque {
+                    const alloc_wrapper: *Self = @ptrCast(@alignCast(userdata.?));
                     return alloc_wrapper.calloc(element_count, element_size);
                 }
-                pub fn realloc(usersata: ?*anyopaque, mem: ?*anyopaque, new_bytes: usize) callconv(.c) ?*anyopaque {
-                    const alloc_wrapper: *Self = @ptrCast(@alignCast(usersata.?));
+                pub fn realloc(userdata: ?*anyopaque, mem: ?*anyopaque, new_bytes: usize) callconv(.c) ?*anyopaque {
+                    const alloc_wrapper: *Self = @ptrCast(@alignCast(userdata.?));
                     return alloc_wrapper.realloc(mem, new_bytes);
                 }
-                pub fn free(usersata: ?*anyopaque, mem: ?*anyopaque) callconv(.c) ?*anyopaque {
-                    const alloc_wrapper: *Self = @ptrCast(@alignCast(usersata.?));
+                pub fn free(userdata: ?*anyopaque, mem: ?*anyopaque) callconv(.c) void {
+                    const alloc_wrapper: *Self = @ptrCast(@alignCast(userdata.?));
                     return alloc_wrapper.free(mem);
                 }
             };
@@ -532,20 +555,20 @@ pub fn ZigToC99AllocatorWrapper(comptime ALLOC_SOURCE: AllocSource) type {
         /// This is for memory callbacks that accept the user allocator structure as the last parameter
         pub fn ExportCallbacksUserdataLast() type {
             return struct {
-                pub export fn malloc(bytes: usize, usersata: ?*anyopaque) callconv(.c) ?*anyopaque {
-                    const alloc_wrapper: *Self = @ptrCast(@alignCast(usersata.?));
+                pub export fn malloc(bytes: usize, userdata: ?*anyopaque) callconv(.c) ?*anyopaque {
+                    const alloc_wrapper: *Self = @ptrCast(@alignCast(userdata.?));
                     return alloc_wrapper.malloc(bytes);
                 }
-                pub export fn calloc(element_count: usize, element_size: usize, usersata: ?*anyopaque) callconv(.c) ?*anyopaque {
-                    const alloc_wrapper: *Self = @ptrCast(@alignCast(usersata.?));
+                pub export fn calloc(element_count: usize, element_size: usize, userdata: ?*anyopaque) callconv(.c) ?*anyopaque {
+                    const alloc_wrapper: *Self = @ptrCast(@alignCast(userdata.?));
                     return alloc_wrapper.calloc(element_count, element_size);
                 }
-                pub export fn realloc(mem: ?*anyopaque, new_bytes: usize, usersata: ?*anyopaque) callconv(.c) ?*anyopaque {
-                    const alloc_wrapper: *Self = @ptrCast(@alignCast(usersata.?));
+                pub export fn realloc(mem: ?*anyopaque, new_bytes: usize, userdata: ?*anyopaque) callconv(.c) ?*anyopaque {
+                    const alloc_wrapper: *Self = @ptrCast(@alignCast(userdata.?));
                     return alloc_wrapper.realloc(mem, new_bytes);
                 }
-                pub export fn free(mem: ?*anyopaque, usersata: ?*anyopaque) callconv(.c) ?*anyopaque {
-                    const alloc_wrapper: *Self = @ptrCast(@alignCast(usersata.?));
+                pub export fn free(mem: ?*anyopaque, userdata: ?*anyopaque) callconv(.c) void {
+                    const alloc_wrapper: *Self = @ptrCast(@alignCast(userdata.?));
                     return alloc_wrapper.free(mem);
                 }
             };
@@ -557,20 +580,20 @@ pub fn ZigToC99AllocatorWrapper(comptime ALLOC_SOURCE: AllocSource) type {
         /// This is for memory callbacks that accept the user allocator structure as the last parameter
         pub fn CallbacksUserdataLast() type {
             return struct {
-                pub fn malloc(bytes: usize, usersata: ?*anyopaque) callconv(.c) ?*anyopaque {
-                    const alloc_wrapper: *Self = @ptrCast(@alignCast(usersata.?));
+                pub fn malloc(bytes: usize, userdata: ?*anyopaque) callconv(.c) ?*anyopaque {
+                    const alloc_wrapper: *Self = @ptrCast(@alignCast(userdata.?));
                     return alloc_wrapper.malloc(bytes);
                 }
-                pub fn calloc(element_count: usize, element_size: usize, usersata: ?*anyopaque) callconv(.c) ?*anyopaque {
-                    const alloc_wrapper: *Self = @ptrCast(@alignCast(usersata.?));
+                pub fn calloc(element_count: usize, element_size: usize, userdata: ?*anyopaque) callconv(.c) ?*anyopaque {
+                    const alloc_wrapper: *Self = @ptrCast(@alignCast(userdata.?));
                     return alloc_wrapper.calloc(element_count, element_size);
                 }
-                pub fn realloc(mem: ?*anyopaque, new_bytes: usize, usersata: ?*anyopaque) callconv(.c) ?*anyopaque {
-                    const alloc_wrapper: *Self = @ptrCast(@alignCast(usersata.?));
+                pub fn realloc(mem: ?*anyopaque, new_bytes: usize, userdata: ?*anyopaque) callconv(.c) ?*anyopaque {
+                    const alloc_wrapper: *Self = @ptrCast(@alignCast(userdata.?));
                     return alloc_wrapper.realloc(mem, new_bytes);
                 }
-                pub fn free(mem: ?*anyopaque, usersata: ?*anyopaque) callconv(.c) ?*anyopaque {
-                    const alloc_wrapper: *Self = @ptrCast(@alignCast(usersata.?));
+                pub fn free(mem: ?*anyopaque, userdata: ?*anyopaque) callconv(.c) void {
+                    const alloc_wrapper: *Self = @ptrCast(@alignCast(userdata.?));
                     return alloc_wrapper.free(mem);
                 }
             };
