@@ -49,6 +49,7 @@ pub const Infallible = @import("./Allocator_Infallible.zig");
 pub const Dummy = @import("./Allocator_Dummy.zig");
 pub const QuickBucketAlloc = @import("./Allocator_QuickBucket.zig");
 pub const BucketSlabs = @import("./Allocator_BucketSlabs.zig");
+pub const C_Allocator = @import("./Allocator_C.zig");
 
 comptime {
     if (build.is_test) {
@@ -57,6 +58,7 @@ comptime {
         _ = @import("./Allocator_QuickBucket.zig");
         _ = @import("./Allocator_BucketSlabs.zig");
         _ = @import("./Allocator_Tests.zig");
+        _ = @import("./Allocator_C.zig");
     }
 }
 
