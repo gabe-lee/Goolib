@@ -224,6 +224,60 @@ const WrappedLocalAlloc = struct {
     }
 };
 
+/// A compliant allocator that provides both the wrapper and native compliance
+/// families. Its wrapper functions deliberately fail, so tests can prove that
+/// native-input methods prefer the native compliance functions.
+const DualLocalAlloc = struct {
+    backing: Allocator,
+
+    pub const POINTER_SOURCE = PointerSource.native_pointer();
+    pub const PointerU8 = PointerModule.Pointer(u8, POINTER_SOURCE);
+    pub const NullablePointerU8 = PointerModule.NullablePointer(u8, POINTER_SOURCE);
+
+    pub fn alloc_raw_native(self: *DualLocalAlloc, size: usize, alignment: Alignment) ?[*]u8 {
+        return self.backing.rawAlloc(size, alignment, @returnAddress());
+    }
+    pub fn free_raw_native(self: *DualLocalAlloc, memory: []u8, alignment: Alignment) void {
+        self.backing.rawFree(memory, alignment, @returnAddress());
+    }
+    pub fn resize_raw_native(self: *DualLocalAlloc, memory: []u8, new_len: usize, alignment: Alignment) bool {
+        return self.backing.rawResize(memory, alignment, new_len, @returnAddress());
+    }
+    pub fn remap_raw_native(self: *DualLocalAlloc, memory: []u8, new_len: usize, alignment: Alignment) ?[*]u8 {
+        return self.backing.rawRemap(memory, alignment, new_len, @returnAddress());
+    }
+
+    pub fn alloc_raw_wrapper(self: *DualLocalAlloc, len: usize, alignment: PowerOf2) NullablePointerU8 {
+        _ = self;
+        _ = len;
+        _ = alignment;
+        @panic("wrapper compliance should not be used when native compliance is available");
+    }
+    pub fn free_raw_wrapper(self: *DualLocalAlloc, ptr: PointerU8, len: usize, alignment: PowerOf2) void {
+        _ = self;
+        _ = ptr;
+        _ = len;
+        _ = alignment;
+        @panic("wrapper compliance should not be used when native compliance is available");
+    }
+    pub fn resize_raw_wrapper(self: *DualLocalAlloc, ptr: PointerU8, old_len: usize, new_len: usize, alignment: PowerOf2) bool {
+        _ = self;
+        _ = ptr;
+        _ = old_len;
+        _ = new_len;
+        _ = alignment;
+        @panic("wrapper compliance should not be used when native compliance is available");
+    }
+    pub fn remap_raw_wrapper(self: *DualLocalAlloc, ptr: PointerU8, old_len: usize, new_len: usize, alignment: PowerOf2) NullablePointerU8 {
+        _ = self;
+        _ = ptr;
+        _ = old_len;
+        _ = new_len;
+        _ = alignment;
+        @panic("wrapper compliance should not be used when native compliance is available");
+    }
+};
+
 /// A minimal compliant allocator whose `POINTER_SOURCE` is a static address
 /// resolver. Handles are `u32` byte offsets into a global buffer, so the
 /// adapter's wrapper path has to resolve them through the source.
@@ -247,6 +301,22 @@ const RESOLVER = PointerModule.StaticAddressResolver{
         .RESOLVE = resolverResolve,
         .INCREMENT = resolverIncrement,
         .DECREMENT = resolverDecrement,
+    } },
+    .ADDRESS_GRANULARITY = ._1,
+};
+
+fn resolverReverse(addr: usize) u32 {
+    return @intCast(addr - @intFromPtr(&resolver_heap[0]));
+}
+
+const RESOLVER_REVERSIBLE = PointerModule.StaticAddressResolver{
+    .FUNCS = .{ .U32 = .{
+        .HAS_NULL_VALUE = true,
+        .NULL_VALUE = std.math.maxInt(u32),
+        .RESOLVE = resolverResolve,
+        .INCREMENT = resolverIncrement,
+        .DECREMENT = resolverDecrement,
+        .REVERSE = resolverReverse,
     } },
     .ADDRESS_GRANULARITY = ._1,
 };
@@ -286,6 +356,69 @@ const ResolverLocalAlloc = struct {
         _ = alignment;
         _ = self;
         return NullablePointerU8.new_null();
+    }
+};
+
+/// Like `ResolverLocalAlloc`, but the resolver can reverse a native address
+/// back into a handle. That makes native-input adapter methods usable even
+/// though the allocator only implements the wrapper compliance family.
+const ReversibleResolverLocalAlloc = struct {
+    bump: usize = 0,
+
+    pub const POINTER_SOURCE = PointerSource.static_address_resolver(RESOLVER_REVERSIBLE);
+    pub const PointerU8 = PointerModule.Pointer(u8, POINTER_SOURCE);
+    pub const NullablePointerU8 = PointerModule.NullablePointer(u8, POINTER_SOURCE);
+
+    pub fn alloc_raw_wrapper(self: *ReversibleResolverLocalAlloc, len: usize, alignment: PowerOf2) NullablePointerU8 {
+        const aligned = std.mem.alignForward(usize, self.bump, alignment.value_as_type(usize));
+        const end = aligned + len;
+        if (end > resolver_heap.len) return NullablePointerU8.new_null();
+        self.bump = end;
+        return NullablePointerU8.new_from(@intCast(aligned));
+    }
+    pub fn free_raw_wrapper(self: *ReversibleResolverLocalAlloc, ptr: PointerU8, len: usize, alignment: PowerOf2) void {
+        _ = ptr;
+        _ = len;
+        _ = alignment;
+        _ = self;
+    }
+    pub fn resize_raw_wrapper(self: *ReversibleResolverLocalAlloc, ptr: PointerU8, old_len: usize, new_len: usize, alignment: PowerOf2) bool {
+        _ = ptr;
+        _ = old_len;
+        _ = new_len;
+        _ = alignment;
+        _ = self;
+        return false;
+    }
+    pub fn remap_raw_wrapper(self: *ReversibleResolverLocalAlloc, ptr: PointerU8, old_len: usize, new_len: usize, alignment: PowerOf2) NullablePointerU8 {
+        _ = ptr;
+        _ = old_len;
+        _ = new_len;
+        _ = alignment;
+        _ = self;
+        return NullablePointerU8.new_null();
+    }
+};
+
+/// A resolver-backed allocator that only implements the native compliance
+/// family. The adapter cannot reverse handles, but it can still expose the
+/// native-input methods by calling these native functions directly.
+const NativeOnlyResolverLocalAlloc = struct {
+    backing: Allocator,
+
+    pub const POINTER_SOURCE = PointerSource.static_address_resolver(RESOLVER);
+
+    pub fn alloc_raw_native(self: *NativeOnlyResolverLocalAlloc, size: usize, alignment: Alignment) ?[*]u8 {
+        return self.backing.rawAlloc(size, alignment, @returnAddress());
+    }
+    pub fn free_raw_native(self: *NativeOnlyResolverLocalAlloc, memory: []u8, alignment: Alignment) void {
+        self.backing.rawFree(memory, alignment, @returnAddress());
+    }
+    pub fn resize_raw_native(self: *NativeOnlyResolverLocalAlloc, memory: []u8, new_len: usize, alignment: Alignment) bool {
+        return self.backing.rawResize(memory, alignment, new_len, @returnAddress());
+    }
+    pub fn remap_raw_native(self: *NativeOnlyResolverLocalAlloc, memory: []u8, new_len: usize, alignment: Alignment) ?[*]u8 {
+        return self.backing.rawRemap(memory, alignment, new_len, @returnAddress());
     }
 };
 
@@ -355,7 +488,11 @@ const WrappedPassedAdapter = AllocMod.AllocatorAdapter(AllocSource.compliant_ins
 const WrappedComptimeAdapter = AllocMod.AllocatorAdapter(AllocSource.compliant_instantiated_allocator_comptime_ptr(WrappedLocalAlloc, &wrapped_comptime_alloc_state));
 
 const ResolverCachedAdapter = AllocMod.AllocatorAdapter(AllocSource.compliant_instantiated_allocator_cached_ptr(ResolverLocalAlloc));
+const ReversibleResolverCachedAdapter = AllocMod.AllocatorAdapter(AllocSource.compliant_instantiated_allocator_cached_ptr(ReversibleResolverLocalAlloc));
+const NativeOnlyResolverCachedAdapter = AllocMod.AllocatorAdapter(AllocSource.compliant_instantiated_allocator_cached_ptr(NativeOnlyResolverLocalAlloc));
+const DualCachedAdapter = AllocMod.AllocatorAdapter(AllocSource.compliant_instantiated_allocator_cached_ptr(DualLocalAlloc));
 var resolver_alloc_state: ResolverLocalAlloc = .{};
+var reversible_resolver_alloc_state: ReversibleResolverLocalAlloc = .{};
 
 fn fillSlice(memory: []u8, value: u8) void {
     @memset(memory, value);
@@ -1538,6 +1675,48 @@ test "AllocatorAdapter -> source metadata maps each mode to the right storage" {
     try testing.expect(WrappedCachedAdapter.POINTER_SOURCE_IS_NATIVE);
     try testing.expect(NativeCachedAdapter.POINTER_SOURCE == .NATIVE);
     try testing.expect(WrappedCachedAdapter.POINTER_SOURCE == .NATIVE);
+
+    // Native-pointer acceptance is independent from whether the allocator
+    // implements the wrapper or native compliance family.
+    const NATIVE_PTR_SOURCE = comptime PointerSource.native_pointer();
+    const RESOLVER_PTR_SOURCE = comptime PointerSource.static_address_resolver(RESOLVER);
+    const REVERSIBLE_PTR_SOURCE = comptime PointerSource.static_address_resolver(RESOLVER_REVERSIBLE);
+    try testing.expect(NATIVE_PTR_SOURCE.ACCEPTS_NATIVE_POINTERS());
+    try testing.expect(!RESOLVER_PTR_SOURCE.ACCEPTS_NATIVE_POINTERS());
+    try testing.expect(REVERSIBLE_PTR_SOURCE.ACCEPTS_NATIVE_POINTERS());
+
+    const CACHED_SOURCE = comptime AllocSource.cached_allocator_interface();
+    const NATIVE_SOURCE = comptime AllocSource.compliant_instantiated_allocator_cached_ptr(NativeLocalAlloc);
+    const WRAPPED_SOURCE = comptime AllocSource.compliant_instantiated_allocator_cached_ptr(WrappedLocalAlloc);
+    const RESOLVER_SOURCE = comptime AllocSource.compliant_instantiated_allocator_cached_ptr(ResolverLocalAlloc);
+    const REVERSIBLE_SOURCE = comptime AllocSource.compliant_instantiated_allocator_cached_ptr(ReversibleResolverLocalAlloc);
+    const NATIVE_ONLY_RESOLVER_SOURCE = comptime AllocSource.compliant_instantiated_allocator_cached_ptr(NativeOnlyResolverLocalAlloc);
+    try testing.expect(CACHED_SOURCE.ACCEPTS_NATIVE_POINTERS());
+    try testing.expect(NATIVE_SOURCE.ACCEPTS_NATIVE_POINTERS());
+    try testing.expect(WRAPPED_SOURCE.ACCEPTS_NATIVE_POINTERS());
+    try testing.expect(!RESOLVER_SOURCE.ACCEPTS_NATIVE_POINTERS());
+    try testing.expect(REVERSIBLE_SOURCE.ACCEPTS_NATIVE_POINTERS());
+    try testing.expect(NATIVE_ONLY_RESOLVER_SOURCE.ACCEPTS_NATIVE_POINTERS());
+
+    try testing.expect(NativeCachedAdapter.HAS_NATIVE_COMPLIANCE);
+    try testing.expect(!NativeCachedAdapter.HAS_WRAPPER_COMPLIANCE);
+    try testing.expect(!WrappedCachedAdapter.HAS_NATIVE_COMPLIANCE);
+    try testing.expect(WrappedCachedAdapter.HAS_WRAPPER_COMPLIANCE);
+    try testing.expect(DualCachedAdapter.HAS_NATIVE_COMPLIANCE);
+    try testing.expect(DualCachedAdapter.HAS_WRAPPER_COMPLIANCE);
+    try testing.expect(DualCachedAdapter.ACCEPTS_NATIVE_POINTERS);
+
+    try testing.expect(!ResolverCachedAdapter.ACCEPTS_NATIVE_POINTERS);
+    try testing.expect(!ResolverCachedAdapter.POINTER_SOURCE_ACCEPTS_NATIVE_POINTERS);
+    try testing.expect(ReversibleResolverCachedAdapter.ACCEPTS_NATIVE_POINTERS);
+    try testing.expect(ReversibleResolverCachedAdapter.POINTER_SOURCE_ACCEPTS_NATIVE_POINTERS);
+    try testing.expect(!ReversibleResolverCachedAdapter.HAS_NATIVE_COMPLIANCE);
+    try testing.expect(ReversibleResolverCachedAdapter.HAS_WRAPPER_COMPLIANCE);
+
+    try testing.expect(NativeOnlyResolverCachedAdapter.ACCEPTS_NATIVE_POINTERS);
+    try testing.expect(!NativeOnlyResolverCachedAdapter.POINTER_SOURCE_ACCEPTS_NATIVE_POINTERS);
+    try testing.expect(NativeOnlyResolverCachedAdapter.HAS_NATIVE_COMPLIANCE);
+    try testing.expect(!NativeOnlyResolverCachedAdapter.HAS_WRAPPER_COMPLIANCE);
 }
 
 test "AllocatorAdapter -> std allocator interface for every interface-backed source" {
@@ -2133,6 +2312,128 @@ test "AllocatorAdapter -> compliant instantiated sources expose the right pointe
         fillSlice(bytes.slice_never_null(16), 0x66);
         adapter.free_bytes(bytes, 16, {});
     }
+}
+
+test "AllocatorAdapter -> native compliance is preferred over wrapper compliance" {
+    try testing.expect(DualCachedAdapter.HAS_WRAPPER_COMPLIANCE);
+    try testing.expect(DualCachedAdapter.HAS_NATIVE_COMPLIANCE);
+    try testing.expect(DualCachedAdapter.ACCEPTS_NATIVE_POINTERS);
+
+    var state = DualLocalAlloc{ .backing = testing.allocator };
+    const adapter = DualCachedAdapter.new(&state);
+
+    // These methods use the native compliance functions. If the adapter chose
+    // the wrapper family instead, the deliberately failing wrapper functions
+    // would panic.
+    const created = adapter.create_native(u64, {}) orelse return error.OutOfMemory;
+    created.* = 0xDEAD_BEEF;
+    const cloned = adapter.clone_one_native(u64, created, {}) orelse return error.OutOfMemory;
+    try testing.expectEqual(@as(u64, 0xDEAD_BEEF), cloned.*);
+    adapter.destroy_native(u64, cloned, {});
+    adapter.destroy_native(u64, created, {});
+
+    const bytes = adapter.alloc_bytes_native(32, {}) orelse return error.OutOfMemory;
+    fillSlice(bytes[0..32], 0x5A);
+    const grown = adapter.realloc_bytes_native(bytes[0..32], 128, {}) orelse return error.OutOfMemory;
+    try expectFilled(grown[0..32], 0x5A);
+    adapter.free_bytes_native(grown[0..128], {});
+
+    const aligned = adapter.alloc_bytes_with_align_native(ADAPTER_ALIGN_64, 24, {}) orelse return error.OutOfMemory;
+    try testing.expectEqual(@as(usize, 0), @intFromPtr(aligned) % 64);
+    adapter.free_bytes_with_align_native(ADAPTER_ALIGN_64, aligned[0..24], {});
+}
+
+test "AllocatorAdapter -> native aligned and slice-returning helpers" {
+    var state = DualLocalAlloc{ .backing = testing.allocator };
+    const adapter = DualCachedAdapter.new(&state);
+    const Aligned = struct { v: u32 align(64) };
+
+    const created = adapter.create_with_align_native(ADAPTER_ALIGN_64, u64, {}) orelse return error.OutOfMemory;
+    created.* = 0xF00D;
+    try testing.expectEqual(@as(usize, 0), @intFromPtr(created) % 64);
+    const cloned = adapter.clone_one_with_align_native(ADAPTER_ALIGN_64, u64, created, {}) orelse return error.OutOfMemory;
+    try testing.expectEqual(@as(u64, 0xF00D), cloned.*);
+    adapter.destroy_with_align_native(ADAPTER_ALIGN_64, u64, cloned, {});
+    adapter.destroy_with_align_native(ADAPTER_ALIGN_64, u64, created, {});
+
+    // Aligned remap and realloc return aligned slices, not raw many-pointers.
+    const memory = adapter.alloc_bytes_with_align_native(ADAPTER_ALIGN_64, 64, {}) orelse return error.OutOfMemory;
+    fillSlice(memory[0..64], 0x44);
+    const remapped = adapter.remap_bytes_with_align_native(ADAPTER_ALIGN_64, memory[0..64], 32, {}) orelse {
+        adapter.free_bytes_with_align_native(ADAPTER_ALIGN_64, memory[0..64], {});
+        return error.OutOfMemory;
+    };
+    try expectFilled(remapped[0..32], 0x44);
+    const grown = adapter.realloc_bytes_with_align_native(ADAPTER_ALIGN_64, remapped, 128, {}) orelse {
+        adapter.free_bytes_with_align_native(ADAPTER_ALIGN_64, remapped[0..32], {});
+        return error.OutOfMemory;
+    };
+    try expectFilled(grown[0..32], 0x44);
+    adapter.free_bytes_with_align_native(ADAPTER_ALIGN_64, grown[0..128], {});
+
+    const values = adapter.alloc_types_with_align_native(ADAPTER_ALIGN_64, Aligned, 4, {}) orelse return error.OutOfMemory;
+    values[0].v = 0xCAFE;
+    const values_remapped = adapter.remap_types_with_align_native(ADAPTER_ALIGN_64, Aligned, values[0..4], 2, {}) orelse {
+        adapter.free_types_with_align_native(ADAPTER_ALIGN_64, Aligned, values[0..4], {});
+        return error.OutOfMemory;
+    };
+    try testing.expectEqual(@as(u32, 0xCAFE), values_remapped[0].v);
+    const values_grown = adapter.realloc_types_with_align_native(ADAPTER_ALIGN_64, Aligned, values_remapped, 8, {}) orelse {
+        adapter.free_types_with_align_native(ADAPTER_ALIGN_64, Aligned, values_remapped[0..2], {});
+        return error.OutOfMemory;
+    };
+    try testing.expectEqual(@as(u32, 0xCAFE), values_grown[0].v);
+    adapter.free_types_with_align_native(ADAPTER_ALIGN_64, Aligned, values_grown[0..8], {});
+
+    const source = adapter.alloc_bytes_with_align_native(ADAPTER_ALIGN_64, 32, {}) orelse return error.OutOfMemory;
+    defer adapter.free_bytes_with_align_native(ADAPTER_ALIGN_64, source[0..32], {});
+    fillSlice(source[0..32], 0x55);
+
+    const cloned_aligned = adapter.clone_bytes_with_align_native(ADAPTER_ALIGN_64, source[0..32], {}) orelse return error.OutOfMemory;
+    try expectFilled(cloned_aligned[0..32], 0x55);
+    adapter.free_bytes_with_align_native(ADAPTER_ALIGN_64, cloned_aligned[0..32], {});
+
+    const slim = adapter.slim_clone_bytes_with_align_custom_data_len_native(ADAPTER_ALIGN_64, source[0..32], 8, {}) orelse return error.OutOfMemory;
+    try expectFilled(slim[0..8], 0x55);
+    adapter.free_bytes_with_align_native(ADAPTER_ALIGN_64, slim[0..8], {});
+}
+
+test "AllocatorAdapter -> reversible resolver adapts native pointers for native-input methods" {
+    reversible_resolver_alloc_state = .{};
+    const adapter = ReversibleResolverCachedAdapter.new(&reversible_resolver_alloc_state);
+
+    try testing.expect(!ReversibleResolverCachedAdapter.POINTER_SOURCE_IS_NATIVE);
+    try testing.expect(ReversibleResolverCachedAdapter.POINTER_SOURCE_ACCEPTS_NATIVE_POINTERS);
+    try testing.expect(ReversibleResolverCachedAdapter.ACCEPTS_NATIVE_POINTERS);
+
+    const bytes = adapter.alloc_bytes_native(32, {}) orelse return error.OutOfMemory;
+    fillSlice(bytes[0..32], 0x6A);
+    try expectFilled(bytes[0..32], 0x6A);
+
+    // The allocator only implements the wrapper family, so native inputs have
+    // to be reversed into handles before the wrapper functions are called.
+    const grown = adapter.realloc_bytes_native(bytes[0..32], 64, {}) orelse return error.OutOfMemory;
+    try expectFilled(grown[0..32], 0x6A);
+    adapter.free_bytes_native(grown[0..64], {});
+}
+
+test "AllocatorAdapter -> native compliance works without a reversible resolver" {
+    var state = NativeOnlyResolverLocalAlloc{ .backing = testing.allocator };
+    var adapter = NativeOnlyResolverCachedAdapter.new(&state);
+
+    try testing.expect(!NativeOnlyResolverCachedAdapter.POINTER_SOURCE_IS_NATIVE);
+    try testing.expect(!NativeOnlyResolverCachedAdapter.POINTER_SOURCE_ACCEPTS_NATIVE_POINTERS);
+    try testing.expect(NativeOnlyResolverCachedAdapter.HAS_NATIVE_COMPLIANCE);
+    try testing.expect(NativeOnlyResolverCachedAdapter.ACCEPTS_NATIVE_POINTERS);
+
+    const created = adapter.create_native(u32, {}) orelse return error.OutOfMemory;
+    created.* = 0x1234_5678;
+    try testing.expectEqual(@as(u32, 0x1234_5678), created.*);
+    adapter.destroy_native(u32, created, {});
+
+    // The std allocator interface is also usable because it is native-pointer
+    // based and the adapter can route it through native compliance.
+    try exerciseAdapterAllocator(adapter.interface());
 }
 
 test "AllocatorAdapter -> ListSlice .GAP_BUFFER with static resolver source" {

@@ -635,6 +635,16 @@ pub const PointerSource = union(PointerSourceKind) {
     pub fn native_raw_addresses_allowzero() PointerSource {
         return PointerSource{ .STATIC_RESOLVER = RESOLVER_RAW_ADDR_ALLOWZERO };
     }
+    /// Whether pointers from this source can be constructed from native pointers.
+    ///
+    /// This is true for `.NATIVE` sources, and for `.STATIC_RESOLVER` sources
+    /// whose resolver provides a `REVERSE` function.
+    pub fn ACCEPTS_NATIVE_POINTERS(comptime self: PointerSource) bool {
+        return switch (comptime self) {
+            .NATIVE => true,
+            .STATIC_RESOLVER => |RES| RES.CAN_BE_REVERSED(),
+        };
+    }
     pub fn InternalPtr(comptime self: PointerSource, comptime PTR_DEF: MakePtrDefNoSize) type {
         return switch (comptime self) {
             .NATIVE => MakePtrFromDef(PTR_DEF.to_make_ptr_def(.many)),
@@ -858,6 +868,7 @@ pub fn PointerAdvanced(comptime SOURCE_: PointerSource, comptime PTR_DEF_: MakeP
             .NATIVE => true,
             .STATIC_RESOLVER => |RES| RES.CAN_BE_REVERSED(),
         };
+        pub const ACCEPTS_NATIVE_POINTERS = CAN_BE_REVERSED;
         pub const ELEMENT = PTR_DEF.ELEMENT;
         pub const ELEMENT_SIZE = @sizeOf(PTR_DEF.ELEMENT);
         pub const IS_ALLOW_ZERO = PTR_DEF.ALLOW_ZERO == .ALLOW_ZERO;

@@ -75,54 +75,44 @@ pub const CompliantAllocIfaceAdapter = struct {
     alloc: Allocator = Dummy.allocator_panic_free_noop,
 };
 
-pub fn is_compliant_goolib_allocator_static(comptime T: type) struct { bool, PointerSource } {
-    if (!Types.type_has_decl_with_type(T, "POINTER_SOURCE", PointerSource)) return .{ false, PointerSource.native_pointer() };
-    const SOURCE: PointerSource = @field(T, "POINTER_SOURCE");
+pub fn is_compliant_goolib_allocator_static(comptime T: type) struct { bool, bool, PointerSource } {
+    const HAS_POINTER_SOURCE = Types.type_has_decl_with_type(T, "POINTER_SOURCE", PointerSource);
+    const SOURCE: PointerSource = if (HAS_POINTER_SOURCE) @field(T, "POINTER_SOURCE") else PointerSource.native_pointer();
     const PointerU8 = PointerFn(u8, SOURCE);
     const NullPointerU8 = NullablePointerFn(u8, SOURCE);
 
-    if (!Types.type_has_decl_with_type(T, "free_raw_wrapper", fn (PointerU8, usize, PowerOf2) void)) {
-        Assert.warn_unconditional(@src(), "type `{s}` declared a `pub const POINTER_SOURCE: PointerSource` declaration, but was missing a `pub fn free_raw_wrapper(ptr: Pointer(u8, SOURCE), len: usize, alignment: PowerOf2) void` function", .{});
-        return .{ false, PointerSource.native_pointer() };
-    }
-    if (!Types.type_has_decl_with_type(T, "remap_raw_wrapper", fn (PointerU8, usize, usize, PowerOf2) NullPointerU8)) {
-        Assert.warn_unconditional(@src(), "type `{s}` declared a `pub const POINTER_SOURCE: PointerSource` declaration, but was missing a `pub fn remap_raw_wrapper(ptr: Pointer(u8, SOURCE), old_len: usize, new_len: usize, alignment: PowerOf2) NullablePointer(u8, SOURCE)` function", .{});
-        return .{ false, PointerSource.native_pointer() };
-    }
-    if (!Types.type_has_decl_with_type(T, "resize_raw_wrapper", fn (PointerU8, usize, usize, PowerOf2) bool)) {
-        Assert.warn_unconditional(@src(), "type `{s}` declared a `pub const POINTER_SOURCE: PointerSource` declaration, but was missing a `pub fn resize_raw_wrapper(ptr: Pointer(u8, SOURCE), old_len: usize, new_len: usize, alignment: PowerOf2) bool` function", .{});
-        return .{ false, PointerSource.native_pointer() };
-    }
-    if (!Types.type_has_decl_with_type(T, "alloc_raw_wrapper", fn (usize, PowerOf2) NullPointerU8)) {
-        Assert.warn_unconditional(@src(), "type `{s}` declared a `pub const POINTER_SOURCE: PointerSource` declaration, but was missing a `pub fn alloc_raw_wrapper(len: usize, alignment: PowerOf2) NullablePointer(u8, SOURCE)` function", .{});
-        return .{ false, PointerSource.native_pointer() };
-    }
-    return .{ true, SOURCE };
+    const HAS_WRAPPER = HAS_POINTER_SOURCE and
+        Types.type_has_decl_with_type(T, "free_raw_wrapper", fn (PointerU8, usize, PowerOf2) void) and
+        Types.type_has_decl_with_type(T, "remap_raw_wrapper", fn (PointerU8, usize, usize, PowerOf2) NullPointerU8) and
+        Types.type_has_decl_with_type(T, "resize_raw_wrapper", fn (PointerU8, usize, usize, PowerOf2) bool) and
+        Types.type_has_decl_with_type(T, "alloc_raw_wrapper", fn (usize, PowerOf2) NullPointerU8);
+
+    const HAS_NATIVE = Types.type_has_decl_with_type(T, "free_raw_native", fn ([]u8, Alignment) void) and
+        Types.type_has_decl_with_type(T, "remap_raw_native", fn ([]u8, usize, Alignment) ?[*]u8) and
+        Types.type_has_decl_with_type(T, "resize_raw_native", fn ([]u8, usize, Alignment) bool) and
+        Types.type_has_decl_with_type(T, "alloc_raw_native", fn (usize, Alignment) ?[*]u8);
+
+    return .{ HAS_WRAPPER, HAS_NATIVE, SOURCE };
 }
 
-pub fn is_compliant_goolib_allocator_instantiated(comptime T: type) struct { bool, PointerSource } {
-    if (!Types.type_has_decl_with_type(T, "POINTER_SOURCE", PointerSource)) return .{ false, PointerSource.native_pointer() };
-    const SOURCE: PointerSource = @field(T, "POINTER_SOURCE");
+pub fn is_compliant_goolib_allocator_instantiated(comptime T: type) struct { bool, bool, PointerSource } {
+    const HAS_POINTER_SOURCE = Types.type_has_decl_with_type(T, "POINTER_SOURCE", PointerSource);
+    const SOURCE: PointerSource = if (HAS_POINTER_SOURCE) @field(T, "POINTER_SOURCE") else PointerSource.native_pointer();
     const PointerU8 = PointerFn(u8, SOURCE);
     const NullPointerU8 = NullablePointerFn(u8, SOURCE);
 
-    if (!Types.type_has_decl_with_type(T, "free_raw_wrapper", fn (*T, PointerU8, usize, PowerOf2) void)) {
-        Assert.warn_unconditional(@src(), "type `{s}` declared a `pub const POINTER_SOURCE: PointerSource` declaration, but was missing a `pub fn free_raw_wrapper(allocator: *T, ptr: Pointer(u8, SOURCE), len: usize, alignment: PowerOf2) void` function", .{});
-        return .{ false, PointerSource.native_pointer() };
-    }
-    if (!Types.type_has_decl_with_type(T, "remap_raw_wrapper", fn (*T, PointerU8, usize, usize, PowerOf2) NullPointerU8)) {
-        Assert.warn_unconditional(@src(), "type `{s}` declared a `pub const POINTER_SOURCE: PointerSource` declaration, but was missing a `pub fn remap_raw_wrapper(allocator: *T, ptr: Pointer(u8, SOURCE), old_len: usize, new_len: usize, alignment: PowerOf2) NullablePointer(u8, SOURCE)` function", .{});
-        return .{ false, PointerSource.native_pointer() };
-    }
-    if (!Types.type_has_decl_with_type(T, "resize_raw_wrapper", fn (*T, PointerU8, usize, usize, PowerOf2) bool)) {
-        Assert.warn_unconditional(@src(), "type `{s}` declared a `pub const POINTER_SOURCE: PointerSource` declaration, but was missing a `pub fn resize_raw_wrapper(allocator: *T, ptr: Pointer(u8, SOURCE), old_len: usize, new_len: usize, alignment: PowerOf2) bool` function", .{});
-        return .{ false, PointerSource.native_pointer() };
-    }
-    if (!Types.type_has_decl_with_type(T, "alloc_raw_wrapper", fn (*T, usize, PowerOf2) NullPointerU8)) {
-        Assert.warn_unconditional(@src(), "type `{s}` declared a `pub const POINTER_SOURCE: PointerSource` declaration, but was missing a `pub fn alloc_raw_wrapper(allocator: *T, len: usize, alignment: PowerOf2) NullablePointer(u8, SOURCE)` function", .{});
-        return .{ false, PointerSource.native_pointer() };
-    }
-    return .{ true, SOURCE };
+    const HAS_WRAPPER = HAS_POINTER_SOURCE and
+        Types.type_has_decl_with_type(T, "free_raw_wrapper", fn (*T, PointerU8, usize, PowerOf2) void) and
+        Types.type_has_decl_with_type(T, "remap_raw_wrapper", fn (*T, PointerU8, usize, usize, PowerOf2) NullPointerU8) and
+        Types.type_has_decl_with_type(T, "resize_raw_wrapper", fn (*T, PointerU8, usize, usize, PowerOf2) bool) and
+        Types.type_has_decl_with_type(T, "alloc_raw_wrapper", fn (*T, usize, PowerOf2) NullPointerU8);
+
+    const HAS_NATIVE = Types.type_has_decl_with_type(T, "free_raw_native", fn (*T, []u8, Alignment) void) and
+        Types.type_has_decl_with_type(T, "remap_raw_native", fn (*T, []u8, usize, Alignment) ?[*]u8) and
+        Types.type_has_decl_with_type(T, "resize_raw_native", fn (*T, []u8, usize, Alignment) bool) and
+        Types.type_has_decl_with_type(T, "alloc_raw_native", fn (*T, usize, Alignment) ?[*]u8);
+
+    return .{ HAS_WRAPPER, HAS_NATIVE, SOURCE };
 }
 
 pub fn assert_type_is_compliant_native_allocator_static(comptime T: type) void {
@@ -388,37 +378,51 @@ pub const AllocSource = union(AllocSourceKind) {
         };
     }
 
-    pub fn PointerSourceAndValidCheck(comptime self: AllocSource) struct { PointerSource, bool } {
+    pub fn PointerSourceAndValidCheck(comptime self: AllocSource) struct {
+        POINTER_SOURCE: PointerSource,
+        HAS_WRAPPER_COMPLIANCE: bool,
+        HAS_NATIVE_COMPLIANCE: bool,
+    } {
         comptime var PTR_SRC: PointerSource = PointerSource.native_pointer();
-        comptime var HAS_SRC: bool = false;
+        comptime var HAS_WRAPPER: bool = false;
+        comptime var HAS_NATIVE: bool = false;
         switch (comptime self) {
             .COMPILANT_GLOBAL_ALLOCATOR => |T| {
-                HAS_SRC, PTR_SRC = is_compliant_goolib_allocator_static(T);
-                if (!HAS_SRC) {
+                HAS_WRAPPER, HAS_NATIVE, PTR_SRC = is_compliant_goolib_allocator_static(T);
+                if (!HAS_WRAPPER and !HAS_NATIVE) {
                     assert_type_is_compliant_native_allocator_static(T);
                 }
             },
             .COMPILANT_INSTANTIATED_ALLOCATOR_COMPTIME_PTR => |INFO| {
-                HAS_SRC, PTR_SRC = is_compliant_goolib_allocator_instantiated(INFO.INSTANTIATED_ALLOC);
-                if (!HAS_SRC) {
+                HAS_WRAPPER, HAS_NATIVE, PTR_SRC = is_compliant_goolib_allocator_instantiated(INFO.INSTANTIATED_ALLOC);
+                if (!HAS_WRAPPER and !HAS_NATIVE) {
                     assert_type_is_compliant_native_allocator_instantiated(INFO.INSTANTIATED_ALLOC);
                 }
             },
             .COMPILANT_INSTANTIATED_ALLOCATOR_CACHED_PTR => |T| {
-                HAS_SRC, PTR_SRC = is_compliant_goolib_allocator_instantiated(T);
-                if (!HAS_SRC) {
+                HAS_WRAPPER, HAS_NATIVE, PTR_SRC = is_compliant_goolib_allocator_instantiated(T);
+                if (!HAS_WRAPPER and !HAS_NATIVE) {
                     assert_type_is_compliant_native_allocator_instantiated(T);
                 }
             },
             .COMPILANT_INSTANTIATED_ALLOCATOR_PASSED_PTR => |T| {
-                HAS_SRC, PTR_SRC = is_compliant_goolib_allocator_instantiated(T);
-                if (!HAS_SRC) {
+                HAS_WRAPPER, HAS_NATIVE, PTR_SRC = is_compliant_goolib_allocator_instantiated(T);
+                if (!HAS_WRAPPER and !HAS_NATIVE) {
                     assert_type_is_compliant_native_allocator_instantiated(T);
                 }
             },
             else => {},
         }
-        return .{ PTR_SRC, HAS_SRC };
+        return .{
+            .POINTER_SOURCE = PTR_SRC,
+            .HAS_WRAPPER_COMPLIANCE = HAS_WRAPPER,
+            .HAS_NATIVE_COMPLIANCE = HAS_NATIVE,
+        };
+    }
+
+    pub fn ACCEPTS_NATIVE_POINTERS(comptime self: AllocSource) bool {
+        const INFO = comptime self.PointerSourceAndValidCheck();
+        return INFO.HAS_NATIVE_COMPLIANCE or INFO.POINTER_SOURCE.ACCEPTS_NATIVE_POINTERS();
     }
 };
 
@@ -426,7 +430,7 @@ pub noinline fn ALLOCATOR_ADAPTER_GENERIC_ID() u64 {
     return comptime Utils.src_loc_hash(@src());
 }
 pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
-    const PTR_SRC_, const HAS_SRC_ = SOURCE.PointerSourceAndValidCheck();
+    const INFO_ = SOURCE.PointerSourceAndValidCheck();
     return struct {
         const Self = @This();
         pub const GENERIC_ID = ALLOCATOR_ADAPTER_GENERIC_ID();
@@ -442,9 +446,12 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
         pub const ConstAllocInit = SOURCE.CONST_TYPE_INIT();
         pub const InitAlloc = SOURCE.INIT_TYPE();
         pub const NilInitAlloc = SOURCE.NIL_INIT_TYPE();
-        pub const POINTER_SOURCE = PTR_SRC_;
-        const HAS_PTR_SRC = HAS_SRC_;
+        pub const POINTER_SOURCE = INFO_.POINTER_SOURCE;
+        pub const HAS_WRAPPER_COMPLIANCE = INFO_.HAS_WRAPPER_COMPLIANCE;
+        pub const HAS_NATIVE_COMPLIANCE = INFO_.HAS_NATIVE_COMPLIANCE;
         pub const POINTER_SOURCE_IS_NATIVE = POINTER_SOURCE == .NATIVE;
+        pub const POINTER_SOURCE_ACCEPTS_NATIVE_POINTERS = POINTER_SOURCE.ACCEPTS_NATIVE_POINTERS();
+        pub const ACCEPTS_NATIVE_POINTERS = HAS_NATIVE_COMPLIANCE or POINTER_SOURCE_ACCEPTS_NATIVE_POINTERS;
         pub const PointerU8 = PointerFn(u8, POINTER_SOURCE);
         pub const NullablePointerU8 = NullablePointerFn(u8, POINTER_SOURCE);
         pub fn PointerU8Align(comptime A: PowerOf2) type {
@@ -548,28 +555,28 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
                 assert_alloc_param(@src());
                 _ = ret_addr;
                 const self: *PassedAllocAdapter = @ptrCast(@alignCast(self_opaque));
-                return Self.alloc_raw(self.adapter, len, PowerOf2.from_std_align(alignment), self.alloc_param).ptr_many_or_null();
+                return Self.alloc_raw_native(self.adapter, len, PowerOf2.from_std_align(alignment), self.alloc_param);
             }
             fn resize_impl(self_opaque: *anyopaque, memory: []u8, alignment: Alignment, new_len: usize, ret_addr: usize) bool {
                 if (comptime SOURCE.CAN_NEVER_ALLOCATE()) return false;
                 assert_alloc_param(@src());
                 _ = ret_addr;
                 const self: *PassedAllocAdapter = @ptrCast(@alignCast(self_opaque));
-                return Self.resize_raw(self.adapter, PointerU8.new_from(memory.ptr), memory.len, new_len, PowerOf2.from_std_align(alignment), self.alloc_param);
+                return Self.resize_raw_native(self.adapter, memory, new_len, PowerOf2.from_std_align(alignment), self.alloc_param);
             }
             fn remap_impl(self_opaque: *anyopaque, memory: []u8, alignment: Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
                 if (comptime SOURCE.CAN_NEVER_ALLOCATE()) return null;
                 assert_alloc_param(@src());
                 _ = ret_addr;
                 const self: *PassedAllocAdapter = @ptrCast(@alignCast(self_opaque));
-                return Self.remap_raw(self.adapter, PointerU8.new_from(memory.ptr), memory.len, new_len, PowerOf2.from_std_align(alignment), self.alloc_param).ptr_many();
+                return Self.remap_raw_native(self.adapter, memory, new_len, PowerOf2.from_std_align(alignment), self.alloc_param);
             }
             fn free_impl(self_opaque: *anyopaque, memory: []u8, alignment: Alignment, ret_addr: usize) void {
                 if (comptime SOURCE.CAN_NEVER_ALLOCATE()) return;
                 assert_alloc_param(@src());
                 _ = ret_addr;
                 const self: *PassedAllocAdapter = @ptrCast(@alignCast(self_opaque));
-                Self.free_raw(self.adapter, PointerU8.new_from(memory.ptr), memory.len, PowerOf2.from_std_align(alignment), self.alloc_param);
+                Self.free_raw_native(self.adapter, memory, PowerOf2.from_std_align(alignment), self.alloc_param);
             }
         };
 
@@ -628,8 +635,8 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
                 else => unreachable,
             };
         }
-        inline fn assert_native_source(comptime src: ?std.lang.SourceLocation) void {
-            comptime assert_with_reason(POINTER_SOURCE_IS_NATIVE, src, "cannot call this function if the PointerSource is not native", .{});
+        inline fn assert_accepts_native_pointers(comptime src: ?std.lang.SourceLocation) void {
+            comptime assert_with_reason(ACCEPTS_NATIVE_POINTERS, src, "cannot call this function because the allocator source cannot accept native pointers", .{});
         }
         inline fn assert_no_alloc_param(comptime src: ?std.lang.SourceLocation) void {
             comptime assert_with_reason(!SOURCE.USE_PARAM_TYPE(), src, "cannot call this function if an allocator needs to be passed in manually", .{});
@@ -638,30 +645,160 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
             comptime assert_with_reason(SOURCE.USE_PARAM_TYPE(), src, "cannot call this function if an allocator DOES NOT need to be passed in manually", .{});
         }
         //*********
+        // NATIVE RAW HELPERS
+        //*********
+        pub inline fn alloc_raw_native(self: Self, size: usize, alignment: PowerOf2, alloc_param: PassedAlloc) ?[*]u8 {
+            assert_accepts_native_pointers(@src());
+            switch (comptime SOURCE) {
+                .NEVER_ALLOCATES => return null,
+                .PASSED_ALLOCATOR_INTERFACE, .CACHED_ALLOCATOR_INTERFACE, .COMPTIME_ALLOCATOR_INTERFACE_PTR => {
+                    const alloc = self.get_alloc_internal(alloc_param);
+                    return alloc.rawAlloc(size, alignment.to_std_align(), @returnAddress());
+                },
+                .COMPILANT_GLOBAL_ALLOCATOR => {
+                    if (comptime HAS_NATIVE_COMPLIANCE) {
+                        return C.alloc_raw_native(size, alignment.to_std_align());
+                    } else {
+                        return self.alloc_raw(size, alignment, alloc_param).ptr_many();
+                    }
+                },
+                .COMPILANT_INSTANTIATED_ALLOCATOR_PASSED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_CACHED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_COMPTIME_PTR => {
+                    if (comptime HAS_NATIVE_COMPLIANCE) {
+                        const alloc = self.get_instantiated_compliant_alloc_ptr(alloc_param);
+                        return alloc.alloc_raw_native(size, alignment.to_std_align());
+                    } else {
+                        return self.alloc_raw(size, alignment, alloc_param).ptr_many();
+                    }
+                },
+            }
+        }
+        pub inline fn resize_raw_native(self: Self, memory: []u8, new_len: usize, alignment: PowerOf2, alloc_param: PassedAlloc) bool {
+            assert_accepts_native_pointers(@src());
+            switch (comptime SOURCE) {
+                .NEVER_ALLOCATES => return false,
+                .PASSED_ALLOCATOR_INTERFACE, .CACHED_ALLOCATOR_INTERFACE, .COMPTIME_ALLOCATOR_INTERFACE_PTR => {
+                    const alloc = self.get_alloc_internal(alloc_param);
+                    return alloc.rawResize(memory, alignment.to_std_align(), new_len, @returnAddress());
+                },
+                .COMPILANT_GLOBAL_ALLOCATOR => {
+                    if (comptime HAS_NATIVE_COMPLIANCE) {
+                        return C.resize_raw_native(memory, new_len, alignment.to_std_align());
+                    } else {
+                        return self.resize_raw(PointerU8.new_from_any(memory.ptr), memory.len, new_len, alignment, alloc_param);
+                    }
+                },
+                .COMPILANT_INSTANTIATED_ALLOCATOR_PASSED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_CACHED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_COMPTIME_PTR => {
+                    if (comptime HAS_NATIVE_COMPLIANCE) {
+                        const alloc = self.get_instantiated_compliant_alloc_ptr(alloc_param);
+                        return alloc.resize_raw_native(memory, new_len, alignment.to_std_align());
+                    } else {
+                        return self.resize_raw(PointerU8.new_from_any(memory.ptr), memory.len, new_len, alignment, alloc_param);
+                    }
+                },
+            }
+        }
+        pub inline fn remap_raw_native(self: Self, memory: []u8, new_len: usize, alignment: PowerOf2, alloc_param: PassedAlloc) ?[*]u8 {
+            assert_accepts_native_pointers(@src());
+            switch (comptime SOURCE) {
+                .NEVER_ALLOCATES => return null,
+                .PASSED_ALLOCATOR_INTERFACE, .CACHED_ALLOCATOR_INTERFACE, .COMPTIME_ALLOCATOR_INTERFACE_PTR => {
+                    const alloc = self.get_alloc_internal(alloc_param);
+                    return alloc.rawRemap(memory, alignment.to_std_align(), new_len, @returnAddress());
+                },
+                .COMPILANT_GLOBAL_ALLOCATOR => {
+                    if (comptime HAS_NATIVE_COMPLIANCE) {
+                        return C.remap_raw_native(memory, new_len, alignment.to_std_align());
+                    } else {
+                        return self.remap_raw(PointerU8.new_from_any(memory.ptr), memory.len, new_len, alignment, alloc_param).ptr_many();
+                    }
+                },
+                .COMPILANT_INSTANTIATED_ALLOCATOR_PASSED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_CACHED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_COMPTIME_PTR => {
+                    if (comptime HAS_NATIVE_COMPLIANCE) {
+                        const alloc = self.get_instantiated_compliant_alloc_ptr(alloc_param);
+                        return alloc.remap_raw_native(memory, new_len, alignment.to_std_align());
+                    } else {
+                        return self.remap_raw(PointerU8.new_from_any(memory.ptr), memory.len, new_len, alignment, alloc_param).ptr_many();
+                    }
+                },
+            }
+        }
+        pub inline fn free_raw_native(self: Self, memory: []u8, alignment: PowerOf2, alloc_param: PassedAlloc) void {
+            assert_accepts_native_pointers(@src());
+            switch (comptime SOURCE) {
+                .NEVER_ALLOCATES => return,
+                .PASSED_ALLOCATOR_INTERFACE, .CACHED_ALLOCATOR_INTERFACE, .COMPTIME_ALLOCATOR_INTERFACE_PTR => {
+                    const alloc = self.get_alloc_internal(alloc_param);
+                    alloc.rawFree(memory, alignment.to_std_align(), @returnAddress());
+                },
+                .COMPILANT_GLOBAL_ALLOCATOR => {
+                    if (comptime HAS_NATIVE_COMPLIANCE) {
+                        C.free_raw_native(memory, alignment.to_std_align());
+                    } else {
+                        self.free_raw(PointerU8.new_from_any(memory.ptr), memory.len, alignment, alloc_param);
+                    }
+                },
+                .COMPILANT_INSTANTIATED_ALLOCATOR_PASSED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_CACHED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_COMPTIME_PTR => {
+                    if (comptime HAS_NATIVE_COMPLIANCE) {
+                        const alloc = self.get_instantiated_compliant_alloc_ptr(alloc_param);
+                        alloc.free_raw_native(memory, alignment.to_std_align());
+                    } else {
+                        self.free_raw(PointerU8.new_from_any(memory.ptr), memory.len, alignment, alloc_param);
+                    }
+                },
+            }
+        }
+        pub fn realloc_raw_native(self: Self, memory: []u8, data_len: usize, new_len: usize, alignment: PowerOf2, alloc_param: PassedAlloc) ?[*]u8 {
+            assert_accepts_native_pointers(@src());
+            if (comptime SOURCE.CAN_NEVER_ALLOCATE()) return null;
+            if (new_len == 0) {
+                if (memory.len != 0) self.free_raw_native(memory, alignment, alloc_param);
+                return memory.ptr;
+            }
+            if (memory.len == 0) return self.alloc_raw_native(new_len, alignment, alloc_param);
+            if (self.resize_raw_native(memory, new_len, alignment, alloc_param)) return memory.ptr;
+            if (self.remap_raw_native(memory, new_len, alignment, alloc_param)) |remapped_mem| return remapped_mem;
+            const allocated_mem = self.alloc_raw_native(new_len, alignment, alloc_param);
+            if (allocated_mem == null) return null;
+            assert_with_reason(data_len <= memory.len, @src(), "`data_len` MUST be <= `old_len`, got {d} > {d}", .{ data_len, memory.len });
+            const copy_len = @min(data_len, new_len);
+            @memcpy(allocated_mem.?[0..copy_len], memory[0..copy_len]);
+            self.free_raw_native(memory, alignment, alloc_param);
+            return allocated_mem;
+        }
+        pub fn clone_raw_native(self: Self, memory: []const u8, alloc_len: usize, data_len: usize, alignment: PowerOf2, alloc_param: PassedAlloc) ?[*]u8 {
+            assert_with_reason(data_len <= memory.len, @src(), "`data_len` MUST be <= `len`, got {d} > {d}", .{ data_len, memory.len });
+            const allocated_mem = self.alloc_raw_native(alloc_len, alignment, alloc_param);
+            if (allocated_mem == null) return null;
+            @memcpy(allocated_mem.?[0..data_len], memory[0..data_len]);
+            return allocated_mem;
+        }
+        //*********
         // ALLOC
         //*********
         pub inline fn alloc_raw(self: Self, size: usize, alignment: PowerOf2, alloc_param: PassedAlloc) NullablePointerU8 {
             switch (comptime SOURCE) {
                 .NEVER_ALLOCATES => return NullablePointerU8.new_null(),
                 .PASSED_ALLOCATOR_INTERFACE, .CACHED_ALLOCATOR_INTERFACE, .COMPTIME_ALLOCATOR_INTERFACE_PTR => {
-                    assert_native_source(@src());
+                    assert_accepts_native_pointers(@src());
                     const alloc = self.get_alloc_internal(alloc_param);
                     const p = alloc.rawAlloc(size, alignment.to_std_align(), @returnAddress());
                     return NullablePointerU8{ .internal = p };
                 },
                 .COMPILANT_GLOBAL_ALLOCATOR => {
-                    if (comptime HAS_PTR_SRC) {
+                    if (comptime HAS_WRAPPER_COMPLIANCE) {
                         return C.alloc_raw_wrapper(size, alignment);
                     } else {
-                        return NullablePointerU8{ .internal = C.alloc_raw_native(size, alignment.to_std_align()) };
+                        comptime assert_with_reason(POINTER_SOURCE_ACCEPTS_NATIVE_POINTERS, @src(), "cannot return a Pointer wrapper from an allocator that only provides native compliance functions unless the PointerSource can reverse native pointers", .{});
+                        return NullablePointerU8.new_from_any(C.alloc_raw_native(size, alignment.to_std_align()));
                     }
                 },
                 .COMPILANT_INSTANTIATED_ALLOCATOR_PASSED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_CACHED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_COMPTIME_PTR => {
                     const alloc = self.get_instantiated_compliant_alloc_ptr(alloc_param);
-                    if (comptime HAS_PTR_SRC) {
+                    if (comptime HAS_WRAPPER_COMPLIANCE) {
                         return alloc.alloc_raw_wrapper(size, alignment);
                     } else {
-                        return NullablePointerU8{ .internal = alloc.alloc_raw_native(size, alignment.to_std_align()) };
+                        comptime assert_with_reason(POINTER_SOURCE_ACCEPTS_NATIVE_POINTERS, @src(), "cannot return a Pointer wrapper from an allocator that only provides native compliance functions unless the PointerSource can reverse native pointers", .{});
+                        return NullablePointerU8.new_from_any(alloc.alloc_raw_native(size, alignment.to_std_align()));
                     }
                 },
             }
@@ -671,7 +808,7 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
             assert_no_alloc_param(@src());
             _ = ret_addr;
             const self: *Self = @ptrCast(@alignCast(self_opaque));
-            return self.alloc_raw(len, PowerOf2.from_std_align(alignment), {}).ptr_many_or_null();
+            return self.alloc_raw_native(len, PowerOf2.from_std_align(alignment), {});
         }
         pub inline fn alloc_types(self: Self, comptime T: type, count: usize, alloc_param: PassedAlloc) NullablePointer(T) {
             return self.alloc_raw(@sizeOf(T) * count, PowerOf2.align_of_type(T), alloc_param).to_element(T);
@@ -686,16 +823,18 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
             return self.alloc_raw(size, alignment, alloc_param).to_specific_align(alignment);
         }
         pub inline fn alloc_types_native(self: Self, comptime T: type, count: usize, alloc_param: PassedAlloc) ?[*]T {
-            return self.alloc_types(T, count, alloc_param).ptr_many();
+            return @ptrCast(@alignCast(self.alloc_raw_native(@sizeOf(T) * count, PowerOf2.align_of_type(T), alloc_param)));
         }
         pub inline fn alloc_types_with_align_native(self: Self, comptime alignment: Alignment, comptime T: type, count: usize, alloc_param: PassedAlloc) ?[*]align(alignment.toByteUnits()) T {
-            return self.alloc_types_with_align(PowerOf2.from_std_align(alignment), T, count, alloc_param).ptr_many();
+            const A = comptime PowerOf2.from_std_align(alignment);
+            return @ptrCast(@alignCast(self.alloc_raw_native(@sizeOf(T) * count, A, alloc_param)));
         }
         pub inline fn alloc_bytes_native(self: Self, size: anytype, alloc_param: PassedAlloc) ?[*]u8 {
-            return self.alloc_bytes(size, alloc_param).ptr_many();
+            return self.alloc_raw_native(size, ._1, alloc_param);
         }
         pub inline fn alloc_bytes_with_align_native(self: Self, comptime alignment: Alignment, size: anytype, alloc_param: PassedAlloc) ?[*]align(alignment.toByteUnits()) u8 {
-            return self.alloc_bytes_with_align(PowerOf2.from_std_align(alignment), size, alloc_param).ptr_many();
+            const A = comptime PowerOf2.from_std_align(alignment);
+            return @ptrCast(@alignCast(self.alloc_raw_native(size, A, alloc_param)));
         }
         //*********
         // RESIZE
@@ -708,7 +847,7 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
                     return alloc.rawResize(ptr.slice(old_len), alignment.to_std_align(), new_len, @returnAddress());
                 },
                 .COMPILANT_GLOBAL_ALLOCATOR => {
-                    if (comptime HAS_PTR_SRC) {
+                    if (comptime HAS_WRAPPER_COMPLIANCE) {
                         return C.resize_raw_wrapper(ptr, old_len, new_len, alignment);
                     } else {
                         return C.resize_raw_native(ptr.slice(old_len), new_len, alignment.to_std_align());
@@ -716,7 +855,7 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
                 },
                 .COMPILANT_INSTANTIATED_ALLOCATOR_PASSED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_CACHED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_COMPTIME_PTR => {
                     const alloc = self.get_instantiated_compliant_alloc_ptr(alloc_param);
-                    if (comptime HAS_PTR_SRC) {
+                    if (comptime HAS_WRAPPER_COMPLIANCE) {
                         return alloc.resize_raw_wrapper(ptr, old_len, new_len, alignment);
                     } else {
                         return alloc.resize_raw_native(ptr.slice(old_len), new_len, alignment.to_std_align());
@@ -727,10 +866,9 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
         fn resize_impl(self_opaque: *anyopaque, memory: []u8, alignment: Alignment, new_len: usize, ret_addr: usize) bool {
             if (comptime SOURCE.CAN_NEVER_ALLOCATE()) return false;
             assert_no_alloc_param(@src());
-            assert_native_source(@src());
             _ = ret_addr;
             const self: *Self = @ptrCast(@alignCast(self_opaque));
-            return self.resize_raw(PointerU8.new_from(memory.ptr), memory.len, new_len, PowerOf2.from_std_align(alignment), {});
+            return self.resize_raw_native(memory, new_len, PowerOf2.from_std_align(alignment), {});
         }
         pub inline fn resize_types(self: Self, comptime T: type, ptr: Pointer(T), old_count: usize, new_count: usize, alloc_param: PassedAlloc) bool {
             return self.resize_raw(ptr.to_element(u8), old_count * @sizeOf(T), new_count * @sizeOf(T), PowerOf2.align_of_type(T), alloc_param);
@@ -745,22 +883,18 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
             return self.resize_raw(ptr.to_native_align(), old_len, new_len, alignment, alloc_param);
         }
         pub inline fn resize_types_native(self: Self, comptime T: type, memory: []T, new_count: usize, alloc_param: PassedAlloc) bool {
-            assert_native_source(@src());
-            return self.resize_types(T, Pointer(T).new_from(memory.ptr), memory.len, new_count, alloc_param);
+            const bytes = @as([*]u8, @ptrCast(memory.ptr))[0 .. memory.len * @sizeOf(T)];
+            return self.resize_raw_native(bytes, new_count * @sizeOf(T), PowerOf2.align_of_type(T), alloc_param);
         }
         pub inline fn resize_types_with_align_native(self: Self, comptime alignment: Alignment, comptime T: type, memory: []align(alignment.toByteUnits()) T, new_count: usize, alloc_param: PassedAlloc) bool {
-            assert_native_source(@src());
-            const A = comptime PowerOf2.from_std_align(alignment);
-            return self.resize_types_with_align(A, T, PointerAlign(T, A).new_from(memory.ptr), memory.len, new_count, alloc_param);
+            const bytes = @as([*]u8, @ptrCast(memory.ptr))[0 .. memory.len * @sizeOf(T)];
+            return self.resize_raw_native(bytes, new_count * @sizeOf(T), PowerOf2.from_std_align(alignment), alloc_param);
         }
         pub inline fn resize_bytes_native(self: Self, memory: []u8, new_len: usize, alloc_param: PassedAlloc) bool {
-            assert_native_source(@src());
-            return self.resize_bytes(PointerU8.new_from(memory.ptr), memory.len, new_len, alloc_param);
+            return self.resize_raw_native(memory, new_len, ._1, alloc_param);
         }
         pub inline fn resize_bytes_with_align_native(self: Self, comptime alignment: Alignment, memory: []align(alignment.toByteUnits()) u8, new_len: usize, alloc_param: PassedAlloc) bool {
-            assert_native_source(@src());
-            const A = comptime PowerOf2.from_std_align(alignment);
-            return self.resize_bytes_with_align(A, PointerU8Align(A).new_from(memory.ptr), memory.len, new_len, alloc_param);
+            return self.resize_raw_native(memory, new_len, PowerOf2.from_std_align(alignment), alloc_param);
         }
         //*********
         // REMAP
@@ -769,24 +903,26 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
             switch (comptime SOURCE) {
                 .NEVER_ALLOCATES => return NullablePointerU8.new_null(),
                 .PASSED_ALLOCATOR_INTERFACE, .CACHED_ALLOCATOR_INTERFACE, .COMPTIME_ALLOCATOR_INTERFACE_PTR => {
-                    assert_native_source(@src());
+                    assert_accepts_native_pointers(@src());
                     const alloc = self.get_alloc_internal(alloc_param);
                     const p = alloc.rawRemap(ptr.slice(old_len), alignment.to_std_align(), new_len, @returnAddress());
                     return NullablePointerU8{ .internal = p };
                 },
                 .COMPILANT_GLOBAL_ALLOCATOR => {
-                    if (comptime HAS_PTR_SRC) {
+                    if (comptime HAS_WRAPPER_COMPLIANCE) {
                         return C.remap_raw_wrapper(ptr, old_len, new_len, alignment);
                     } else {
-                        return NullablePointerU8{ .internal = C.remap_raw_native(ptr.slice(old_len), new_len, alignment.to_std_align()) };
+                        comptime assert_with_reason(POINTER_SOURCE_ACCEPTS_NATIVE_POINTERS, @src(), "cannot return a Pointer wrapper from an allocator that only provides native compliance functions unless the PointerSource can reverse native pointers", .{});
+                        return NullablePointerU8.new_from_any(C.remap_raw_native(ptr.slice(old_len), new_len, alignment.to_std_align()));
                     }
                 },
                 .COMPILANT_INSTANTIATED_ALLOCATOR_PASSED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_CACHED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_COMPTIME_PTR => {
                     const alloc = self.get_instantiated_compliant_alloc_ptr(alloc_param);
-                    if (comptime HAS_PTR_SRC) {
+                    if (comptime HAS_WRAPPER_COMPLIANCE) {
                         return alloc.remap_raw_wrapper(ptr, old_len, new_len, alignment);
                     } else {
-                        return NullablePointerU8{ .internal = alloc.remap_raw_native(ptr.slice(old_len), new_len, alignment.to_std_align()) };
+                        comptime assert_with_reason(POINTER_SOURCE_ACCEPTS_NATIVE_POINTERS, @src(), "cannot return a Pointer wrapper from an allocator that only provides native compliance functions unless the PointerSource can reverse native pointers", .{});
+                        return NullablePointerU8.new_from_any(alloc.remap_raw_native(ptr.slice(old_len), new_len, alignment.to_std_align()));
                     }
                 },
             }
@@ -794,10 +930,9 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
         fn remap_impl(self_opaque: *anyopaque, memory: []u8, alignment: Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
             if (comptime SOURCE.CAN_NEVER_ALLOCATE()) return null;
             assert_no_alloc_param(@src());
-            assert_native_source(@src());
             _ = ret_addr;
             const self: *Self = @ptrCast(@alignCast(self_opaque));
-            return self.remap_raw(PointerU8.new_from(memory.ptr), memory.len, new_len, PowerOf2.from_std_align(alignment), {}).ptr_many();
+            return self.remap_raw_native(memory, new_len, PowerOf2.from_std_align(alignment), {});
         }
         pub inline fn remap_types(self: Self, comptime T: type, ptr: Pointer(T), old_count: usize, new_count: usize, alloc_param: PassedAlloc) NullablePointer(T) {
             return self.remap_raw(ptr.to_element(u8), old_count * @sizeOf(T), new_count * @sizeOf(T), PowerOf2.align_of_type(T), alloc_param).to_element(T);
@@ -812,22 +947,23 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
             return self.remap_raw(ptr.to_native_align(), old_len, new_len, alignment, alloc_param).to_specific_align(alignment);
         }
         pub inline fn remap_types_native(self: Self, comptime T: type, memory: []T, new_count: usize, alloc_param: PassedAlloc) ?[*]T {
-            assert_native_source(@src());
-            return self.remap_types(T, Pointer(T).new_from(memory.ptr), memory.len, new_count, alloc_param).ptr_many();
+            const bytes = @as([*]u8, @ptrCast(memory.ptr))[0 .. memory.len * @sizeOf(T)];
+            return @ptrCast(@alignCast(self.remap_raw_native(bytes, new_count * @sizeOf(T), PowerOf2.align_of_type(T), alloc_param)));
         }
         pub inline fn remap_types_with_align_native(self: Self, comptime alignment: Alignment, comptime T: type, memory: []align(alignment.toByteUnits()) T, new_count: usize, alloc_param: PassedAlloc) ?[]align(alignment.toByteUnits()) T {
-            assert_native_source(@src());
             const A = comptime PowerOf2.from_std_align(alignment);
-            return self.remap_types_with_align(A, T, PointerAlign(T, A).new_from(memory.ptr), memory.len, new_count, alloc_param).ptr_many();
+            const bytes = @as([*]u8, @ptrCast(memory.ptr))[0 .. memory.len * @sizeOf(T)];
+            const remapped = self.remap_raw_native(bytes, new_count * @sizeOf(T), A, alloc_param) orelse return null;
+            return @as([*]align(alignment.toByteUnits()) T, @ptrCast(@alignCast(remapped)))[0..new_count];
         }
         pub inline fn remap_bytes_native(self: Self, memory: []u8, new_len: usize, alloc_param: PassedAlloc) ?[]u8 {
-            assert_native_source(@src());
-            return self.remap_bytes(PointerU8.new_from(memory.ptr), memory.len, new_len, alloc_param).ptr_many();
+            const remapped = self.remap_raw_native(memory, new_len, ._1, alloc_param) orelse return null;
+            return remapped[0..new_len];
         }
         pub inline fn remap_bytes_with_align_native(self: Self, comptime alignment: Alignment, memory: []align(alignment.toByteUnits()) u8, new_len: usize, alloc_param: PassedAlloc) ?[]align(alignment.toByteUnits()) u8 {
-            assert_native_source(@src());
             const A = comptime PowerOf2.from_std_align(alignment);
-            return self.remap_bytes_with_align(PointerU8Align(A).new_from(memory.ptr), memory.len, new_len, alloc_param).ptr_many();
+            const remapped = self.remap_raw_native(memory, new_len, A, alloc_param) orelse return null;
+            return @as([*]align(alignment.toByteUnits()) u8, @ptrCast(@alignCast(remapped)))[0..new_len];
         }
         //*********
         // FREE
@@ -836,12 +972,12 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
             switch (comptime SOURCE) {
                 .NEVER_ALLOCATES => return,
                 .PASSED_ALLOCATOR_INTERFACE, .CACHED_ALLOCATOR_INTERFACE, .COMPTIME_ALLOCATOR_INTERFACE_PTR => {
-                    assert_native_source(@src());
+                    assert_accepts_native_pointers(@src());
                     const alloc = self.get_alloc_internal(alloc_param);
                     alloc.rawFree(ptr.slice(len), alignment.to_std_align(), @returnAddress());
                 },
                 .COMPILANT_GLOBAL_ALLOCATOR => {
-                    if (comptime HAS_PTR_SRC) {
+                    if (comptime HAS_WRAPPER_COMPLIANCE) {
                         C.free_raw_wrapper(ptr, len, alignment);
                     } else {
                         C.free_raw_native(ptr.slice(len), alignment.to_std_align());
@@ -849,7 +985,7 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
                 },
                 .COMPILANT_INSTANTIATED_ALLOCATOR_PASSED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_CACHED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_COMPTIME_PTR => {
                     const alloc = self.get_instantiated_compliant_alloc_ptr(alloc_param);
-                    if (comptime HAS_PTR_SRC) {
+                    if (comptime HAS_WRAPPER_COMPLIANCE) {
                         alloc.free_raw_wrapper(ptr, len, alignment);
                     } else {
                         alloc.free_raw_native(ptr.slice(len), alignment.to_std_align());
@@ -860,10 +996,9 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
         fn free_impl(self_opaque: *anyopaque, memory: []u8, alignment: Alignment, ret_addr: usize) void {
             if (comptime SOURCE.CAN_NEVER_ALLOCATE()) return;
             assert_no_alloc_param(@src());
-            assert_native_source(@src());
             _ = ret_addr;
             const self: *Self = @ptrCast(@alignCast(self_opaque));
-            self.free_raw(PointerU8.new_from(memory.ptr), memory.len, PowerOf2.from_std_align(alignment), {});
+            self.free_raw_native(memory, PowerOf2.from_std_align(alignment), {});
         }
         pub inline fn free_types(self: Self, comptime T: type, ptr: Pointer(T), len: usize, alloc_param: PassedAlloc) void {
             self.free_raw(ptr.to_element(u8), len * @sizeOf(T), PowerOf2.align_of_type(T), alloc_param);
@@ -878,22 +1013,18 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
             self.free_raw(ptr.to_native_align(), len, alignment, alloc_param);
         }
         pub inline fn free_types_native(self: Self, comptime T: type, memory: []T, alloc_param: PassedAlloc) void {
-            assert_native_source(@src());
-            self.free_types(T, Pointer(T).new_from(memory.ptr), memory.len, alloc_param);
+            const bytes = @as([*]u8, @ptrCast(memory.ptr))[0 .. memory.len * @sizeOf(T)];
+            self.free_raw_native(bytes, PowerOf2.align_of_type(T), alloc_param);
         }
         pub inline fn free_types_with_align_native(self: Self, comptime alignment: Alignment, comptime T: type, memory: []align(alignment.toByteUnits()) T, alloc_param: PassedAlloc) void {
-            assert_native_source(@src());
-            const A = comptime PowerOf2.from_std_align(alignment);
-            self.free_types_with_align(A, T, PointerAlign(T, A).new_from(memory.ptr), memory.len, alloc_param);
+            const bytes = @as([*]u8, @ptrCast(memory.ptr))[0 .. memory.len * @sizeOf(T)];
+            self.free_raw_native(bytes, PowerOf2.from_std_align(alignment), alloc_param);
         }
         pub inline fn free_bytes_native(self: Self, memory: []u8, alloc_param: PassedAlloc) void {
-            assert_native_source(@src());
-            self.free_bytes(PointerU8.new_from(memory.ptr), memory.len, alloc_param);
+            self.free_raw_native(memory, ._1, alloc_param);
         }
         pub inline fn free_bytes_with_align_native(self: Self, comptime alignment: Alignment, memory: []align(alignment.toByteUnits()) u8, alloc_param: PassedAlloc) void {
-            assert_native_source(@src());
-            const A = comptime PowerOf2.from_std_align(alignment);
-            self.free_bytes_with_align(A, PointerU8Align(A).new_from(memory.ptr), memory.len, alloc_param);
+            self.free_raw_native(memory, PowerOf2.from_std_align(alignment), alloc_param);
         }
         //*********
         // REALLOC
@@ -945,41 +1076,37 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
         }
 
         pub inline fn realloc_bytes_native(self: Self, memory: []u8, new_len: usize, alloc_param: PassedAlloc) ?[*]u8 {
-            assert_native_source(@src());
-            return self.realloc_bytes(PointerU8.new_from(memory.ptr), memory.len, new_len, alloc_param).ptr_many();
+            return self.realloc_raw_native(memory, memory.len, new_len, ._1, alloc_param);
         }
         pub inline fn realloc_bytes_with_align_native(self: Self, comptime alignment: Alignment, memory: []align(alignment.toByteUnits()) u8, new_len: usize, alloc_param: PassedAlloc) ?[*]align(alignment.toByteUnits()) u8 {
-            assert_native_source(@src());
             const A = PowerOf2.from_std_align(alignment);
-            return self.realloc_bytes_with_align(A, PointerU8Align(A).new_from(memory.ptr), memory.len, new_len, alloc_param).ptr_many();
+            return @ptrCast(@alignCast(self.realloc_raw_native(memory, memory.len, new_len, A, alloc_param)));
         }
         pub inline fn realloc_types_native(self: Self, comptime T: type, memory: []T, new_count: usize, alloc_param: PassedAlloc) ?[*]T {
-            assert_native_source(@src());
-            return self.realloc_types(T, Pointer(T).new_from(memory.ptr), memory.len, new_count, alloc_param).ptr_many();
+            const bytes = @as([*]u8, @ptrCast(memory.ptr))[0 .. memory.len * @sizeOf(T)];
+            return @ptrCast(@alignCast(self.realloc_raw_native(bytes, bytes.len, new_count * @sizeOf(T), PowerOf2.align_of_type(T), alloc_param)));
         }
         pub inline fn realloc_types_with_align_native(self: Self, comptime alignment: Alignment, comptime T: type, memory: []align(alignment.toByteUnits()) T, new_count: usize, alloc_param: PassedAlloc) ?[*]align(alignment.toByteUnits()) T {
-            assert_native_source(@src());
             const A = PowerOf2.from_std_align(alignment);
-            return self.realloc_types_with_align(A, T, PointerAlign(T, A).new_from(memory.ptr), memory.len, new_count, alloc_param).ptr_many();
+            const bytes = @as([*]u8, @ptrCast(memory.ptr))[0 .. memory.len * @sizeOf(T)];
+            return @ptrCast(@alignCast(self.realloc_raw_native(bytes, bytes.len, new_count * @sizeOf(T), A, alloc_param)));
         }
 
         pub inline fn realloc_bytes_custom_data_len_native(self: Self, memory: []u8, data_len: usize, new_len: usize, alloc_param: PassedAlloc) ?[*]u8 {
-            assert_native_source(@src());
-            return self.realloc_bytes_custom_data_len(PointerU8.new_from(memory.ptr), memory.len, data_len, new_len, alloc_param).ptr_many();
+            return self.realloc_raw_native(memory, data_len, new_len, ._1, alloc_param);
         }
         pub inline fn realloc_bytes_custom_data_len_with_align_native(self: Self, comptime alignment: Alignment, memory: []align(alignment.toByteUnits()) u8, data_len: usize, new_len: usize, alloc_param: PassedAlloc) ?[*]align(alignment.toByteUnits()) u8 {
-            assert_native_source(@src());
             const A = PowerOf2.from_std_align(alignment);
-            return self.realloc_bytes_custom_data_len_with_align(A, PointerU8Align(A).new_from(memory.ptr), memory.len, data_len, new_len, alloc_param).ptr_many();
+            return @ptrCast(@alignCast(self.realloc_raw_native(memory, data_len, new_len, A, alloc_param)));
         }
         pub inline fn realloc_types_custom_data_len_native(self: Self, comptime T: type, memory: []T, data_count: usize, new_count: usize, alloc_param: PassedAlloc) ?[*]T {
-            assert_native_source(@src());
-            return self.realloc_types_custom_data_len(T, Pointer(T).new_from(memory.ptr), memory.len, data_count, new_count, alloc_param).ptr_many();
+            const bytes = @as([*]u8, @ptrCast(memory.ptr))[0 .. memory.len * @sizeOf(T)];
+            return @ptrCast(@alignCast(self.realloc_raw_native(bytes, data_count * @sizeOf(T), new_count * @sizeOf(T), PowerOf2.align_of_type(T), alloc_param)));
         }
         pub inline fn realloc_types_custom_data_len_with_align_native(self: Self, comptime alignment: Alignment, comptime T: type, memory: []align(alignment.toByteUnits()) T, data_count: usize, new_count: usize, alloc_param: PassedAlloc) ?[*]align(alignment.toByteUnits()) T {
-            assert_native_source(@src());
             const A = PowerOf2.from_std_align(alignment);
-            return self.realloc_types_custom_data_len_with_align(A, T, PointerAlign(T, A).new_from(memory.ptr), memory.len, data_count, new_count, alloc_param).ptr_many();
+            const bytes = @as([*]u8, @ptrCast(memory.ptr))[0 .. memory.len * @sizeOf(T)];
+            return @ptrCast(@alignCast(self.realloc_raw_native(bytes, data_count * @sizeOf(T), new_count * @sizeOf(T), A, alloc_param)));
         }
         //*********
         // CLONE
@@ -1038,58 +1165,52 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
         }
 
         pub inline fn clone_bytes_native(self: Self, memory: []const u8, alloc_param: PassedAlloc) ?[*]u8 {
-            assert_native_source(@src());
-            return self.clone_bytes(ConstPointerU8.new_from(memory.ptr), memory.len, alloc_param).ptr_many();
+            return self.clone_raw_native(memory, memory.len, memory.len, ._1, alloc_param);
         }
         pub inline fn clone_bytes_with_align_native(self: Self, comptime alignment: Alignment, memory: []align(alignment.toByteUnits()) const u8, alloc_param: PassedAlloc) ?[*]align(alignment.toByteUnits()) u8 {
-            assert_native_source(@src());
             const A = PowerOf2.from_std_align(alignment);
-            return self.clone_bytes_with_align(A, ConstPointerU8Align(A).new_from(memory.ptr), memory.len, alloc_param).ptr_many();
+            return @ptrCast(@alignCast(self.clone_raw_native(memory, memory.len, memory.len, A, alloc_param)));
         }
         pub inline fn clone_types_native(self: Self, comptime T: type, memory: []const T, alloc_param: PassedAlloc) ?[*]T {
-            assert_native_source(@src());
-            return self.clone_types(T, ConstPointer(T).new_from(memory.ptr), memory.len, alloc_param).ptr_many();
+            const bytes = @as([*]const u8, @ptrCast(memory.ptr))[0 .. memory.len * @sizeOf(T)];
+            return @ptrCast(@alignCast(self.clone_raw_native(bytes, bytes.len, bytes.len, PowerOf2.align_of_type(T), alloc_param)));
         }
         pub inline fn clone_types_with_align_native(self: Self, comptime alignment: Alignment, comptime T: type, memory: []align(alignment.toByteUnits()) const T, alloc_param: PassedAlloc) ?[*]align(alignment.toByteUnits()) T {
-            assert_native_source(@src());
             const A = PowerOf2.from_std_align(alignment);
-            return self.clone_types_with_align(A, T, ConstPointerAlign(T, A).new_from(memory.ptr), memory.len, alloc_param).ptr_many();
+            const bytes = @as([*]const u8, @ptrCast(memory.ptr))[0 .. memory.len * @sizeOf(T)];
+            return @ptrCast(@alignCast(self.clone_raw_native(bytes, bytes.len, bytes.len, A, alloc_param)));
         }
         pub inline fn clone_bytes_custom_data_len_native(self: Self, memory: []const u8, data_len: usize, alloc_param: PassedAlloc) ?[*]u8 {
-            assert_native_source(@src());
-            return self.clone_bytes_custom_data_len(ConstPointerU8.new_from(memory.ptr), memory.len, data_len, alloc_param).ptr_many();
+            return self.clone_raw_native(memory, memory.len, data_len, ._1, alloc_param);
         }
         pub inline fn clone_bytes_with_align_custom_data_len_native(self: Self, comptime alignment: Alignment, memory: []align(alignment.toByteUnits()) const u8, data_len: usize, alloc_param: PassedAlloc) ?[*]align(alignment.toByteUnits()) u8 {
-            assert_native_source(@src());
             const A = PowerOf2.from_std_align(alignment);
-            return self.clone_bytes_with_align_custom_data_len(A, ConstPointerU8Align(A).new_from(memory.ptr), memory.len, data_len, alloc_param).ptr_many();
+            return @ptrCast(@alignCast(self.clone_raw_native(memory, memory.len, data_len, A, alloc_param)));
         }
         pub inline fn clone_types_custom_data_count_native(self: Self, comptime T: type, memory: []const T, data_count: usize, alloc_param: PassedAlloc) ?[*]T {
-            assert_native_source(@src());
-            return self.clone_types_custom_data_len(T, ConstPointer(T).new_from(memory.ptr), memory.len, data_count, alloc_param).ptr_many();
+            const bytes = @as([*]const u8, @ptrCast(memory.ptr))[0 .. memory.len * @sizeOf(T)];
+            return @ptrCast(@alignCast(self.clone_raw_native(bytes, bytes.len, data_count * @sizeOf(T), PowerOf2.align_of_type(T), alloc_param)));
         }
         pub inline fn clone_types_with_align_custom_data_count_native(self: Self, comptime alignment: Alignment, comptime T: type, memory: []align(alignment.toByteUnits()) const T, data_count: usize, alloc_param: PassedAlloc) ?[*]align(alignment.toByteUnits()) T {
-            assert_native_source(@src());
             const A = PowerOf2.from_std_align(alignment);
-            return self.clone_types_with_align_custom_data_len(A, T, ConstPointerAlign(T, A).new_from(memory.ptr), memory.len, data_count, alloc_param).ptr_many();
+            const bytes = @as([*]const u8, @ptrCast(memory.ptr))[0 .. memory.len * @sizeOf(T)];
+            return @ptrCast(@alignCast(self.clone_raw_native(bytes, bytes.len, data_count * @sizeOf(T), A, alloc_param)));
         }
         pub inline fn slim_clone_bytes_custom_data_len_native(self: Self, memory: []const u8, data_len: usize, alloc_param: PassedAlloc) ?[*]u8 {
-            assert_native_source(@src());
-            return self.slim_clone_bytes_custom_data_len(ConstPointerU8.new_from(memory.ptr), memory.len, data_len, alloc_param).ptr_many();
+            return self.clone_raw_native(memory, data_len, data_len, ._1, alloc_param);
         }
         pub inline fn slim_clone_bytes_with_align_custom_data_len_native(self: Self, comptime alignment: Alignment, memory: []align(alignment.toByteUnits()) const u8, data_len: usize, alloc_param: PassedAlloc) ?[*]align(alignment.toByteUnits()) u8 {
-            assert_native_source(@src());
             const A = PowerOf2.from_std_align(alignment);
-            return self.slim_clone_bytes_with_align_custom_data_len(A, ConstPointerU8Align(A).new_from(memory.ptr), memory.len, data_len, alloc_param).ptr_many();
+            return @ptrCast(@alignCast(self.clone_raw_native(memory, data_len, data_len, A, alloc_param)));
         }
         pub inline fn slim_clone_types_custom_data_count_native(self: Self, comptime T: type, memory: []const T, data_count: usize, alloc_param: PassedAlloc) ?[*]T {
-            assert_native_source(@src());
-            return self.slim_clone_types_custom_data_len(T, ConstPointer(T).new_from(memory.ptr), memory.len, data_count, alloc_param).ptr_many();
+            const bytes = @as([*]const u8, @ptrCast(memory.ptr))[0 .. memory.len * @sizeOf(T)];
+            return @ptrCast(@alignCast(self.clone_raw_native(bytes, data_count * @sizeOf(T), data_count * @sizeOf(T), PowerOf2.align_of_type(T), alloc_param)));
         }
         pub inline fn slim_clone_types_with_align_custom_data_count_native(self: Self, comptime alignment: Alignment, comptime T: type, memory: []align(alignment.toByteUnits()) const T, data_count: usize, alloc_param: PassedAlloc) ?[*]align(alignment.toByteUnits()) T {
-            assert_native_source(@src());
             const A = PowerOf2.from_std_align(alignment);
-            return self.slim_clone_types_with_align_custom_data_len(A, T, ConstPointerAlign(T, A).new_from(memory.ptr), memory.len, data_count, alloc_param).ptr_many();
+            const bytes = @as([*]const u8, @ptrCast(memory.ptr))[0 .. memory.len * @sizeOf(T)];
+            return @ptrCast(@alignCast(self.clone_raw_native(bytes, data_count * @sizeOf(T), data_count * @sizeOf(T), A, alloc_param)));
         }
         //*********
         // CREATE/DESTROY
@@ -1102,10 +1223,10 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
         }
         pub inline fn create_with_align_native(self: Self, comptime alignment: Alignment, comptime T: type, alloc_param: PassedAlloc) ?*align(alignment.toByteUnits()) T {
             const A = comptime PowerOf2.from_std_align(alignment);
-            return self.alloc_types_with_align(A, T, 1, alloc_param).ptr();
+            return @ptrCast(@alignCast(self.alloc_raw_native(@sizeOf(T), A, alloc_param)));
         }
         pub inline fn create_native(self: Self, comptime T: type, alloc_param: PassedAlloc) ?*T {
-            return self.alloc_types(T, 1, alloc_param).ptr();
+            return @ptrCast(@alignCast(self.alloc_raw_native(@sizeOf(T), PowerOf2.align_of_type(T), alloc_param)));
         }
         pub inline fn destroy_with_align(self: Self, comptime alignment: PowerOf2, comptime T: type, ptr: PointerAlign(T, alignment), alloc_param: PassedAlloc) void {
             self.free_types_with_align(alignment, T, ptr, 1, alloc_param);
@@ -1114,10 +1235,12 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
             self.free_types(T, ptr, 1, alloc_param);
         }
         pub inline fn destroy_with_align_native(self: Self, comptime alignment: Alignment, comptime T: type, ptr: *align(alignment.toByteUnits()) T, alloc_param: PassedAlloc) void {
-            self.free_types_with_align_native(alignment, T, @as([*]align(alignment.toByteUnits()) T, @ptrCast(ptr))[0..1], alloc_param);
+            const bytes = @as([*]u8, @ptrCast(ptr))[0..@sizeOf(T)];
+            self.free_raw_native(bytes, PowerOf2.from_std_align(alignment), alloc_param);
         }
         pub inline fn destroy_native(self: Self, comptime T: type, ptr: *T, alloc_param: PassedAlloc) void {
-            self.free_types_native(T, @as([*]T, @ptrCast(ptr))[0..1], alloc_param);
+            const bytes = @as([*]u8, @ptrCast(ptr))[0..@sizeOf(T)];
+            self.free_raw_native(bytes, PowerOf2.align_of_type(T), alloc_param);
         }
         pub inline fn clone_one_with_align(self: Self, comptime alignment: PowerOf2, comptime T: type, ptr: ConstPointerAlign(T, alignment), alloc_param: PassedAlloc) NullablePointerAlign(T, alignment) {
             const cloned_mem = self.create_with_align(alignment, T, alloc_param);

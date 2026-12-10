@@ -35,7 +35,6 @@ pub const Allocator = @import("./Allocator.zig");
 pub const ANSI = @import("./ANSI.zig");
 pub const Bezier = @import("./Bezier.zig");
 pub const Assert = @import("./Assert.zig");
-pub const C_Allocator = @import("./C_Allocator.zig");
 pub const Cast = @import("./Cast.zig");
 // pub const Codegen = @import("./Codegen.zig");
 pub const Color = @import("./Color.zig");
@@ -108,7 +107,6 @@ comptime {
         _ = @import("./ANSI.zig");
         _ = @import("./Assert.zig");
         // _ = @import("./ByteWriter.zig");
-        _ = @import("./C_Allocator.zig");
         _ = @import("./Cast.zig");
         // pub const Codegen = @import("./Codegen.zig");
         _ = @import("./Color.zig");
