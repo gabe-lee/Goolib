@@ -309,7 +309,7 @@ pub const CAllocationHeader = struct {
 ///
 /// `.PASSED_ALLOCATOR_INTERFACE` and `.COMPILANT_INSTANTIATED_ALLOCATOR_PASSED_PTR` sources effectively become their 'cached' versions
 /// by caching a `passed` field alongside the allocator adapter (void if not a 'passed' source). This is because the raw C99 allocator signatures
-/// have no concept ot a passed allocator parapeter, and the C libraries that provide memory function callbacks either provide no userdata parameter,
+/// have no concept of a passed allocator parameter, and the C libraries that provide memory function callbacks either provide no userdata parameter,
 /// or if they do, they must be passed a pointer to THIS instance for method compatability, not the 'passed' allocator instance
 pub fn ZigToC99AllocatorWrapper(comptime ALLOC_SOURCE: AllocSource) type {
     ct_assert_with_reason(@alignOf(usize) <= MAX_ALIGN_C and @sizeOf(usize) <= MAX_ALIGN_C, @src(), "the size/align of usize was somehow larger then the max C type align for this target ({d} > {d})", .{ @sizeOf(usize), MAX_ALIGN_C });
