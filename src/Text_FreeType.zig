@@ -1482,7 +1482,7 @@ pub const Library = opaque {
         return C.FT_Library_SetLcdGeometry(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(sub)));
     }
 
-    pub fn done_mm_var(self: *Library, amaster: *MMVar) ErrorInt {
+    pub fn done_with_font_variation_axis_data(self: *Library, amaster: *FontVariationAxes) ErrorInt {
         return C.FT_Done_MM_Var(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(amaster)));
     }
 
@@ -1987,7 +1987,7 @@ pub const Face = extern struct {
         return C.FT_Get_Multi_Master(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(amaster)));
     }
 
-    pub fn get_mm_var(self: *Face, amaster: *?*MMVar) ErrorInt {
+    pub fn get_variation_axis_data(self: *Face, amaster: *?*FontVariationAxes) ErrorInt {
         return C.FT_Get_MM_Var(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(amaster)));
     }
 
@@ -2826,22 +2826,26 @@ pub const VarNamedStyle = extern struct {
     pub const from_c_ptr_const = c_non_opaque_conversions(VarNamedStyle, C.struct_FT_Var_Named_Style_).from_c_ptr_const;
 };
 
-pub const MMVar = extern struct {
+pub const FontVariationAxes = extern struct {
     num_axis: Uint,
     num_designs: Uint,
     num_namedstyles: Uint,
     axis: ?[*]VarAxis,
     namedstyle: ?[*]VarNamedStyle,
 
-    pub const to_c = c_non_opaque_conversions(MMVar, C.struct_FT_MM_Var_).to_c;
-    pub const from_c = c_non_opaque_conversions(MMVar, C.struct_FT_MM_Var_).from_c;
-    pub const to_c_ptr = c_non_opaque_conversions(MMVar, C.struct_FT_MM_Var_).to_c_ptr;
-    pub const from_c_ptr = c_non_opaque_conversions(MMVar, C.struct_FT_MM_Var_).from_c_ptr;
-    pub const to_c_ptr_const = c_non_opaque_conversions(MMVar, C.struct_FT_MM_Var_).to_c_ptr_const;
-    pub const from_c_ptr_const = c_non_opaque_conversions(MMVar, C.struct_FT_MM_Var_).from_c_ptr_const;
+    pub const to_c = c_non_opaque_conversions(FontVariationAxes, C.struct_FT_MM_Var_).to_c;
+    pub const from_c = c_non_opaque_conversions(FontVariationAxes, C.struct_FT_MM_Var_).from_c;
+    pub const to_c_ptr = c_non_opaque_conversions(FontVariationAxes, C.struct_FT_MM_Var_).to_c_ptr;
+    pub const from_c_ptr = c_non_opaque_conversions(FontVariationAxes, C.struct_FT_MM_Var_).from_c_ptr;
+    pub const to_c_ptr_const = c_non_opaque_conversions(FontVariationAxes, C.struct_FT_MM_Var_).to_c_ptr_const;
+    pub const from_c_ptr_const = c_non_opaque_conversions(FontVariationAxes, C.struct_FT_MM_Var_).from_c_ptr_const;
 
-    pub fn get_var_axis_flags(self: *MMVar, axis_index: Uint, flags: *VarAxisFlags) ErrorInt {
+    pub fn get_var_axis_flags(self: *FontVariationAxes, axis_index: Uint, flags: *VarAxisFlags) ErrorInt {
         return C.FT_Get_Var_Axis_Flags(@ptrCast(@alignCast(self)), axis_index, @ptrCast(@alignCast(flags)));
+    }
+
+    pub inline fn done(self: *FontVariationAxes, lib: *Library) ErrorInt {
+        return lib.done_with_font_variation_axis_data(self);
     }
 };
 

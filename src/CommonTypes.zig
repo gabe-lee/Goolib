@@ -42,6 +42,83 @@ pub const Auto = struct {};
 /// An alternative to `void: {}`
 pub const Empty = struct {};
 
+pub const ComptimeTypePointerConst = struct {
+    T: type,
+    ptr: *const anyopaque,
+
+    pub fn comptime_type_pointer(comptime T: type, comptime ptr: *const T) ComptimeTypePointerConst {
+        return ComptimeTypePointerConst{
+            .T = T,
+            .ptr = ptr,
+        };
+    }
+
+    pub fn Type(comptime self: ComptimeTypePointer) type {
+        return *const self.T;
+    }
+
+    pub fn typed(comptime self: ComptimeTypePointerConst) *const self.T {
+        return @ptrCast(@alignCast(self.ptr));
+    }
+};
+pub const ComptimeTypePointer = struct {
+    T: type,
+    ptr: *anyopaque,
+
+    pub fn comptime_type_pointer(comptime T: type, comptime ptr: *T) ComptimeTypePointer {
+        return ComptimeTypePointer{
+            .T = T,
+            .ptr = ptr,
+        };
+    }
+
+    pub fn Type(comptime self: ComptimeTypePointer) type {
+        return *self.T;
+    }
+
+    pub fn typed(comptime self: ComptimeTypePointer) *self.T {
+        return @ptrCast(@alignCast(self.ptr));
+    }
+};
+pub const ComptimeTypeOptionalPointerConst = struct {
+    T: type,
+    ptr: ?*const anyopaque,
+
+    pub fn comptime_type_pointer(comptime T: type, comptime ptr: ?*const T) ComptimeTypeOptionalPointerConst {
+        return ComptimeTypeOptionalPointerConst{
+            .T = T,
+            .ptr = ptr,
+        };
+    }
+
+    pub fn Type(comptime self: ComptimeTypePointer) type {
+        return ?*const self.T;
+    }
+
+    pub fn typed(comptime self: ComptimeTypeOptionalPointerConst) ?*const self.T {
+        return @ptrCast(@alignCast(self.ptr));
+    }
+};
+pub const ComptimeTypeOptionalPointer = struct {
+    T: type,
+    ptr: ?*anyopaque,
+
+    pub fn comptime_type_pointer(comptime T: type, comptime ptr: ?*T) ComptimeTypeOptionalPointer {
+        return ComptimeTypeOptionalPointer{
+            .T = T,
+            .ptr = ptr,
+        };
+    }
+
+    pub fn Type(comptime self: ComptimeTypePointer) type {
+        return ?*self.T;
+    }
+
+    pub fn typed(comptime self: ComptimeTypeOptionalPointer) ?*self.T {
+        return @ptrCast(@alignCast(self.ptr));
+    }
+};
+
 /// TODO documentation
 pub const ShapeWinding = enum(i8) {
     /// TODO documentation
