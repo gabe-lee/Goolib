@@ -345,7 +345,7 @@ pub const TrueTypeFont = struct {
     glyphs_len: u32,
     cff_data: CffData,
 
-    pub fn load_from_file_path(path: Utils.File.Path, options: Utils.File.OpenFileOptions, comptime ALLOC_SOURCE: AllocSource, alloc_adapter: AllocAdapter(ALLOC_SOURCE), passed_alloc: AllocAdapter(ALLOC_SOURCE).PassedAlloc) !struct { TrueTypeFont, AllocAdapter(ALLOC_SOURCE).Pointer(u8) } {
+    pub fn load_from_file_path(path: Utils.File.PathWithIo, options: Utils.File.OpenFileOptions, comptime ALLOC_SOURCE: AllocSource, alloc_adapter: AllocAdapter(ALLOC_SOURCE), passed_alloc: AllocAdapter(ALLOC_SOURCE).PassedAlloc) !struct { TrueTypeFont, AllocAdapter(ALLOC_SOURCE).Pointer(u8) } {
         const file = try path.open_as_file(options);
         return load_from_file(file, path.get_io(), ALLOC_SOURCE, alloc_adapter, passed_alloc);
     }
