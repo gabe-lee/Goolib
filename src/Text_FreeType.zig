@@ -1052,15 +1052,16 @@ pub const ErrorZig = error{
 const ERR_TABLE: [@backingInt(Error.MAX)]ErrorZig = make: {
     var out: [@backingInt(Error.MAX)]ErrorZig = @splat(ErrorZig.FREETYPE_UNKNOWN_ERROR);
     for (@typeInfo(Error).@"enum".field_values, @typeInfo(Error).@"enum".field_names) |err_val, err_name| {
-        out[err_val] = @field(ErrorZig, err_name);
+        if (err_val == @backingInt(Error.OK) or err_val >= @backingInt(Error.MAX)) continue;
+        out[err_val] = @field(ErrorZig, "FREETYPE_" ++ err_name);
     }
     break :make out;
 };
 
 pub fn check_err(err_int: ErrorInt) ErrorZig!void {
     if (err_int == @backingInt(Error.OK)) return {};
-    if (err_int >= @backingInt(Error.MAX)) return ErrorZig.FREETYPE_UNKNOWN_ERROR;
-    return ERR_TABLE[err_int];
+    if (err_int < 0 or err_int >= @backingInt(Error.MAX)) return ErrorZig.FREETYPE_UNKNOWN_ERROR;
+    return ERR_TABLE[@intCast(err_int)];
 }
 
 pub const ModuleError = struct {
@@ -1107,8 +1108,8 @@ pub const Memory = extern struct {
     pub const to_c_ptr_const = c_non_opaque_conversions(Memory, C.struct_FT_MemoryRec_).to_c_ptr_const;
     pub const from_c_ptr_const = c_non_opaque_conversions(Memory, C.struct_FT_MemoryRec_).from_c_ptr_const;
 
-    pub fn new_library(self: *Memory, alibrary: *?*Library) ErrorInt {
-        return C.FT_New_Library(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(alibrary)));
+    pub fn new_library(self: *Memory, alibrary: *?*Library) ErrorZig!void {
+        return check_err(C.FT_New_Library(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(alibrary))));
     }
 };
 
@@ -1251,16 +1252,16 @@ pub const Outline = extern struct {
     pub const to_c_ptr_const = c_non_opaque_conversions(Outline, C.struct_FT_Outline_).to_c_ptr_const;
     pub const from_c_ptr_const = c_non_opaque_conversions(Outline, C.struct_FT_Outline_).from_c_ptr_const;
 
-    pub fn get_bbox(self: *Outline, abbox: *BBox) ErrorInt {
-        return C.FT_Outline_Get_BBox(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(abbox)));
+    pub fn get_bbox(self: *Outline, abbox: *BBox) ErrorZig!void {
+        return check_err(C.FT_Outline_Get_BBox(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(abbox))));
     }
 
-    pub fn decompose(self: *Outline, func_interface: *const OutlineFuncs, user: ?*anyopaque) ErrorInt {
-        return C.FT_Outline_Decompose(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(func_interface)), user);
+    pub fn decompose(self: *Outline, func_interface: *const OutlineFuncs, user: ?*anyopaque) ErrorZig!void {
+        return check_err(C.FT_Outline_Decompose(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(func_interface)), user));
     }
 
-    pub fn check(self: *Outline) ErrorInt {
-        return C.FT_Outline_Check(@ptrCast(@alignCast(self)));
+    pub fn check(self: *Outline) ErrorZig!void {
+        return check_err(C.FT_Outline_Check(@ptrCast(@alignCast(self))));
     }
 
     pub fn get_cbox(self: *const Outline, acbox: *BBox) void {
@@ -1271,20 +1272,20 @@ pub const Outline = extern struct {
         C.FT_Outline_Translate(@ptrCast(@alignCast(self)), x_offset, y_offset);
     }
 
-    pub fn copy(self: *const Outline, target: *Outline) ErrorInt {
-        return C.FT_Outline_Copy(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(target)));
+    pub fn copy(self: *const Outline, target: *Outline) ErrorZig!void {
+        return check_err(C.FT_Outline_Copy(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(target))));
     }
 
     pub fn transform(self: *const Outline, matrix: *const Matrix) void {
         C.FT_Outline_Transform(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(matrix)));
     }
 
-    pub fn embolden(self: *Outline, strength: IntPos) ErrorInt {
-        return C.FT_Outline_Embolden(@ptrCast(@alignCast(self)), strength);
+    pub fn embolden(self: *Outline, strength: IntPos) ErrorZig!void {
+        return check_err(C.FT_Outline_Embolden(@ptrCast(@alignCast(self)), strength));
     }
 
-    pub fn embolden_xy(self: *Outline, xstrength: IntPos, ystrength: IntPos) ErrorInt {
-        return C.FT_Outline_EmboldenXY(@ptrCast(@alignCast(self)), xstrength, ystrength);
+    pub fn embolden_xy(self: *Outline, xstrength: IntPos, ystrength: IntPos) ErrorZig!void {
+        return check_err(C.FT_Outline_EmboldenXY(@ptrCast(@alignCast(self)), xstrength, ystrength));
     }
 
     pub fn reverse(self: *Outline) void {
@@ -1405,8 +1406,8 @@ pub const Matrix = extern struct {
         C.FT_Matrix_Multiply(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(b)));
     }
 
-    pub fn invert(self: *Matrix) ErrorInt {
-        return C.FT_Matrix_Invert(@ptrCast(@alignCast(self)));
+    pub fn invert(self: *Matrix) ErrorZig!void {
+        return check_err(C.FT_Matrix_Invert(@ptrCast(@alignCast(self))));
     }
 };
 
@@ -1482,8 +1483,8 @@ pub const List = extern struct {
         C.FT_List_Up(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(node)));
     }
 
-    pub fn iterate(self: *List, iterator: ListIterator, user: ?*anyopaque) ErrorInt {
-        return C.FT_List_Iterate(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(iterator)), user);
+    pub fn iterate(self: *List, iterator: ListIterator, user: ?*anyopaque) ErrorZig!void {
+        return check_err(C.FT_List_Iterate(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(iterator)), user));
     }
 
     pub fn finalize(self: *List, destroy: ListDestructor, memory: *Memory, user: ?*anyopaque) void {
@@ -1532,100 +1533,100 @@ pub const Library = opaque {
     pub const to_c_ptr_const = c_opaque_conversions(Library, C.struct_FT_LibraryRec_).to_c_ptr_const;
     pub const from_c_ptr_const = c_opaque_conversions(Library, C.struct_FT_LibraryRec_).from_c_ptr_const;
 
-    pub fn init(alibrary: *?*Library) ErrorInt {
-        return C.FT_Init_FreeType(@ptrCast(@alignCast(alibrary)));
+    pub fn init(alibrary: *?*Library) ErrorZig!void {
+        return check_err(C.FT_Init_FreeType(@ptrCast(@alignCast(alibrary))));
     }
 
-    pub fn done(self: *Library) ErrorInt {
-        return C.FT_Done_FreeType(@ptrCast(@alignCast(self)));
+    pub fn done(self: *Library) ErrorZig!void {
+        return check_err(C.FT_Done_FreeType(@ptrCast(@alignCast(self))));
     }
 
-    pub fn new_face(self: *Library, filepathname: ?[*:0]const u8, face_index: IntLong, aface: *?*Face) ErrorInt {
-        return C.FT_New_Face(@ptrCast(@alignCast(self)), @ptrCast(filepathname), face_index, @ptrCast(@alignCast(aface)));
+    pub fn new_face(self: *Library, filepathname: ?[*:0]const u8, face_index: IntLong, aface: *?*Face) ErrorZig!void {
+        return check_err(C.FT_New_Face(@ptrCast(@alignCast(self)), @ptrCast(filepathname), face_index, @ptrCast(@alignCast(aface))));
     }
 
-    pub fn new_memory_face(self: *Library, file_base: []const Byte, face_index: IntLong, aface: *?*Face) ErrorInt {
-        return C.FT_New_Memory_Face(@ptrCast(@alignCast(self)), file_base.ptr, @intCast(file_base.len), face_index, @ptrCast(@alignCast(aface)));
+    pub fn new_memory_face(self: *Library, file_base: []const Byte, face_index: IntLong, aface: *?*Face) ErrorZig!void {
+        return check_err(C.FT_New_Memory_Face(@ptrCast(@alignCast(self)), file_base.ptr, @intCast(file_base.len), face_index, @ptrCast(@alignCast(aface))));
     }
 
-    pub fn open_face(self: *Library, args: *const OpenArgs, face_index: IntLong, aface: *?*Face) ErrorInt {
-        return C.FT_Open_Face(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(args)), face_index, @ptrCast(@alignCast(aface)));
+    pub fn open_face(self: *Library, args: *const OpenArgs, face_index: IntLong, aface: *?*Face) ErrorZig!void {
+        return check_err(C.FT_Open_Face(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(args)), face_index, @ptrCast(@alignCast(aface))));
     }
 
     pub fn version(self: *Library, amajor: ?*Int, aminor: ?*Int, apatch: ?*Int) void {
         C.FT_Library_Version(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(amajor)), @ptrCast(@alignCast(aminor)), @ptrCast(@alignCast(apatch)));
     }
 
-    pub fn bitmap_copy(self: *Library, source: *const Bitmap, target: *Bitmap) ErrorInt {
-        return C.FT_Bitmap_Copy(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(source)), @ptrCast(@alignCast(target)));
+    pub fn bitmap_copy(self: *Library, source: *const Bitmap, target: *Bitmap) ErrorZig!void {
+        return check_err(C.FT_Bitmap_Copy(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(source)), @ptrCast(@alignCast(target))));
     }
 
-    pub fn bitmap_embolden(self: *Library, bitmap: *Bitmap, x_strength: IntPos, y_strength: IntPos) ErrorInt {
-        return C.FT_Bitmap_Embolden(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(bitmap)), x_strength, y_strength);
+    pub fn bitmap_embolden(self: *Library, bitmap: *Bitmap, x_strength: IntPos, y_strength: IntPos) ErrorZig!void {
+        return check_err(C.FT_Bitmap_Embolden(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(bitmap)), x_strength, y_strength));
     }
 
-    pub fn bitmap_convert(self: *Library, source: *const Bitmap, target: *Bitmap, alignment: Int) ErrorInt {
-        return C.FT_Bitmap_Convert(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(source)), @ptrCast(@alignCast(target)), alignment);
+    pub fn bitmap_convert(self: *Library, source: *const Bitmap, target: *Bitmap, alignment: Int) ErrorZig!void {
+        return check_err(C.FT_Bitmap_Convert(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(source)), @ptrCast(@alignCast(target)), alignment));
     }
 
-    pub fn bitmap_blend(self: *Library, source: *const Bitmap, source_offset: Vector, target: *Bitmap, atarget_offset: *Vector, color: Color) ErrorInt {
-        return C.FT_Bitmap_Blend(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(source)), VectorUtils.to_c(source_offset), @ptrCast(@alignCast(target)), @ptrCast(@alignCast(atarget_offset)), ColorUtils.to_c(color));
+    pub fn bitmap_blend(self: *Library, source: *const Bitmap, source_offset: Vector, target: *Bitmap, atarget_offset: *Vector, color: Color) ErrorZig!void {
+        return check_err(C.FT_Bitmap_Blend(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(source)), VectorUtils.to_c(source_offset), @ptrCast(@alignCast(target)), @ptrCast(@alignCast(atarget_offset)), ColorUtils.to_c(color)));
     }
 
-    pub fn bitmap_done(self: *Library, bitmap: *Bitmap) ErrorInt {
-        return C.FT_Bitmap_Done(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(bitmap)));
+    pub fn bitmap_done(self: *Library, bitmap: *Bitmap) ErrorZig!void {
+        return check_err(C.FT_Bitmap_Done(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(bitmap))));
     }
 
-    pub fn new_glyph(self: *Library, format: GlyphFormat, aglyph: *?*Glyph) ErrorInt {
-        return C.FT_New_Glyph(@ptrCast(@alignCast(self)), format.to_c(), @ptrCast(@alignCast(aglyph)));
+    pub fn new_glyph(self: *Library, format: GlyphFormat, aglyph: *?*Glyph) ErrorZig!void {
+        return check_err(C.FT_New_Glyph(@ptrCast(@alignCast(self)), format.to_c(), @ptrCast(@alignCast(aglyph))));
     }
 
-    pub fn manager_new(self: *Library, max_faces: Uint, max_sizes: Uint, max_bytes: UintLong, requester: FaceRequester, req_data: OpqPointer, amanager: *?*Manager) ErrorInt {
-        return C.FTC_Manager_New(@ptrCast(@alignCast(self)), max_faces, max_sizes, max_bytes, @ptrCast(@alignCast(requester)), req_data, @ptrCast(@alignCast(amanager)));
+    pub fn manager_new(self: *Library, max_faces: Uint, max_sizes: Uint, max_bytes: UintLong, requester: FaceRequester, req_data: OpqPointer, amanager: *?*Manager) ErrorZig!void {
+        return check_err(C.FTC_Manager_New(@ptrCast(@alignCast(self)), max_faces, max_sizes, max_bytes, @ptrCast(@alignCast(requester)), req_data, @ptrCast(@alignCast(amanager))));
     }
 
-    pub fn set_lcd_filter(self: *Library, filter: LcdFilter) ErrorInt {
-        return C.FT_Library_SetLcdFilter(@ptrCast(@alignCast(self)), filter.to_c());
+    pub fn set_lcd_filter(self: *Library, filter: LcdFilter) ErrorZig!void {
+        return check_err(C.FT_Library_SetLcdFilter(@ptrCast(@alignCast(self)), filter.to_c()));
     }
 
-    pub fn set_lcd_filter_weights(self: *Library, weights: *const LcdFiveTapFilter) ErrorInt {
-        return C.FT_Library_SetLcdFilterWeights(@ptrCast(@alignCast(self)), weights);
+    pub fn set_lcd_filter_weights(self: *Library, weights: *const LcdFiveTapFilter) ErrorZig!void {
+        return check_err(C.FT_Library_SetLcdFilterWeights(@ptrCast(@alignCast(self)), weights));
     }
 
-    pub fn set_lcd_geometry(self: *Library, sub: *const [3]Vector) ErrorInt {
-        return C.FT_Library_SetLcdGeometry(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(sub)));
+    pub fn set_lcd_geometry(self: *Library, sub: *const [3]Vector) ErrorZig!void {
+        return check_err(C.FT_Library_SetLcdGeometry(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(sub))));
     }
 
-    pub fn done_with_font_variation_axis_data(self: *Library, amaster: *FontVariationAxes) ErrorInt {
-        return C.FT_Done_MM_Var(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(amaster)));
+    pub fn done_with_font_variation_axis_data(self: *Library, amaster: *FontVariationAxes) ErrorZig!void {
+        return check_err(C.FT_Done_MM_Var(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(amaster))));
     }
 
-    pub fn add_module(self: *Library, clazz: *const ModuleClass) ErrorInt {
-        return C.FT_Add_Module(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(clazz)));
+    pub fn add_module(self: *Library, clazz: *const ModuleClass) ErrorZig!void {
+        return check_err(C.FT_Add_Module(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(clazz))));
     }
 
     pub fn get_module(self: *Library, module_name: ?[*:0]const u8) ?*Module {
         return @ptrCast(C.FT_Get_Module(@ptrCast(@alignCast(self)), @ptrCast(module_name)));
     }
 
-    pub fn remove_module(self: *Library, module: ?*Module) ErrorInt {
-        return C.FT_Remove_Module(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(module)));
+    pub fn remove_module(self: *Library, module: ?*Module) ErrorZig!void {
+        return check_err(C.FT_Remove_Module(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(module))));
     }
 
-    pub fn property_set(self: *Library, module_name: ?[*:0]const Uint8, property_name: ?[*:0]const Uint8, value: ?*const anyopaque) ErrorInt {
-        return C.FT_Property_Set(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(module_name)), @ptrCast(@alignCast(property_name)), value);
+    pub fn property_set(self: *Library, module_name: ?[*:0]const Uint8, property_name: ?[*:0]const Uint8, value: ?*const anyopaque) ErrorZig!void {
+        return check_err(C.FT_Property_Set(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(module_name)), @ptrCast(@alignCast(property_name)), value));
     }
 
-    pub fn property_get(self: *Library, module_name: ?[*:0]const Uint8, property_name: ?[*:0]const Uint8, value: ?*anyopaque) ErrorInt {
-        return C.FT_Property_Get(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(module_name)), @ptrCast(@alignCast(property_name)), value);
+    pub fn property_get(self: *Library, module_name: ?[*:0]const Uint8, property_name: ?[*:0]const Uint8, value: ?*anyopaque) ErrorZig!void {
+        return check_err(C.FT_Property_Get(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(module_name)), @ptrCast(@alignCast(property_name)), value));
     }
 
     pub fn set_default_properties(self: *Library) void {
         C.FT_Set_Default_Properties(@ptrCast(@alignCast(self)));
     }
 
-    pub fn reference(self: *Library) ErrorInt {
-        return C.FT_Reference_Library(@ptrCast(@alignCast(self)));
+    pub fn reference(self: *Library) ErrorZig!void {
+        return check_err(C.FT_Reference_Library(@ptrCast(@alignCast(self))));
     }
 
     pub fn set_debug_hook(self: *Library, hook_index: Uint, debug_hook: DebugHookFunc) void {
@@ -1640,32 +1641,32 @@ pub const Library = opaque {
         return TrueTypeEngineType.from_c(C.FT_Get_TrueType_Engine_Type(@ptrCast(@alignCast(self))));
     }
 
-    pub fn outline_new(self: *Library, num_points: Uint, num_contours: Int, anoutline: *Outline) ErrorInt {
-        return C.FT_Outline_New(@ptrCast(@alignCast(self)), num_points, num_contours, @ptrCast(@alignCast(anoutline)));
+    pub fn outline_new(self: *Library, num_points: Uint, num_contours: Int, anoutline: *Outline) ErrorZig!void {
+        return check_err(C.FT_Outline_New(@ptrCast(@alignCast(self)), num_points, num_contours, @ptrCast(@alignCast(anoutline))));
     }
 
-    pub fn outline_done(self: *Library, outline: *Outline) ErrorInt {
-        return C.FT_Outline_Done(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(outline)));
+    pub fn outline_done(self: *Library, outline: *Outline) ErrorZig!void {
+        return check_err(C.FT_Outline_Done(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(outline))));
     }
 
-    pub fn outline_get_bitmap(self: *Library, outline: *Outline, abitmap: *const Bitmap) ErrorInt {
-        return C.FT_Outline_Get_Bitmap(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(outline)), @ptrCast(@alignCast(abitmap)));
+    pub fn outline_get_bitmap(self: *Library, outline: *Outline, abitmap: *const Bitmap) ErrorZig!void {
+        return check_err(C.FT_Outline_Get_Bitmap(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(outline)), @ptrCast(@alignCast(abitmap))));
     }
 
-    pub fn outline_render(self: *Library, outline: *Outline, params: *RasterParams) ErrorInt {
-        return C.FT_Outline_Render(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(outline)), @ptrCast(@alignCast(params)));
+    pub fn outline_render(self: *Library, outline: *Outline, params: *RasterParams) ErrorZig!void {
+        return check_err(C.FT_Outline_Render(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(outline)), @ptrCast(@alignCast(params))));
     }
 
     pub fn get_renderer(self: *Library, format: GlyphFormat) ?*Renderer {
         return @ptrCast(C.FT_Get_Renderer(@ptrCast(@alignCast(self)), format.to_c()));
     }
 
-    pub fn set_renderer(self: *Library, renderer: ?*Renderer, parameters: []Parameter) ErrorInt {
-        return C.FT_Set_Renderer(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(renderer)), @intCast(parameters.len), parameters.ptr);
+    pub fn set_renderer(self: *Library, renderer: ?*Renderer, parameters: []Parameter) ErrorZig!void {
+        return check_err(C.FT_Set_Renderer(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(renderer)), @intCast(parameters.len), parameters.ptr));
     }
 
-    pub fn stroker_new(self: *Library, astroker: *?*Stroker) ErrorInt {
-        return C.FT_Stroker_New(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(astroker)));
+    pub fn stroker_new(self: *Library, astroker: *?*Stroker) ErrorZig!void {
+        return check_err(C.FT_Stroker_New(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(astroker))));
     }
 };
 
@@ -1771,20 +1772,20 @@ pub const GlyphSlot = extern struct {
     pub const to_c_ptr_const = c_non_opaque_conversions(GlyphSlot, C.struct_FT_GlyphSlotRec_).to_c_ptr_const;
     pub const from_c_ptr_const = c_non_opaque_conversions(GlyphSlot, C.struct_FT_GlyphSlotRec_).from_c_ptr_const;
 
-    pub fn render(self: *GlyphSlot, render_mode: RenderMode) ErrorInt {
-        return C.FT_Render_Glyph(@ptrCast(@alignCast(self)), render_mode.to_c());
+    pub fn render(self: *GlyphSlot, render_mode: RenderMode) ErrorZig!void {
+        return check_err(C.FT_Render_Glyph(@ptrCast(@alignCast(self)), render_mode.to_c()));
     }
 
-    pub fn get_sub_glyph_info(self: *GlyphSlot, sub_index: Uint, p_index: ?*Int, p_flags: *SubGlyphFlags, p_arg_1: ?*Int, p_arg_2: ?*Int, p_transform: *Matrix) ErrorInt {
-        return C.FT_Get_SubGlyph_Info(@ptrCast(@alignCast(self)), sub_index, @ptrCast(@alignCast(p_index)), @ptrCast(@alignCast(p_flags)), @ptrCast(@alignCast(p_arg_1)), @ptrCast(@alignCast(p_arg_2)), @ptrCast(@alignCast(p_transform)));
+    pub fn get_sub_glyph_info(self: *GlyphSlot, sub_index: Uint, p_index: ?*Int, p_flags: *SubGlyphFlags, p_arg_1: ?*Int, p_arg_2: ?*Int, p_transform: *Matrix) ErrorZig!void {
+        return check_err(C.FT_Get_SubGlyph_Info(@ptrCast(@alignCast(self)), sub_index, @ptrCast(@alignCast(p_index)), @ptrCast(@alignCast(p_flags)), @ptrCast(@alignCast(p_arg_1)), @ptrCast(@alignCast(p_arg_2)), @ptrCast(@alignCast(p_transform))));
     }
 
-    pub fn own_bitmap(self: *GlyphSlot) ErrorInt {
-        return C.FT_GlyphSlot_Own_Bitmap(@ptrCast(@alignCast(self)));
+    pub fn own_bitmap(self: *GlyphSlot) ErrorZig!void {
+        return check_err(C.FT_GlyphSlot_Own_Bitmap(@ptrCast(@alignCast(self))));
     }
 
-    pub fn get_glyph(self: *GlyphSlot, aglyph: *?*Glyph) ErrorInt {
-        return C.FT_Get_Glyph(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(aglyph)));
+    pub fn get_glyph(self: *GlyphSlot, aglyph: *?*Glyph) ErrorZig!void {
+        return check_err(C.FT_Get_Glyph(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(aglyph))));
     }
 
     pub fn embolden(self: *GlyphSlot) void {
@@ -1844,12 +1845,12 @@ pub const Size = extern struct {
     pub const to_c_ptr_const = c_non_opaque_conversions(Size, C.struct_FT_SizeRec_).to_c_ptr_const;
     pub const from_c_ptr_const = c_non_opaque_conversions(Size, C.struct_FT_SizeRec_).from_c_ptr_const;
 
-    pub fn done(self: *Size) ErrorInt {
-        return C.FT_Done_Size(@ptrCast(@alignCast(self)));
+    pub fn done(self: *Size) ErrorZig!void {
+        return check_err(C.FT_Done_Size(@ptrCast(@alignCast(self))));
     }
 
-    pub fn activate(self: *Size) ErrorInt {
-        return C.FT_Activate_Size(@ptrCast(@alignCast(self)));
+    pub fn activate(self: *Size) ErrorZig!void {
+        return check_err(C.FT_Activate_Size(@ptrCast(@alignCast(self))));
     }
 };
 
@@ -1902,44 +1903,44 @@ pub const Face = extern struct {
     pub const to_c_ptr_const = c_non_opaque_conversions(Face, C.struct_FT_FaceRec_).to_c_ptr_const;
     pub const from_c_ptr_const = c_non_opaque_conversions(Face, C.struct_FT_FaceRec_).from_c_ptr_const;
 
-    pub fn attach_file(self: *Face, filepathname: ?[*:0]const u8) ErrorInt {
-        return C.FT_Attach_File(@ptrCast(@alignCast(self)), @ptrCast(filepathname));
+    pub fn attach_file(self: *Face, filepathname: ?[*:0]const u8) ErrorZig!void {
+        return check_err(C.FT_Attach_File(@ptrCast(@alignCast(self)), @ptrCast(filepathname)));
     }
 
-    pub fn attach_stream(self: *Face, parameters: *const OpenArgs) ErrorInt {
-        return C.FT_Attach_Stream(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(parameters)));
+    pub fn attach_stream(self: *Face, parameters: *const OpenArgs) ErrorZig!void {
+        return check_err(C.FT_Attach_Stream(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(parameters))));
     }
 
-    pub fn reference(self: *Face) ErrorInt {
-        return C.FT_Reference_Face(@ptrCast(@alignCast(self)));
+    pub fn reference(self: *Face) ErrorZig!void {
+        return check_err(C.FT_Reference_Face(@ptrCast(@alignCast(self))));
     }
 
-    pub fn done(self: *Face) ErrorInt {
-        return C.FT_Done_Face(@ptrCast(@alignCast(self)));
+    pub fn done(self: *Face) ErrorZig!void {
+        return check_err(C.FT_Done_Face(@ptrCast(@alignCast(self))));
     }
 
-    pub fn select_size(self: *Face, strike_index: Int) ErrorInt {
-        return C.FT_Select_Size(@ptrCast(@alignCast(self)), strike_index);
+    pub fn select_size(self: *Face, strike_index: Int) ErrorZig!void {
+        return check_err(C.FT_Select_Size(@ptrCast(@alignCast(self)), strike_index));
     }
 
-    pub fn request_size(self: *Face, req: *SizeRequest) ErrorInt {
-        return C.FT_Request_Size(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(req)));
+    pub fn request_size(self: *Face, req: *SizeRequest) ErrorZig!void {
+        return check_err(C.FT_Request_Size(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(req))));
     }
 
-    pub fn set_char_size(self: *Face, char_width: F26Dot6, char_height: F26Dot6, horz_resolution: Uint, vert_resolution: Uint) ErrorInt {
-        return C.FT_Set_Char_Size(@ptrCast(@alignCast(self)), char_width, char_height, horz_resolution, vert_resolution);
+    pub fn set_char_size(self: *Face, char_width: F26Dot6, char_height: F26Dot6, horz_resolution: Uint, vert_resolution: Uint) ErrorZig!void {
+        return check_err(C.FT_Set_Char_Size(@ptrCast(@alignCast(self)), char_width, char_height, horz_resolution, vert_resolution));
     }
 
-    pub fn set_pixel_sizes(self: *Face, pixel_width: Uint, pixel_height: Uint) ErrorInt {
-        return C.FT_Set_Pixel_Sizes(@ptrCast(@alignCast(self)), pixel_width, pixel_height);
+    pub fn set_pixel_sizes(self: *Face, pixel_width: Uint, pixel_height: Uint) ErrorZig!void {
+        return check_err(C.FT_Set_Pixel_Sizes(@ptrCast(@alignCast(self)), pixel_width, pixel_height));
     }
 
-    pub fn load_glyph(self: *Face, glyph_index: Uint, load_flags: LoadFlags) ErrorInt {
-        return C.FT_Load_Glyph(@ptrCast(@alignCast(self)), glyph_index, load_flags.raw);
+    pub fn load_glyph(self: *Face, glyph_index: Uint, load_flags: LoadFlags) ErrorZig!void {
+        return check_err(C.FT_Load_Glyph(@ptrCast(@alignCast(self)), glyph_index, load_flags.raw));
     }
 
-    pub fn load_char(self: *Face, char_code: UintLong, load_flags: LoadFlags) ErrorInt {
-        return C.FT_Load_Char(@ptrCast(@alignCast(self)), char_code, load_flags.raw);
+    pub fn load_char(self: *Face, char_code: UintLong, load_flags: LoadFlags) ErrorZig!void {
+        return check_err(C.FT_Load_Char(@ptrCast(@alignCast(self)), char_code, load_flags.raw));
     }
 
     pub fn set_transform(self: *Face, matrix: ?*Matrix, delta: ?*Vector) void {
@@ -1950,20 +1951,20 @@ pub const Face = extern struct {
         C.FT_Get_Transform(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(matrix)), @ptrCast(@alignCast(delta)));
     }
 
-    pub fn get_kerning(self: *Face, left_glyph: Uint, right_glyph: Uint, kern_mode: KerningMode, akerning: *Vector) ErrorInt {
-        return C.FT_Get_Kerning(@ptrCast(@alignCast(self)), left_glyph, right_glyph, kern_mode.to_c(), @ptrCast(@alignCast(akerning)));
+    pub fn get_kerning(self: *Face, left_glyph: Uint, right_glyph: Uint, kern_mode: KerningMode, akerning: *Vector) ErrorZig!void {
+        return check_err(C.FT_Get_Kerning(@ptrCast(@alignCast(self)), left_glyph, right_glyph, kern_mode.to_c(), @ptrCast(@alignCast(akerning))));
     }
 
-    pub fn get_track_kerning(self: *Face, point_size: IntFixed, degree: Int, akerning: ?*IntFixed) ErrorInt {
-        return C.FT_Get_Track_Kerning(@ptrCast(@alignCast(self)), point_size, degree, @ptrCast(@alignCast(akerning)));
+    pub fn get_track_kerning(self: *Face, point_size: IntFixed, degree: Int, akerning: ?*IntFixed) ErrorZig!void {
+        return check_err(C.FT_Get_Track_Kerning(@ptrCast(@alignCast(self)), point_size, degree, @ptrCast(@alignCast(akerning))));
     }
 
-    pub fn select_charmap(self: *Face, encoding: Encoding) ErrorInt {
-        return C.FT_Select_Charmap(@ptrCast(@alignCast(self)), encoding.to_c());
+    pub fn select_charmap(self: *Face, encoding: Encoding) ErrorZig!void {
+        return check_err(C.FT_Select_Charmap(@ptrCast(@alignCast(self)), encoding.to_c()));
     }
 
-    pub fn set_charmap(self: *Face, charmap: *CharMap) ErrorInt {
-        return C.FT_Set_Charmap(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(charmap)));
+    pub fn set_charmap(self: *Face, charmap: *CharMap) ErrorZig!void {
+        return check_err(C.FT_Set_Charmap(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(charmap))));
     }
 
     pub fn get_char_index(self: *Face, charcode: UintLong) Uint {
@@ -1978,16 +1979,16 @@ pub const Face = extern struct {
         return C.FT_Get_Next_Char(@ptrCast(@alignCast(self)), char_code, @ptrCast(@alignCast(agindex)));
     }
 
-    pub fn properties(self: *Face, properties_param: []Parameter) ErrorInt {
-        return C.FT_Face_Properties(@ptrCast(@alignCast(self)), @intCast(properties_param.len), properties_param.ptr);
+    pub fn properties(self: *Face, properties_param: []Parameter) ErrorZig!void {
+        return check_err(C.FT_Face_Properties(@ptrCast(@alignCast(self)), @intCast(properties_param.len), properties_param.ptr));
     }
 
     pub fn get_name_index(self: *Face, glyph_name: ?[*:0]const Uint8) Uint {
         return C.FT_Get_Name_Index(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(glyph_name)));
     }
 
-    pub fn get_glyph_name(self: *Face, glyph_index: Uint, buffer: []u8) ErrorInt {
-        return C.FT_Get_Glyph_Name(@ptrCast(@alignCast(self)), glyph_index, buffer.ptr, @intCast(buffer.len));
+    pub fn get_glyph_name(self: *Face, glyph_index: Uint, buffer: []u8) ErrorZig!void {
+        return check_err(C.FT_Get_Glyph_Name(@ptrCast(@alignCast(self)), glyph_index, buffer.ptr, @intCast(buffer.len)));
     }
 
     pub fn get_postscript_name(self: *Face) ?[*:0]const u8 {
@@ -2026,24 +2027,24 @@ pub const Face = extern struct {
         return C.FT_Face_SetUnpatentedHinting(@ptrCast(@alignCast(self)), @intFromBool(value)) != 0;
     }
 
-    pub fn get_bdf_charset_id(self: *Face, acharset_encoding: ?*?[*:0]const u8, acharset_registry: ?*?[*:0]const u8) ErrorInt {
-        return C.FT_Get_BDF_Charset_ID(@ptrCast(@alignCast(self)), @ptrCast(acharset_encoding), @ptrCast(acharset_registry));
+    pub fn get_bdf_charset_id(self: *Face, acharset_encoding: ?*?[*:0]const u8, acharset_registry: ?*?[*:0]const u8) ErrorZig!void {
+        return check_err(C.FT_Get_BDF_Charset_ID(@ptrCast(@alignCast(self)), @ptrCast(acharset_encoding), @ptrCast(acharset_registry)));
     }
 
-    pub fn get_bdf_property(self: *Face, prop_name: ?[*:0]const u8, aproperty: *BDFProperty) ErrorInt {
-        return C.FT_Get_BDF_Property(@ptrCast(@alignCast(self)), @ptrCast(prop_name), @ptrCast(@alignCast(aproperty)));
+    pub fn get_bdf_property(self: *Face, prop_name: ?[*:0]const u8, aproperty: *BDFProperty) ErrorZig!void {
+        return check_err(C.FT_Get_BDF_Property(@ptrCast(@alignCast(self)), @ptrCast(prop_name), @ptrCast(@alignCast(aproperty))));
     }
 
-    pub fn palette_data_get(self: *Face, apalette: *PaletteData) ErrorInt {
-        return C.FT_Palette_Data_Get(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(apalette)));
+    pub fn palette_data_get(self: *Face, apalette: *PaletteData) ErrorZig!void {
+        return check_err(C.FT_Palette_Data_Get(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(apalette))));
     }
 
-    pub fn palette_select(self: *Face, palette_index: UIntShort, apalette: *?*Color) ErrorInt {
-        return C.FT_Palette_Select(@ptrCast(@alignCast(self)), palette_index, @ptrCast(@alignCast(apalette)));
+    pub fn palette_select(self: *Face, palette_index: UIntShort, apalette: *?*Color) ErrorZig!void {
+        return check_err(C.FT_Palette_Select(@ptrCast(@alignCast(self)), palette_index, @ptrCast(@alignCast(apalette))));
     }
 
-    pub fn palette_set_foreground_color(self: *Face, foreground_color: Color) ErrorInt {
-        return C.FT_Palette_Set_Foreground_Color(@ptrCast(@alignCast(self)), ColorUtils.to_c(foreground_color));
+    pub fn palette_set_foreground_color(self: *Face, foreground_color: Color) ErrorZig!void {
+        return check_err(C.FT_Palette_Set_Foreground_Color(@ptrCast(@alignCast(self)), ColorUtils.to_c(foreground_color)));
     }
 
     pub fn get_color_glyph_layer(self: *Face, base_glyph: Uint, aglyph_index: ?*Uint, acolor_index: ?*Uint, iterator: *LayerIterator) bool {
@@ -2070,19 +2071,19 @@ pub const Face = extern struct {
         return C.FT_Get_Paint(@ptrCast(@alignCast(self)), opaque_paint, @ptrCast(@alignCast(paint))) != 0;
     }
 
-    pub fn get_cid_registry_ordering_supplement(self: *Face, registry: ?*?[*:0]const u8, ordering: ?*?[*:0]const u8, supplement: ?*Int) ErrorInt {
-        return C.FT_Get_CID_Registry_Ordering_Supplement(@ptrCast(@alignCast(self)), @ptrCast(registry), @ptrCast(ordering), @ptrCast(@alignCast(supplement)));
+    pub fn get_cid_registry_ordering_supplement(self: *Face, registry: ?*?[*:0]const u8, ordering: ?*?[*:0]const u8, supplement: ?*Int) ErrorZig!void {
+        return check_err(C.FT_Get_CID_Registry_Ordering_Supplement(@ptrCast(@alignCast(self)), @ptrCast(registry), @ptrCast(ordering), @ptrCast(@alignCast(supplement))));
     }
 
-    pub fn get_cid_is_internally_cid_keyed(self: *Face, is_cid: ?*bool) ErrorInt {
+    pub fn get_cid_is_internally_cid_keyed(self: *Face, is_cid: ?*bool) ErrorZig!void {
         var c_is_cid: Byte = 0;
         const err = C.FT_Get_CID_Is_Internally_CID_Keyed(@ptrCast(@alignCast(self)), &c_is_cid);
         if (is_cid) |out| out.* = c_is_cid != 0;
-        return err;
+        return check_err(err);
     }
 
-    pub fn get_cid_from_glyph_index(self: *Face, glyph_index: Uint, cid: ?*Uint) ErrorInt {
-        return C.FT_Get_CID_From_Glyph_Index(@ptrCast(@alignCast(self)), glyph_index, @ptrCast(@alignCast(cid)));
+    pub fn get_cid_from_glyph_index(self: *Face, glyph_index: Uint, cid: ?*Uint) ErrorZig!void {
+        return check_err(C.FT_Get_CID_From_Glyph_Index(@ptrCast(@alignCast(self)), glyph_index, @ptrCast(@alignCast(cid))));
     }
 
     pub fn get_font_format(self: *Face) ?[*:0]const u8 {
@@ -2097,108 +2098,108 @@ pub const Face = extern struct {
         return GaspFlags.from_raw(C.FT_Get_Gasp(@ptrCast(@alignCast(self)), ppem));
     }
 
-    pub fn get_multi_master(self: *Face, amaster: *MultiMaster) ErrorInt {
-        return C.FT_Get_Multi_Master(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(amaster)));
+    pub fn get_multi_master(self: *Face, amaster: *MultiMaster) ErrorZig!void {
+        return check_err(C.FT_Get_Multi_Master(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(amaster))));
     }
 
-    pub fn get_variation_axis_data(self: *Face, amaster: *?*FontVariationAxes) ErrorInt {
-        return C.FT_Get_MM_Var(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(amaster)));
+    pub fn get_variation_axis_data(self: *Face, amaster: *?*FontVariationAxes) ErrorZig!void {
+        return check_err(C.FT_Get_MM_Var(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(amaster))));
     }
 
-    pub fn set_mm_design_coordinates(self: *Face, coords: []const IntLong) ErrorInt {
-        return C.FT_Set_MM_Design_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr);
+    pub fn set_mm_design_coordinates(self: *Face, coords: []const IntLong) ErrorZig!void {
+        return check_err(C.FT_Set_MM_Design_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr));
     }
 
-    pub fn set_var_design_coordinates(self: *Face, coords: []const IntFixed) ErrorInt {
-        return C.FT_Set_Var_Design_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr);
+    pub fn set_var_design_coordinates(self: *Face, coords: []const IntFixed) ErrorZig!void {
+        return check_err(C.FT_Set_Var_Design_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr));
     }
 
-    pub fn get_var_design_coordinates(self: *Face, coords: []IntFixed) ErrorInt {
-        return C.FT_Get_Var_Design_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr);
+    pub fn get_var_design_coordinates(self: *Face, coords: []IntFixed) ErrorZig!void {
+        return check_err(C.FT_Get_Var_Design_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr));
     }
 
-    pub fn set_mm_blend_coordinates(self: *Face, coords: []const IntFixed) ErrorInt {
-        return C.FT_Set_MM_Blend_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr);
+    pub fn set_mm_blend_coordinates(self: *Face, coords: []const IntFixed) ErrorZig!void {
+        return check_err(C.FT_Set_MM_Blend_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr));
     }
 
-    pub fn get_mm_blend_coordinates(self: *Face, coords: []IntFixed) ErrorInt {
-        return C.FT_Get_MM_Blend_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr);
+    pub fn get_mm_blend_coordinates(self: *Face, coords: []IntFixed) ErrorZig!void {
+        return check_err(C.FT_Get_MM_Blend_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr));
     }
 
-    pub fn set_var_blend_coordinates(self: *Face, coords: []const IntFixed) ErrorInt {
-        return C.FT_Set_Var_Blend_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr);
+    pub fn set_var_blend_coordinates(self: *Face, coords: []const IntFixed) ErrorZig!void {
+        return check_err(C.FT_Set_Var_Blend_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr));
     }
 
-    pub fn get_var_blend_coordinates(self: *Face, coords: []IntFixed) ErrorInt {
-        return C.FT_Get_Var_Blend_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr);
+    pub fn get_var_blend_coordinates(self: *Face, coords: []IntFixed) ErrorZig!void {
+        return check_err(C.FT_Get_Var_Blend_Coordinates(@ptrCast(@alignCast(self)), @intCast(coords.len), coords.ptr));
     }
 
-    pub fn set_mm_weight_vector(self: *Face, weightvector: []const IntFixed) ErrorInt {
-        return C.FT_Set_MM_WeightVector(@ptrCast(@alignCast(self)), @intCast(weightvector.len), weightvector.ptr);
+    pub fn set_mm_weight_vector(self: *Face, weightvector: []const IntFixed) ErrorZig!void {
+        return check_err(C.FT_Set_MM_WeightVector(@ptrCast(@alignCast(self)), @intCast(weightvector.len), weightvector.ptr));
     }
 
-    pub fn get_mm_weight_vector(self: *Face, len: ?*Uint, weightvector: ?[*]IntFixed) ErrorInt {
-        return C.FT_Get_MM_WeightVector(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(len)), @ptrCast(@alignCast(weightvector)));
+    pub fn get_mm_weight_vector(self: *Face, len: ?*Uint, weightvector: ?[*]IntFixed) ErrorZig!void {
+        return check_err(C.FT_Get_MM_WeightVector(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(len)), @ptrCast(@alignCast(weightvector))));
     }
 
-    pub fn set_named_instance(self: *Face, instance_index: Uint) ErrorInt {
-        return C.FT_Set_Named_Instance(@ptrCast(@alignCast(self)), instance_index);
+    pub fn set_named_instance(self: *Face, instance_index: Uint) ErrorZig!void {
+        return check_err(C.FT_Set_Named_Instance(@ptrCast(@alignCast(self)), instance_index));
     }
 
-    pub fn get_default_named_instance(self: *Face, instance_index: ?*Uint) ErrorInt {
-        return C.FT_Get_Default_Named_Instance(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(instance_index)));
+    pub fn get_default_named_instance(self: *Face, instance_index: ?*Uint) ErrorZig!void {
+        return check_err(C.FT_Get_Default_Named_Instance(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(instance_index))));
     }
 
-    pub fn open_type_validate(self: *Face, validation_flags: ValidationFlags, base_table: ?*Bytes, gdef_table: ?*Bytes, gpos_table: ?*Bytes, gsub_table: ?*Bytes, jstf_table: ?*Bytes) ErrorInt {
-        return C.FT_OpenType_Validate(@ptrCast(@alignCast(self)), validation_flags.raw, @ptrCast(@alignCast(base_table)), @ptrCast(@alignCast(gdef_table)), @ptrCast(@alignCast(gpos_table)), @ptrCast(@alignCast(gsub_table)), @ptrCast(@alignCast(jstf_table)));
+    pub fn open_type_validate(self: *Face, validation_flags: ValidationFlags, base_table: ?*Bytes, gdef_table: ?*Bytes, gpos_table: ?*Bytes, gsub_table: ?*Bytes, jstf_table: ?*Bytes) ErrorZig!void {
+        return check_err(C.FT_OpenType_Validate(@ptrCast(@alignCast(self)), validation_flags.raw, @ptrCast(@alignCast(base_table)), @ptrCast(@alignCast(gdef_table)), @ptrCast(@alignCast(gpos_table)), @ptrCast(@alignCast(gsub_table)), @ptrCast(@alignCast(jstf_table))));
     }
 
     pub fn open_type_free(self: *Face, table: Bytes) void {
         C.FT_OpenType_Free(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(table)));
     }
 
-    pub fn get_pfr_metrics(self: *Face, aoutline_resolution: ?*Uint, ametrics_resolution: ?*Uint, ametrics_x_scale: ?*IntFixed, ametrics_y_scale: ?*IntFixed) ErrorInt {
-        return C.FT_Get_PFR_Metrics(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(aoutline_resolution)), @ptrCast(@alignCast(ametrics_resolution)), @ptrCast(@alignCast(ametrics_x_scale)), @ptrCast(@alignCast(ametrics_y_scale)));
+    pub fn get_pfr_metrics(self: *Face, aoutline_resolution: ?*Uint, ametrics_resolution: ?*Uint, ametrics_x_scale: ?*IntFixed, ametrics_y_scale: ?*IntFixed) ErrorZig!void {
+        return check_err(C.FT_Get_PFR_Metrics(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(aoutline_resolution)), @ptrCast(@alignCast(ametrics_resolution)), @ptrCast(@alignCast(ametrics_x_scale)), @ptrCast(@alignCast(ametrics_y_scale))));
     }
 
-    pub fn get_pfr_kerning(self: *Face, left: Uint, right: Uint, avector: *Vector) ErrorInt {
-        return C.FT_Get_PFR_Kerning(@ptrCast(@alignCast(self)), left, right, @ptrCast(@alignCast(avector)));
+    pub fn get_pfr_kerning(self: *Face, left: Uint, right: Uint, avector: *Vector) ErrorZig!void {
+        return check_err(C.FT_Get_PFR_Kerning(@ptrCast(@alignCast(self)), left, right, @ptrCast(@alignCast(avector))));
     }
 
-    pub fn get_pfr_advance(self: *Face, gindex: Uint, aadvance: ?*IntPos) ErrorInt {
-        return C.FT_Get_PFR_Advance(@ptrCast(@alignCast(self)), gindex, @ptrCast(@alignCast(aadvance)));
+    pub fn get_pfr_advance(self: *Face, gindex: Uint, aadvance: ?*IntPos) ErrorZig!void {
+        return check_err(C.FT_Get_PFR_Advance(@ptrCast(@alignCast(self)), gindex, @ptrCast(@alignCast(aadvance))));
     }
 
     pub fn get_sfnt_name_count(self: *Face) Uint {
         return C.FT_Get_Sfnt_Name_Count(@ptrCast(@alignCast(self)));
     }
 
-    pub fn get_sfnt_name(self: *Face, idx: Uint, aname: *SfntName) ErrorInt {
-        return C.FT_Get_Sfnt_Name(@ptrCast(@alignCast(self)), idx, @ptrCast(@alignCast(aname)));
+    pub fn get_sfnt_name(self: *Face, idx: Uint, aname: *SfntName) ErrorZig!void {
+        return check_err(C.FT_Get_Sfnt_Name(@ptrCast(@alignCast(self)), idx, @ptrCast(@alignCast(aname))));
     }
 
-    pub fn get_sfnt_lang_tag(self: *Face, lang_id: Uint, alang_tag: *SfntLangTag) ErrorInt {
-        return C.FT_Get_Sfnt_LangTag(@ptrCast(@alignCast(self)), lang_id, @ptrCast(@alignCast(alang_tag)));
+    pub fn get_sfnt_lang_tag(self: *Face, lang_id: Uint, alang_tag: *SfntLangTag) ErrorZig!void {
+        return check_err(C.FT_Get_Sfnt_LangTag(@ptrCast(@alignCast(self)), lang_id, @ptrCast(@alignCast(alang_tag))));
     }
 
-    pub fn new_size(self: *Face, size: *?*Size) ErrorInt {
-        return C.FT_New_Size(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(size)));
+    pub fn new_size(self: *Face, size: *?*Size) ErrorZig!void {
+        return check_err(C.FT_New_Size(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(size))));
     }
 
     pub fn get_sfnt_table(self: *Face, tag: SfntTag) ?*anyopaque {
         return C.FT_Get_Sfnt_Table(@ptrCast(@alignCast(self)), tag.to_c());
     }
 
-    pub fn load_sfnt_table(self: *Face, tag: UintLong, offset: IntLong, buffer: ?[*]Byte, length: ?*UintLong) ErrorInt {
-        return C.FT_Load_Sfnt_Table(@ptrCast(@alignCast(self)), tag, offset, @ptrCast(@alignCast(buffer)), @ptrCast(@alignCast(length)));
+    pub fn load_sfnt_table(self: *Face, tag: UintLong, offset: IntLong, buffer: ?[*]Byte, length: ?*UintLong) ErrorZig!void {
+        return check_err(C.FT_Load_Sfnt_Table(@ptrCast(@alignCast(self)), tag, offset, @ptrCast(@alignCast(buffer)), @ptrCast(@alignCast(length))));
     }
 
-    pub fn sfnt_table_info(self: *Face, table_index: Uint, tag: ?*UintLong, length: ?*UintLong) ErrorInt {
-        return C.FT_Sfnt_Table_Info(@ptrCast(@alignCast(self)), table_index, @ptrCast(@alignCast(tag)), @ptrCast(@alignCast(length)));
+    pub fn sfnt_table_info(self: *Face, table_index: Uint, tag: ?*UintLong, length: ?*UintLong) ErrorZig!void {
+        return check_err(C.FT_Sfnt_Table_Info(@ptrCast(@alignCast(self)), table_index, @ptrCast(@alignCast(tag)), @ptrCast(@alignCast(length))));
     }
 
-    pub fn get_winfnt_header(self: *Face, aheader: *WinFNTHeader) ErrorInt {
-        return C.FT_Get_WinFNT_Header(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(aheader)));
+    pub fn get_winfnt_header(self: *Face, aheader: *WinFNTHeader) ErrorZig!void {
+        return check_err(C.FT_Get_WinFNT_Header(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(aheader))));
     }
 };
 
@@ -2617,12 +2618,12 @@ pub const Glyph = extern struct {
     pub const to_c_ptr_const = c_non_opaque_conversions(Glyph, C.struct_FT_GlyphRec_).to_c_ptr_const;
     pub const from_c_ptr_const = c_non_opaque_conversions(Glyph, C.struct_FT_GlyphRec_).from_c_ptr_const;
 
-    pub fn copy(self: *Glyph, target: *?*Glyph) ErrorInt {
-        return C.FT_Glyph_Copy(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(target)));
+    pub fn copy(self: *Glyph, target: *?*Glyph) ErrorZig!void {
+        return check_err(C.FT_Glyph_Copy(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(target))));
     }
 
-    pub fn transform(self: *Glyph, matrix: *const Matrix, delta: *const Vector) ErrorInt {
-        return C.FT_Glyph_Transform(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(matrix)), @ptrCast(@alignCast(delta)));
+    pub fn transform(self: *Glyph, matrix: *const Matrix, delta: *const Vector) ErrorZig!void {
+        return check_err(C.FT_Glyph_Transform(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(matrix)), @ptrCast(@alignCast(delta))));
     }
 
     pub fn get_cbox(self: *Glyph, bbox_mode: GlyphBBoxMode, acbox: *BBox) void {
@@ -2633,16 +2634,16 @@ pub const Glyph = extern struct {
         C.FT_Done_Glyph(@ptrCast(@alignCast(self)));
     }
 
-    pub fn stroke(self: *Glyph, stroker: *Stroker, destroy: bool) ErrorInt {
-        return C.FT_Glyph_Stroke(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(stroker)), @intFromBool(destroy));
+    pub fn stroke(self: *Glyph, stroker: *Stroker, destroy: bool) ErrorZig!void {
+        return check_err(C.FT_Glyph_Stroke(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(stroker)), @intFromBool(destroy)));
     }
 
-    pub fn stroke_border(self: *Glyph, stroker: *Stroker, inside: bool, destroy: bool) ErrorInt {
-        return C.FT_Glyph_StrokeBorder(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(stroker)), @intFromBool(inside), @intFromBool(destroy));
+    pub fn stroke_border(self: *Glyph, stroker: *Stroker, inside: bool, destroy: bool) ErrorZig!void {
+        return check_err(C.FT_Glyph_StrokeBorder(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(stroker)), @intFromBool(inside), @intFromBool(destroy)));
     }
 
-    pub fn to_bitmap(self: *Glyph, render_mode: RenderMode, origin: ?*const Vector, destroy: bool) ErrorInt {
-        return C.FT_Glyph_To_Bitmap(@ptrCast(@alignCast(self)), render_mode.to_c(), @ptrCast(origin), @intFromBool(destroy));
+    pub fn to_bitmap(self: *Glyph, render_mode: RenderMode, origin: ?*const Vector, destroy: bool) ErrorZig!void {
+        return check_err(C.FT_Glyph_To_Bitmap(@ptrCast(@alignCast(self)), render_mode.to_c(), @ptrCast(origin), @intFromBool(destroy)));
     }
 };
 
@@ -2726,28 +2727,28 @@ pub const Manager = opaque {
         C.FTC_Manager_Done(@ptrCast(@alignCast(self)));
     }
 
-    pub fn lookup_face(self: *Manager, face_id: FaceID, aface: *?*Face) ErrorInt {
-        return C.FTC_Manager_LookupFace(@ptrCast(@alignCast(self)), face_id, @ptrCast(@alignCast(aface)));
+    pub fn lookup_face(self: *Manager, face_id: FaceID, aface: *?*Face) ErrorZig!void {
+        return check_err(C.FTC_Manager_LookupFace(@ptrCast(@alignCast(self)), face_id, @ptrCast(@alignCast(aface))));
     }
 
-    pub fn lookup_size(self: *Manager, scaler: *Scaler, asize: *?*Size) ErrorInt {
-        return C.FTC_Manager_LookupSize(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(scaler)), @ptrCast(@alignCast(asize)));
+    pub fn lookup_size(self: *Manager, scaler: *Scaler, asize: *?*Size) ErrorZig!void {
+        return check_err(C.FTC_Manager_LookupSize(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(scaler)), @ptrCast(@alignCast(asize))));
     }
 
     pub fn remove_face_id(self: *Manager, face_id: FaceID) void {
         C.FTC_Manager_RemoveFaceID(@ptrCast(@alignCast(self)), face_id);
     }
 
-    pub fn cmap_cache_new(self: *Manager, acache: *?*CMapCache) ErrorInt {
-        return C.FTC_CMapCache_New(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(acache)));
+    pub fn cmap_cache_new(self: *Manager, acache: *?*CMapCache) ErrorZig!void {
+        return check_err(C.FTC_CMapCache_New(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(acache))));
     }
 
-    pub fn image_cache_new(self: *Manager, acache: *?*ImageCache) ErrorInt {
-        return C.FTC_ImageCache_New(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(acache)));
+    pub fn image_cache_new(self: *Manager, acache: *?*ImageCache) ErrorZig!void {
+        return check_err(C.FTC_ImageCache_New(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(acache))));
     }
 
-    pub fn sbit_cache_new(self: *Manager, acache: *?*SBitCache) ErrorInt {
-        return C.FTC_SBitCache_New(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(acache)));
+    pub fn sbit_cache_new(self: *Manager, acache: *?*SBitCache) ErrorZig!void {
+        return check_err(C.FTC_SBitCache_New(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(acache))));
     }
 };
 
@@ -2815,12 +2816,12 @@ pub const ImageCache = opaque {
     pub const to_c_ptr_const = c_opaque_conversions(ImageCache, C.struct_FTC_ImageCacheRec_).to_c_ptr_const;
     pub const from_c_ptr_const = c_opaque_conversions(ImageCache, C.struct_FTC_ImageCacheRec_).from_c_ptr_const;
 
-    pub fn lookup(self: *ImageCache, image_type: *ImageType, gindex: Uint, aglyph: *?*Glyph, anode: *?*Node) ErrorInt {
-        return C.FTC_ImageCache_Lookup(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(image_type)), gindex, @ptrCast(@alignCast(aglyph)), @ptrCast(@alignCast(anode)));
+    pub fn lookup(self: *ImageCache, image_type: *ImageType, gindex: Uint, aglyph: *?*Glyph, anode: *?*Node) ErrorZig!void {
+        return check_err(C.FTC_ImageCache_Lookup(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(image_type)), gindex, @ptrCast(@alignCast(aglyph)), @ptrCast(@alignCast(anode))));
     }
 
-    pub fn lookup_scaler(self: *ImageCache, scaler: *Scaler, load_flags: LoadFlags, gindex: Uint, aglyph: *?*Glyph, anode: *?*Node) ErrorInt {
-        return C.FTC_ImageCache_LookupScaler(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(scaler)), @intCast(load_flags.raw), gindex, @ptrCast(@alignCast(aglyph)), @ptrCast(@alignCast(anode)));
+    pub fn lookup_scaler(self: *ImageCache, scaler: *Scaler, load_flags: LoadFlags, gindex: Uint, aglyph: *?*Glyph, anode: *?*Node) ErrorZig!void {
+        return check_err(C.FTC_ImageCache_LookupScaler(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(scaler)), @intCast(load_flags.raw), gindex, @ptrCast(@alignCast(aglyph)), @ptrCast(@alignCast(anode))));
     }
 };
 
@@ -2852,12 +2853,12 @@ pub const SBitCache = opaque {
     pub const to_c_ptr_const = c_opaque_conversions(SBitCache, C.struct_FTC_SBitCacheRec_).to_c_ptr_const;
     pub const from_c_ptr_const = c_opaque_conversions(SBitCache, C.struct_FTC_SBitCacheRec_).from_c_ptr_const;
 
-    pub fn lookup(self: *SBitCache, image_type: *ImageType, gindex: Uint, sbit: *?*SBit, anode: *?*Node) ErrorInt {
-        return C.FTC_SBitCache_Lookup(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(image_type)), gindex, @ptrCast(@alignCast(sbit)), @ptrCast(@alignCast(anode)));
+    pub fn lookup(self: *SBitCache, image_type: *ImageType, gindex: Uint, sbit: *?*SBit, anode: *?*Node) ErrorZig!void {
+        return check_err(C.FTC_SBitCache_Lookup(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(image_type)), gindex, @ptrCast(@alignCast(sbit)), @ptrCast(@alignCast(anode))));
     }
 
-    pub fn lookup_scaler(self: *SBitCache, scaler: *Scaler, load_flags: LoadFlags, gindex: Uint, sbit: *?*SBit, anode: *?*Node) ErrorInt {
-        return C.FTC_SBitCache_LookupScaler(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(scaler)), @intCast(load_flags.raw), gindex, @ptrCast(@alignCast(sbit)), @ptrCast(@alignCast(anode)));
+    pub fn lookup_scaler(self: *SBitCache, scaler: *Scaler, load_flags: LoadFlags, gindex: Uint, sbit: *?*SBit, anode: *?*Node) ErrorZig!void {
+        return check_err(C.FTC_SBitCache_LookupScaler(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(scaler)), @intCast(load_flags.raw), gindex, @ptrCast(@alignCast(sbit)), @ptrCast(@alignCast(anode))));
     }
 };
 
@@ -2954,11 +2955,11 @@ pub const FontVariationAxes = extern struct {
     pub const to_c_ptr_const = c_non_opaque_conversions(FontVariationAxes, C.struct_FT_MM_Var_).to_c_ptr_const;
     pub const from_c_ptr_const = c_non_opaque_conversions(FontVariationAxes, C.struct_FT_MM_Var_).from_c_ptr_const;
 
-    pub fn get_var_axis_flags(self: *FontVariationAxes, axis_index: Uint, flags: *VarAxisFlags) ErrorInt {
-        return C.FT_Get_Var_Axis_Flags(@ptrCast(@alignCast(self)), axis_index, @ptrCast(@alignCast(flags)));
+    pub fn get_var_axis_flags(self: *FontVariationAxes, axis_index: Uint, flags: *VarAxisFlags) ErrorZig!void {
+        return check_err(C.FT_Get_Var_Axis_Flags(@ptrCast(@alignCast(self)), axis_index, @ptrCast(@alignCast(flags))));
     }
 
-    pub inline fn done(self: *FontVariationAxes, lib: *Library) ErrorInt {
+    pub inline fn done(self: *FontVariationAxes, lib: *Library) ErrorZig!void {
         return lib.done_with_font_variation_axis_data(self);
     }
 };
@@ -3043,40 +3044,40 @@ pub const Stroker = opaque {
         C.FT_Stroker_Rewind(@ptrCast(@alignCast(self)));
     }
 
-    pub fn parse_outline(self: *Stroker, outline: *Outline, opened: bool) ErrorInt {
-        return C.FT_Stroker_ParseOutline(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(outline)), @intFromBool(opened));
+    pub fn parse_outline(self: *Stroker, outline: *Outline, opened: bool) ErrorZig!void {
+        return check_err(C.FT_Stroker_ParseOutline(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(outline)), @intFromBool(opened)));
     }
 
-    pub fn begin_subpath(self: *Stroker, to: *Vector, open: bool) ErrorInt {
-        return C.FT_Stroker_BeginSubPath(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(to)), @intFromBool(open));
+    pub fn begin_subpath(self: *Stroker, to: *Vector, open: bool) ErrorZig!void {
+        return check_err(C.FT_Stroker_BeginSubPath(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(to)), @intFromBool(open)));
     }
 
-    pub fn end_subpath(self: *Stroker) ErrorInt {
-        return C.FT_Stroker_EndSubPath(@ptrCast(@alignCast(self)));
+    pub fn end_subpath(self: *Stroker) ErrorZig!void {
+        return check_err(C.FT_Stroker_EndSubPath(@ptrCast(@alignCast(self))));
     }
 
-    pub fn line_to(self: *Stroker, to: *Vector) ErrorInt {
-        return C.FT_Stroker_LineTo(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(to)));
+    pub fn line_to(self: *Stroker, to: *Vector) ErrorZig!void {
+        return check_err(C.FT_Stroker_LineTo(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(to))));
     }
 
-    pub fn conic_to(self: *Stroker, control: *Vector, to: *Vector) ErrorInt {
-        return C.FT_Stroker_ConicTo(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(control)), @ptrCast(@alignCast(to)));
+    pub fn conic_to(self: *Stroker, control: *Vector, to: *Vector) ErrorZig!void {
+        return check_err(C.FT_Stroker_ConicTo(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(control)), @ptrCast(@alignCast(to))));
     }
 
-    pub fn cubic_to(self: *Stroker, control_1: *Vector, control_2: *Vector, to: *Vector) ErrorInt {
-        return C.FT_Stroker_CubicTo(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(control_1)), @ptrCast(@alignCast(control_2)), @ptrCast(@alignCast(to)));
+    pub fn cubic_to(self: *Stroker, control_1: *Vector, control_2: *Vector, to: *Vector) ErrorZig!void {
+        return check_err(C.FT_Stroker_CubicTo(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(control_1)), @ptrCast(@alignCast(control_2)), @ptrCast(@alignCast(to))));
     }
 
-    pub fn get_border_counts(self: *Stroker, border: StrokerBorder, anum_points: ?*Uint, anum_contours: ?*Uint) ErrorInt {
-        return C.FT_Stroker_GetBorderCounts(@ptrCast(@alignCast(self)), border.to_c(), @ptrCast(@alignCast(anum_points)), @ptrCast(@alignCast(anum_contours)));
+    pub fn get_border_counts(self: *Stroker, border: StrokerBorder, anum_points: ?*Uint, anum_contours: ?*Uint) ErrorZig!void {
+        return check_err(C.FT_Stroker_GetBorderCounts(@ptrCast(@alignCast(self)), border.to_c(), @ptrCast(@alignCast(anum_points)), @ptrCast(@alignCast(anum_contours))));
     }
 
     pub fn export_border(self: *Stroker, border: StrokerBorder, outline: *Outline) void {
         C.FT_Stroker_ExportBorder(@ptrCast(@alignCast(self)), border.to_c(), @ptrCast(@alignCast(outline)));
     }
 
-    pub fn get_counts(self: *Stroker, anum_points: ?*Uint, anum_contours: ?*Uint) ErrorInt {
-        return C.FT_Stroker_GetCounts(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(anum_points)), @ptrCast(@alignCast(anum_contours)));
+    pub fn get_counts(self: *Stroker, anum_points: ?*Uint, anum_contours: ?*Uint) ErrorZig!void {
+        return check_err(C.FT_Stroker_GetCounts(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(anum_points)), @ptrCast(@alignCast(anum_contours))));
     }
 
     pub fn export_outline(self: *Stroker, outline: *Outline) void {
@@ -3487,9 +3488,9 @@ test "FreeType -> color layout" {
 
 test "FreeType -> sanity check" {
     var library: ?*Library = null;
-    try std.testing.expectEqual(@as(ErrorInt, @backingInt(Error.OK)), Library.init(&library));
+    try Library.init(&library);
     const lib = library orelse return error.TestUnexpectedResult;
-    defer _ = lib.done();
+    defer lib.done() catch {};
 
     var major: Int = 0;
     var minor: Int = 0;
