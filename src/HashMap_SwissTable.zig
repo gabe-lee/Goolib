@@ -817,6 +817,66 @@ pub fn SwissHashMap(
         pub inline fn delete_key_report_existed(self: *Self, key: KEY) bool {
             return self.remove_key_if_exists(key) != null;
         }
+
+        pub inline fn iterator(self: *const Self) Iterator {
+            return Iterator.init(self);
+        }
+
+        pub const Iterator = struct {
+            map: *const Self,
+            curr: u64 = 0,
+
+            pub fn init(map: *const Self) Iterator {
+                return Iterator{
+                    .map = map,
+                };
+            }
+
+            pub fn next_val(self: *Iterator) ?VAL {
+                while (self.curr < self.map.cap) {
+                    const state = self.map.state_list[self.curr];
+
+                    if (state.is_filled()) {
+                        const val = self.map.val_list[self.curr];
+                        self.curr += 1;
+                        return val;
+                    }
+                    self.curr += 1;
+                }
+                return null;
+            }
+            pub fn next_key_val(self: *Iterator) ?KeyVal {
+                while (self.curr < self.map.cap) {
+                    const state = self.map.state_list[self.curr];
+
+                    if (state.is_filled()) {
+                        const val = self.map.val_list[self.curr];
+                        const key = self.map.keys_list[self.curr];
+                        self.curr += 1;
+                        return KeyVal{ .key = key, .val = val };
+                    }
+                    self.curr += 1;
+                }
+                return null;
+            }
+            pub fn next_key(self: *Iterator) ?KEY {
+                while (self.curr < self.map.cap) {
+                    const state = self.map.state_list[self.curr];
+
+                    if (state.is_filled()) {
+                        const key = self.map.keys_list[self.curr];
+                        self.curr += 1;
+                        return key;
+                    }
+                    self.curr += 1;
+                }
+                return null;
+            }
+        };
+        pub const KeyVal = struct {
+            key: KEY,
+            val: VAL,
+        };
     };
 }
 
@@ -1017,5 +1077,61 @@ pub fn GlobalSwissHashMap(
         pub inline fn delete_key_report_existed(key: KEY) bool {
             return map.delete_key_report_existed(key);
         }
+
+        pub inline fn iterator() Iterator {
+            return Iterator.init();
+        }
+
+        pub const Iterator = struct {
+            curr: u64 = 0,
+
+            pub fn init() Iterator {
+                return Iterator{
+                    .map = map,
+                };
+            }
+
+            pub fn next_val(self: *Iterator) ?VAL {
+                while (self.curr < map.cap) {
+                    const state = map.state_list[self.curr];
+
+                    if (state.is_filled()) {
+                        const val = map.val_list[self.curr];
+                        self.curr += 1;
+                        return val;
+                    }
+                    self.curr += 1;
+                }
+                return null;
+            }
+            pub fn next_key_val(self: *Iterator) ?KeyVal {
+                while (self.curr < map.cap) {
+                    const state = map.state_list[self.curr];
+
+                    if (state.is_filled()) {
+                        const val = map.val_list[self.curr];
+                        const key = map.keys_list[self.curr];
+                        self.curr += 1;
+                        return KeyVal{ .key = key, .val = val };
+                    }
+                    self.curr += 1;
+                }
+                return null;
+            }
+            pub fn next_key(self: *Iterator) ?KEY {
+                while (self.curr < map.cap) {
+                    const state = map.state_list[self.curr];
+
+                    if (state.is_filled()) {
+                        const key = map.keys_list[self.curr];
+                        self.curr += 1;
+                        return key;
+                    }
+                    self.curr += 1;
+                }
+                return null;
+            }
+        };
+        pub const KeyVal = Map.KeyVal;
     };
 }
