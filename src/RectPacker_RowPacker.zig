@@ -1112,11 +1112,12 @@ pub fn RowPackedAtlas(
 ) type {
     return struct {
         const Self = @This();
-        pub const Packer = RowPacker(PACKER_DEF.with_no_locks());
+        const CHILD_SOURCE = PACKER_DEF.ALLOC_SOURCE.CachedToPassed();
+        pub const Packer = RowPacker(PACKER_DEF.with_no_locks().with_alloc(CHILD_SOURCE));
         pub const Rect = Packer.Rect;
         pub const PackedRect = Packer.PackedRect;
         pub const PackedAABB = Packer.PackedAABB;
-        pub const Map = HashMap(KEY, PackedRect, HASH, KEYS_EQUAL, HASH_MAP_OVERRIDES);
+        pub const Map = HashMap(KEY, PackedRect, HASH, KEYS_EQUAL, HASH_MAP_OVERRIDES, CHILD_SOURCE);
         pub const Vec = Packer.Vec;
         pub const AABB = Packer.AABB;
         pub const Threshold = Packer.Threshold;
@@ -1158,7 +1159,7 @@ pub fn RowPackedAtlas(
             self.lock_for_write();
             defer self.unlock_for_write();
             self.alloc = Alloc.new_from_init_alloc(alloc);
-            self.hash_map = Map.init_capacity(@intCast(hash_map_cap), self.alloc.get_alloc(Alloc.init_to_passed_alloc(alloc)));
+            self.hash_map = Map.init_capacity(@intCast(hash_map_cap), alloc);
             self.packer.init(@intCast(row_pack_cap), hole_cap, region, default_height_fit_threshold, alloc, io);
         }
 
@@ -1172,8 +1173,8 @@ pub fn RowPackedAtlas(
         pub fn uninit(self: *Self, alloc: PassedAlloc) void {
             self.lock_for_write();
             defer self.unlock_for_write();
-            self.hash_map.uninit(self.alloc.get_alloc(alloc));
-            self.packer.uninit(alloc);
+            self.hash_map.uninit(self.alloc.pass(alloc));
+            self.packer.uninit(self.alloc.pass(alloc));
         }
 
         pub fn claim_rect(self: *Self, key: KEY, size: Vec, threshold: Threshold, waste: WasteMode, rotation: RotationMode, alloc: PassedAlloc, userdata: Packer.Userdata) ?PackedRect {
@@ -1181,9 +1182,9 @@ pub fn RowPackedAtlas(
             defer self.unlock_for_write();
             const hash_parts = Map.hash_parts(key);
             assert_with_reason(!self.hash_map.contains_hash_parts(key, hash_parts), @src(), "key `{}` is already claimed in the atlas", .{key});
-            const possible_rect = self.packer.claim_rect(size, threshold, waste, rotation, alloc, userdata);
+            const possible_rect = self.packer.claim_rect(size, threshold, waste, rotation, self.alloc.pass(alloc), userdata);
             if (possible_rect) |packed_rect| {
-                self.hash_map.insert_hash_parts(key, packed_rect, hash_parts, self.alloc.get_alloc(alloc));
+                self.hash_map.insert_hash_parts(key, packed_rect, hash_parts, self.alloc.pass(alloc));
                 return packed_rect;
             }
             return null;
@@ -1202,7 +1203,7 @@ pub fn RowPackedAtlas(
             self.lock_for_write();
             defer self.unlock_for_write();
             const packed_rect = self.hash_map.remove_key(key);
-            self.packer.release_rect(packed_rect, alloc);
+            self.packer.release_rect(packed_rect, self.alloc.pass(alloc));
         }
     };
 }

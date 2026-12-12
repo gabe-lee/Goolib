@@ -253,16 +253,18 @@ pub fn SwissHashMap(
         };
         pub fn init_capacity(cap: u64, init_alloc: InitAlloc) Self {
             var self = Self{
-                .alloc = Alloc.init_to_cached_alloc(init_alloc),
+                .alloc = Alloc.new_from_init_alloc(init_alloc),
             };
             self.grow(cap, Alloc.init_to_passed_alloc(init_alloc));
             return self;
         }
         pub fn init_empty(cached_alloc: CachedAlloc) Self {
-            return Self{ .alloc = cached_alloc };
+            return Self{ .alloc = Alloc.new(cached_alloc) };
         }
         pub fn clear(self: *Self) void {
-            @memset(self.state_list.ptr_many_never_null()[0..self.cap], CellState.EMPTY);
+            if (self.cap != 0) {
+                @memset(self.state_list.ptr_many_never_null()[0..self.cap], CellState.EMPTY);
+            }
             self.len = 0;
             self.dead = 0;
         }
@@ -309,14 +311,14 @@ pub fn SwissHashMap(
         }
 
         pub fn contains_hash_parts(self: Self, key: KEY, key_hash_parts: HashParts) bool {
+            if (self.cap == 0) return false;
             const self_state_list = self.state_list.ptr_many_never_null();
             const self_keys_list = self.keys_list.ptr_many_never_null();
-            if (self.cap == 0) return false;
             if (comptime SIMD_SIZE > 1) {
                 var index: u64 = key_hash_parts.code & self.mask;
                 const key_state_vec: StateVector = @splat(key_hash_parts.state.raw());
                 while (true) {
-                    const stored_state_vec: StateVector = @as(*align(1) const StateVector, @ptrCast(&self_state_list.man[index])).*;
+                    const stored_state_vec: StateVector = @as(*align(1) const StateVector, @ptrCast(&self_state_list[index])).*;
                     const match_state_vec: BoolVector = stored_state_vec == key_state_vec;
                     var match_state_int: BoolVectorInt = @bitCast(match_state_vec);
                     while (match_state_int != 0) {
@@ -349,15 +351,15 @@ pub fn SwissHashMap(
             return self.contains_hash(key, HASH(key));
         }
         fn get_internal(self: Self, key: KEY, key_hash_parts: HashParts, comptime MODE: GetMode, comptime OPT: OptMode) MODE.Type(OPT, VAL) {
-            const self_state_list = self.state_list.ptr_many_never_null();
-            const self_keys_list = self.keys_list.ptr_many_never_null();
-            const self_val_list = self.val_list.ptr_many_never_null();
             if (self.cap == 0) {
                 switch (comptime OPT) {
                     .MUST_EXIST => assert_unreachable(@src(), "hash map contains 0 items, nothing to get", .{}),
                     .OPTIONAL => return null,
                 }
             }
+            const self_state_list = self.state_list.ptr_many_never_null();
+            const self_keys_list = self.keys_list.ptr_many_never_null();
+            const self_val_list = self.val_list.ptr_many_never_null();
             if (comptime SIMD_SIZE > 1) {
                 var index: u64 = key_hash_parts.code & self.mask;
                 const key_state_vec: StateVector = @splat(key_hash_parts.state.raw());
@@ -526,9 +528,9 @@ pub fn SwissHashMap(
             self.set_cells_empty(0, new_state_cap);
             var old_idx: u64 = 0;
             while (old_idx < old_cap) : (old_idx += 1) {
-                const old_state: CellState = old_states[old_idx];
+                const old_state: CellState = old_states.get_at_index(@intCast(old_idx));
                 if (old_state.is_filled()) {
-                    self.insert_remap(old_keys[old_idx], old_vals[old_idx]);
+                    self.insert_remap(old_keys.get_at_index(@intCast(old_idx)), old_vals.get_at_index(@intCast(old_idx)));
                 }
             }
             if (old_cap != 0) {
@@ -866,10 +868,10 @@ pub fn SwissHashMap(
 
             pub fn next_val(self: *Iterator) ?VAL {
                 while (self.curr < self.map.cap) {
-                    const state = self.map.state_list[self.curr];
+                    const state = self.map.state_list.get_at_index(@intCast(self.curr));
 
                     if (state.is_filled()) {
-                        const val = self.map.val_list[self.curr];
+                        const val = self.map.val_list.get_at_index(@intCast(self.curr));
                         self.curr += 1;
                         return val;
                     }
@@ -879,11 +881,11 @@ pub fn SwissHashMap(
             }
             pub fn next_key_val(self: *Iterator) ?KeyVal {
                 while (self.curr < self.map.cap) {
-                    const state = self.map.state_list[self.curr];
+                    const state = self.map.state_list.get_at_index(@intCast(self.curr));
 
                     if (state.is_filled()) {
-                        const val = self.map.val_list[self.curr];
-                        const key = self.map.keys_list[self.curr];
+                        const val = self.map.val_list.get_at_index(@intCast(self.curr));
+                        const key = self.map.keys_list.get_at_index(@intCast(self.curr));
                         self.curr += 1;
                         return KeyVal{ .key = key, .val = val };
                     }
@@ -893,10 +895,10 @@ pub fn SwissHashMap(
             }
             pub fn next_key(self: *Iterator) ?KEY {
                 while (self.curr < self.map.cap) {
-                    const state = self.map.state_list[self.curr];
+                    const state = self.map.state_list.get_at_index(@intCast(self.curr));
 
                     if (state.is_filled()) {
-                        const key = self.map.keys_list[self.curr];
+                        const key = self.map.keys_list.get_at_index(@intCast(self.curr));
                         self.curr += 1;
                         return key;
                     }
@@ -932,10 +934,10 @@ pub fn GlobalSwissHashMap(
         pub const InitAlloc = Map.InitAlloc;
         pub const CachedAlloc = Map.CachedAlloc;
 
-        pub inline fn init_capacity(cap: u64, init_alloc: InitAlloc) Self {
+        pub inline fn init_capacity(cap: u64, init_alloc: InitAlloc) void {
             map = Map.init_capacity(cap, init_alloc);
         }
-        pub inline fn init_empty(cached_alloc: CachedAlloc) Self {
+        pub inline fn init_empty(cached_alloc: CachedAlloc) void {
             map = Map.init_empty(cached_alloc);
         }
         pub inline fn uninit(passed_alloc: PassedAlloc) void {
@@ -1122,17 +1124,15 @@ pub fn GlobalSwissHashMap(
             curr: u64 = 0,
 
             pub fn init() Iterator {
-                return Iterator{
-                    .map = map,
-                };
+                return Iterator{};
             }
 
             pub fn next_val(self: *Iterator) ?VAL {
                 while (self.curr < map.cap) {
-                    const state = map.state_list[self.curr];
+                    const state = map.state_list.get_at_index(@intCast(self.curr));
 
                     if (state.is_filled()) {
-                        const val = map.val_list[self.curr];
+                        const val = map.val_list.get_at_index(@intCast(self.curr));
                         self.curr += 1;
                         return val;
                     }
@@ -1142,11 +1142,11 @@ pub fn GlobalSwissHashMap(
             }
             pub fn next_key_val(self: *Iterator) ?KeyVal {
                 while (self.curr < map.cap) {
-                    const state = map.state_list[self.curr];
+                    const state = map.state_list.get_at_index(@intCast(self.curr));
 
                     if (state.is_filled()) {
-                        const val = map.val_list[self.curr];
-                        const key = map.keys_list[self.curr];
+                        const val = map.val_list.get_at_index(@intCast(self.curr));
+                        const key = map.keys_list.get_at_index(@intCast(self.curr));
                         self.curr += 1;
                         return KeyVal{ .key = key, .val = val };
                     }
@@ -1156,10 +1156,10 @@ pub fn GlobalSwissHashMap(
             }
             pub fn next_key(self: *Iterator) ?KEY {
                 while (self.curr < map.cap) {
-                    const state = map.state_list[self.curr];
+                    const state = map.state_list.get_at_index(@intCast(self.curr));
 
                     if (state.is_filled()) {
-                        const key = map.keys_list[self.curr];
+                        const key = map.keys_list.get_at_index(@intCast(self.curr));
                         self.curr += 1;
                         return key;
                     }

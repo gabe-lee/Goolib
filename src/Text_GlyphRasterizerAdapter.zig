@@ -79,25 +79,23 @@ pub const Result = enum {
     ERROR,
 };
 
-pub const GlyphHinting = Flags(enum(u32) {
+pub const GlyphHinting = Flags(enum(u8) {
     // zig fmt: off
-    DEFAULT             = 0,
-    DISABLE_BAKED_HINTS = 1 << 0,
-    FORCE_BAKED_HINTS   = 1 << 1,
-    DISABLE_AUTO_HINTS  = 1 << 2,
-    FORCE_AUTO_HINTS    = 1 << 3,
-    PREFER_BAKED_HINTS  = 1 << 4,
-    PREFER_AUTO_HINTS   = 1 << 5,
-    USE_X_HINTING       = 1 << 6,
-    DISABLE_X_HINTING   = 1 << 7,
-    USE_Y_HINTING       = 1 << 8,
-    DISABLE_Y_HINTING   = 1 << 9,
-    USE_XY_HINTING      = (1 << 6) | (1 << 8),
-    DISABLE_HINTING     = (1 << 7) | (1 << 9) | (1 << 0) | (1 << 2),
+    DEFAULT            = 0,
+    NO_HINTING         = 0b01 << 0,
+    NO_AUTO_HINTING    = 0b10 << 0,
+    FORCE_AUTO_HINTING = 0b11 << 0,
+    HINT_LIGHT         = 0b001 << 2,
+    HINT_MONO          = 0b010 << 2,
+    HINT_LCD_H         = 0b011 << 2,
+    HINT_LCD_V         = 0b100 << 2,
     _,
     // zig fmt: on
+
+    pub const HINT_ENABLE_MASK = 0b11 << 0;
+    pub const HINT_STYLE_MASK = 0b111 << 2;
 });
-pub const RenderMode = Flags(enum(u32) {
+pub const RenderMode = Flags(enum(u8) {
     // zig fmt: off
     DEFAULT           = 0,
     GREY_1_BIT        = 1 << 0,
@@ -108,6 +106,12 @@ pub const RenderMode = Flags(enum(u32) {
     MSDF_24_BIT       = 1 << 5,
     _,
     // zig fmt: on
+    pub const SDF_MASK = 0b111 << 3;
+    pub const SDF_MASK_ENUM: @This() = @fromBackingInt(SDF_MASK);
+    pub const SDF_MASK_1_CH = 0b011 << 3;
+    pub const SDF_MASK_1_CH_ENUM: @This() = @fromBackingInt(SDF_MASK_1_CH);
+    pub const NON_SDF_MASK = 0b111 << 0;
+    pub const NON_SDF_MASK_ENUM: @This() = @fromBackingInt(NON_SDF_MASK);
 });
 
 pub const RasterDest = struct {
@@ -182,6 +186,56 @@ pub const FontSource = union(FontSourceKind) {
     }
     pub fn font_from_path(path: Utils.File.Path) FontSource {
         return FontSource{ .PATH = path };
+    }
+
+    pub fn hash(self: FontSource) u64 {
+        var h = std.hash.Wyhash.init(0);
+        self.hash_to(&h);
+        return h.final();
+    }
+    pub fn hash_to(self: FontSource, h: *std.hash.Wyhash) void {
+        switch (self.font) {
+            .BYTES => |b| {
+                h.update(&.{1});
+                h.update(as_bytes(&b.ptr));
+                h.update(as_bytes(&b.len));
+            },
+            .PATH => |p| {
+                h.update(&.{2});
+                switch (p) {
+                    .ABSOLUTE => |pa| {
+                        h.update(&.{1});
+                        h.update(as_bytes(&pa.path.ptr));
+                        h.update(as_bytes(&pa.path.len));
+                    },
+                    .RELATIVE_DIR => |pr| {
+                        h.update(&.{2});
+                        h.update(as_bytes(&pr.sub_path.ptr));
+                        h.update(as_bytes(&pr.sub_path.len));
+                        h.update(as_bytes(&pr.dir.handle));
+                    },
+                }
+            },
+        }
+    }
+    pub fn eql(a: FontSource, b: FontSource) bool {
+        if (@backingInt(a.font) != @backingInt(b.font)) return false;
+        switch (a.font) {
+            .BYTES => |a_bytes| {
+                if (a_bytes.ptr != b.font.BYTES.ptr or a_bytes.len != b.font.BYTES.len) return false;
+            },
+            .PATH => |a_path| {
+                if (@backingInt(a_path) != @backingInt(b.font.PATH)) return false;
+                switch (a_path) {
+                    .ABSOLUTE => |a_abs_path| {
+                        if (a_abs_path.path.ptr != b.font.PATH.ABSOLUTE.path.ptr or a_abs_path.path.len != b.font.PATH.ABSOLUTE.path.len) return false;
+                    },
+                    .RELATIVE_DIR => |a_rel_path| {
+                        if (a_rel_path.sub_path.ptr != b.font.PATH.RELATIVE_DIR.sub_path.ptr or a_rel_path.sub_path.len != b.font.PATH.RELATIVE_DIR.sub_path.len or a_rel_path.dir.handle != b.font.PATH.RELATIVE_DIR.dir.handle) return false;
+                    },
+                }
+            },
+        }
     }
 };
 
@@ -347,29 +401,7 @@ pub const GlyphRasterKeyFull = struct {
     /// solution for unique glyph keys, ignore this.
     pub fn hash(self: GlyphRasterKeyFull) u64 {
         var h = std.hash.Wyhash.init(0);
-        switch (self.font) {
-            .BYTES => |b| {
-                h.update(&.{1});
-                h.update(as_bytes(&b.ptr));
-                h.update(as_bytes(&b.len));
-            },
-            .PATH => |p| {
-                h.update(&.{2});
-                switch (p) {
-                    .ABSOLUTE => |pa| {
-                        h.update(&.{1});
-                        h.update(as_bytes(&pa.path.ptr));
-                        h.update(as_bytes(&pa.path.len));
-                    },
-                    .RELATIVE_DIR => |pr| {
-                        h.update(&.{2});
-                        h.update(as_bytes(&pr.sub_path.ptr));
-                        h.update(as_bytes(&pr.sub_path.len));
-                        h.update(as_bytes(&pr.dir.handle));
-                    },
-                }
-            },
-        }
+        self.font.hash_to(&h);
         h.update(as_bytes(&self.font_index));
         h.update(as_bytes(&self.glyph));
         h.update(as_bytes(&self.size.get_fixed_26_6()));
@@ -425,23 +457,7 @@ pub const GlyphRasterKeyFull = struct {
         if (a.sdf_min_value != b.sdf_min_value) return false;
         if (a.sdf_spread_distance != b.sdf_spread_distance) return false;
         if (a.sdf_spread_distance_max != b.sdf_spread_distance_max) return false;
-        if (@backingInt(a.font) != @backingInt(b.font)) return false;
-        switch (a.font) {
-            .BYTES => |a_bytes| {
-                if (a_bytes.ptr != b.font.BYTES.ptr or a_bytes.len != b.font.BYTES.len) return false;
-            },
-            .PATH => |a_path| {
-                if (@backingInt(a_path) != @backingInt(b.font.PATH)) return false;
-                switch (a_path) {
-                    .ABSOLUTE => |a_abs_path| {
-                        if (a_abs_path.path.ptr != b.font.PATH.ABSOLUTE.path.ptr or a_abs_path.path.len != b.font.PATH.ABSOLUTE.path.len) return false;
-                    },
-                    .RELATIVE_DIR => |a_rel_path| {
-                        if (a_rel_path.sub_path.ptr != b.font.PATH.RELATIVE_DIR.sub_path.ptr or a_rel_path.sub_path.len != b.font.PATH.RELATIVE_DIR.sub_path.len or a_rel_path.dir.handle != b.font.PATH.RELATIVE_DIR.dir.handle) return false;
-                    },
-                }
-            },
-        }
+        if (!a.font.eql(b.font)) return false;
         if (@backingInt(a.var_axes) != @backingInt(b.var_axes)) return false;
         switch (a.var_axes) {
             .USE_DEFAULT_VARIABLE_AXES_SETTINGS => {},
@@ -517,6 +533,22 @@ pub const GlyphRasterCheckSizeOptions = struct {
     /// ticks may choose to supply the exact same value on every call, which the implementation
     /// should handle gracefully as if no time has passed at all since the first call.
     current_ticks: u64 = 0,
+
+    pub fn to_glyph_key(self: GlyphRasterCheckSizeOptions) GlyphRasterKeyFull {
+        return GlyphRasterKeyFull{
+            .font = self.font,
+            .font_index = self.font_index,
+            .glyph = self.glyph,
+            .size = self.size,
+            .hinting = self.hinting,
+            .render_mode = self.render_mode,
+            .sdf_min_value = self.sdf_min_value,
+            .sdf_max_value = self.sdf_max_value,
+            .sdf_spread_distance = self.sdf_spread_distance,
+            .sdf_spread_distance_max = self.sdf_spread_distance_max,
+            .var_axes = self.var_axes,
+        };
+    }
 
     pub fn to_raster_options(self: GlyphRasterCheckSizeOptions, raster_dest: RasterDest) GlyphRasterOptions {
         return GlyphRasterOptions{
@@ -608,6 +640,41 @@ pub const GlyphRasterOptions = struct {
     /// ticks may choose to supply the exact same value on every call, which the implementation
     /// should handle gracefully as if no time has passed at all since the first call.
     current_ticks: u64 = 0,
+
+    pub fn to_glyph_key(self: GlyphRasterOptions) GlyphRasterKeyFull {
+        return GlyphRasterKeyFull{
+            .font = self.font,
+            .font_index = self.font_index,
+            .glyph = self.glyph,
+            .size = self.size,
+            .hinting = self.hinting,
+            .render_mode = self.render_mode,
+            .sdf_min_value = self.sdf_min_value,
+            .sdf_max_value = self.sdf_max_value,
+            .sdf_spread_distance = self.sdf_spread_distance,
+            .sdf_spread_distance_max = self.sdf_spread_distance_max,
+            .var_axes = self.var_axes,
+            .sub_pixel_offset = self.sub_pixel_offset,
+        };
+    }
+
+    pub fn to_size_opts(self: GlyphRasterOptions) GlyphRasterCheckSizeOptions {
+        return GlyphRasterCheckSizeOptions{
+            .font = self.font,
+            .font_index = self.font_index,
+            .glyph = self.glyph,
+            .size = self.size,
+            .hinting = self.hinting,
+            .render_mode = self.render_mode,
+            .sdf_min_value = self.sdf_min_value,
+            .sdf_max_value = self.sdf_max_value,
+            .sdf_spread_distance = self.sdf_spread_distance,
+            .sdf_spread_distance_max = self.sdf_spread_distance_max,
+            .var_axes = self.var_axes,
+            .current_ticks = self.current_ticks,
+            .sub_pixel_offset = self.sub_pixel_offset,
+        };
+    }
 };
 
 /// An interface object for an arbitrary glyph rasterizer backend.

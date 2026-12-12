@@ -34,6 +34,8 @@ const Types = Root.Types;
 const Utils = Root.Utils;
 const assert_with_reason = Assert.assert_with_reason;
 const assert_unreachable = Assert.assert_unreachable;
+const ct_assert_with_reason = Assert.ct_assert_with_reason;
+const ct_assert_unreachable = Assert.ct_assert_unreachable;
 const PointerModule = Root.Pointer;
 const PointerSource = PointerModule.PointerSource;
 const PointerFn = PointerModule.Pointer;
@@ -169,8 +171,8 @@ pub const AllocSource = union(AllocSourceKind) {
         return AllocSource{ .COMPILANT_INSTANTIATED_ALLOCATOR_COMPTIME_PTR = .{ .INSTANTIATED_ALLOC = INSTANTIATED_ALLOC, .INSTANTIATED_ALLOC_PTR = PTR } };
     }
 
-    pub fn cached_to_passed_get_parent_child(comptime self: AllocSource) struct { AllocSource, AllocSource } {
-        const child: AllocSource = switch (comptime self) {
+    pub fn CachedToPassed(comptime self: AllocSource) AllocSource {
+        return switch (comptime self) {
             .NEVER_ALLOCATES,
             .PASSED_ALLOCATOR_INTERFACE,
             .COMPTIME_ALLOCATOR_INTERFACE_PTR,
@@ -181,16 +183,6 @@ pub const AllocSource = union(AllocSourceKind) {
             .CACHED_ALLOCATOR_INTERFACE => AllocSource.passed_allocator_interface(),
             .COMPILANT_INSTANTIATED_ALLOCATOR_CACHED_PTR => |TYPE| AllocSource.compliant_instantiated_allocator_passed_ptr(TYPE),
         };
-        const parent: AllocSource = switch (comptime self) {
-            .NEVER_ALLOCATES,
-            .COMPTIME_ALLOCATOR_INTERFACE_PTR,
-            .COMPILANT_GLOBAL_ALLOCATOR,
-            .COMPILANT_INSTANTIATED_ALLOCATOR_COMPTIME_PTR,
-            => AllocSource.never_allocates(),
-            .PASSED_ALLOCATOR_INTERFACE, .CACHED_ALLOCATOR_INTERFACE => AllocSource.cached_allocator_interface(),
-            .COMPILANT_INSTANTIATED_ALLOCATOR_PASSED_PTR, .COMPILANT_INSTANTIATED_ALLOCATOR_CACHED_PTR => |TYPE| AllocSource.compliant_instantiated_allocator_cached_ptr(TYPE),
-        };
-        return .{ parent, child };
     }
 
     pub fn CONST_TYPE(comptime self: AllocSource) type {
@@ -426,6 +418,15 @@ pub const AllocSource = union(AllocSourceKind) {
         const INFO = comptime self.PointerSourceAndValidCheck();
         return INFO.HAS_NATIVE_COMPLIANCE or INFO.POINTER_SOURCE.ACCEPTS_NATIVE_POINTERS();
     }
+
+    pub fn assert_not_passed(comptime self: AllocSource, comptime src: ?std.lang.SourceLocation) void {
+        switch (comptime self) {
+            .PASSED_ALLOCATOR_INTERFACE, .COMPILANT_INSTANTIATED_ALLOCATOR_PASSED_PTR => {
+                ct_assert_unreachable(src, "passed-value allocator sources are not allowed in this function", .{});
+            },
+            else => {},
+        }
+    }
 };
 
 pub noinline fn ALLOCATOR_ADAPTER_GENERIC_ID() u64 {
@@ -485,6 +486,18 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
         }
         pub fn ConstPointerAlign(comptime T: type, comptime A: PowerOf2) type {
             return ConstPointerAlignFn(T, A, POINTER_SOURCE);
+        }
+
+        pub const CachedToPassed = AllocatorAdapter(SOURCE.CachedToPassed());
+
+        pub fn pass(self: Self, passed_alloc: PassedAlloc) CachedToPassed.PassedAlloc {
+            return switch (comptime SOURCE) {
+                .CACHED_ALLOCATOR_INTERFACE => self.f,
+                .COMPILANT_INSTANTIATED_ALLOCATOR_CACHED_PTR => self.f,
+                .PASSED_ALLOCATOR_INTERFACE => passed_alloc,
+                .COMPILANT_INSTANTIATED_ALLOCATOR_PASSED_PTR => passed_alloc,
+                else => {},
+            };
         }
 
         pub const VTABLE: Allocator.VTable = .{

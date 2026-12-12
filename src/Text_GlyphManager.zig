@@ -245,7 +245,7 @@ pub fn FontAndGlyphManager(comptime DEF: GlyphManagerDef) type {
         pub const AtlasIdx = DEF.ROW_PACKER_DEF.IDX;
         pub const AtlasThresholdVal = Atlas.ThresholdVal;
 
-        pub const NoDrawMap = SwissHashMap(UniqueGlyph, HorizontalMetrics, hash_unique_glyph, unique_glyphs_equal, .{});
+        pub const NoDrawMap = SwissHashMap(UniqueGlyph, HorizontalMetrics, hash_unique_glyph, unique_glyphs_equal, .{}, DEF.ROW_PACKER_DEF.ALLOC_SOURCE);
 
         pub const FontScale = DEF.FONT_SCALE_FLOAT;
         pub const FontFloat = DEF.ROW_PACKER_DEF.SIZE_TYPE;

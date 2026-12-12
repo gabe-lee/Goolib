@@ -22,6 +22,82 @@
 
 const std = @import("std");
 const SwissTable = @import("./HashMap_SwissTable.zig");
+const Root = @import("./_root.zig");
+const AllocModule = Root.Allocator;
+const AllocSource = AllocModule.AllocSource;
+const PointerModule = Root.Pointer;
+const PointerSource = PointerModule.PointerSource;
+const PowerOf2 = Root.Math.PowerOf2;
+
+/// A compliant allocator whose pointer source is a `.STATIC_RESOLVER`. Handles
+/// are `u32` offsets into a static buffer, so the map cannot store plain native
+/// pointers and has to go through the resolver-backed wrapper surface.
+const HASH_MAP_RESOLVER_HEAP_SIZE = 64 * 1_024;
+var hash_map_resolver_heap: [HASH_MAP_RESOLVER_HEAP_SIZE]u8 align(64) = undefined;
+
+fn hashMapResolverResolve(local: u32) usize {
+    return @intFromPtr(&hash_map_resolver_heap[0]) + local;
+}
+fn hashMapResolverIncrement(local: u32, byte_offset: usize) u32 {
+    return local + @as(u32, @intCast(byte_offset));
+}
+fn hashMapResolverDecrement(local: u32, byte_offset: usize) u32 {
+    return local - @as(u32, @intCast(byte_offset));
+}
+
+const HASH_MAP_RESOLVER = PointerModule.StaticAddressResolver{
+    .FUNCS = .{ .U32 = .{
+        .HAS_NULL_VALUE = true,
+        .NULL_VALUE = std.math.maxInt(u32),
+        .RESOLVE = hashMapResolverResolve,
+        .INCREMENT = hashMapResolverIncrement,
+        .DECREMENT = hashMapResolverDecrement,
+    } },
+    .ADDRESS_GRANULARITY = ._1,
+};
+
+const ResolverTestAlloc = struct {
+    bump: usize = 0,
+
+    pub const POINTER_SOURCE = PointerSource.static_address_resolver(HASH_MAP_RESOLVER);
+    pub const PointerU8 = PointerModule.Pointer(u8, POINTER_SOURCE);
+    pub const NullablePointerU8 = PointerModule.NullablePointer(u8, POINTER_SOURCE);
+
+    pub fn alloc_raw_wrapper(self: *ResolverTestAlloc, len: usize, alignment: PowerOf2) NullablePointerU8 {
+        const aligned = std.mem.alignForward(usize, self.bump, alignment.value_as_type(usize));
+        const end = aligned + len;
+        if (end > hash_map_resolver_heap.len) return NullablePointerU8.new_null();
+        self.bump = end;
+        return NullablePointerU8.new_from(@intCast(aligned));
+    }
+    pub fn free_raw_wrapper(self: *ResolverTestAlloc, ptr: PointerU8, len: usize, alignment: PowerOf2) void {
+        _ = self;
+        _ = ptr;
+        _ = len;
+        _ = alignment;
+    }
+    pub fn resize_raw_wrapper(self: *ResolverTestAlloc, ptr: PointerU8, old_len: usize, new_len: usize, alignment: PowerOf2) bool {
+        _ = self;
+        _ = ptr;
+        _ = old_len;
+        _ = new_len;
+        _ = alignment;
+        return false;
+    }
+    pub fn remap_raw_wrapper(self: *ResolverTestAlloc, ptr: PointerU8, old_len: usize, new_len: usize, alignment: PowerOf2) NullablePointerU8 {
+        _ = self;
+        _ = ptr;
+        _ = old_len;
+        _ = new_len;
+        _ = alignment;
+        return NullablePointerU8.new_null();
+    }
+};
+
+var resolver_test_alloc: ResolverTestAlloc = .{};
+
+const PASSED_ALLOC_SOURCE = AllocSource.passed_allocator_interface();
+const RESOLVER_ALLOC_SOURCE = AllocSource.compliant_instantiated_allocator_passed_ptr(ResolverTestAlloc);
 
 fn hash_i32(key: i32) u64 {
     var h: u64 = @bitCast(@as(i64, key));
@@ -41,15 +117,15 @@ fn equal_i32(a: i32, b: i32) bool {
     return a == b;
 }
 
-const Map = SwissTable.SwissHashMap(i32, i32, hash_i32, equal_i32, .{});
-const MapScalar = SwissTable.SwissHashMap(i32, i32, hash_i32, equal_i32, .{ .OVERRIDE_SIMD_LANE_COUNT = 1 });
-const MapColliding = SwissTable.SwissHashMap(i32, i32, hash_zero, equal_i32, .{});
+const Map = SwissTable.SwissHashMap(i32, i32, hash_i32, equal_i32, .{}, PASSED_ALLOC_SOURCE);
+const MapScalar = SwissTable.SwissHashMap(i32, i32, hash_i32, equal_i32, .{ .OVERRIDE_SIMD_LANE_COUNT = 1 }, PASSED_ALLOC_SOURCE);
+const MapColliding = SwissTable.SwissHashMap(i32, i32, hash_zero, equal_i32, .{}, PASSED_ALLOC_SOURCE);
 const MapHalfLoad = SwissTable.SwissHashMap(i32, i32, hash_i32, equal_i32, .{
     .OVERRIDE_MAX_LOAD_PERCENT = .fraction(1, 2),
-});
+}, PASSED_ALLOC_SOURCE);
+const MapResolver = SwissTable.SwissHashMap(i32, i32, hash_i32, equal_i32, .{}, RESOLVER_ALLOC_SOURCE);
 
-fn testInsertContainsGet(comptime M: type) !void {
-    const alloc = std.testing.allocator;
+fn testInsertContainsGet(comptime M: type, alloc: M.PassedAlloc) !void {
     var map: M = .{};
     defer map.uninit(alloc);
 
@@ -66,20 +142,25 @@ fn testInsertContainsGet(comptime M: type) !void {
     for (0..200) |i| {
         const key: i32 = @intCast(i);
         const idx = map.insert_key_get_idx(key, alloc);
-        try std.testing.expectEqual(key, map.keys_list[idx]);
-        try std.testing.expectEqual(@as(i32, @intCast(i * 10)), map.val_list[idx]);
+        try std.testing.expectEqual(key, map.keys_list.get_at_index(@intCast(idx)));
+        try std.testing.expectEqual(@as(i32, @intCast(i * 10)), map.val_list.get_at_index(@intCast(idx)));
     }
 
     try std.testing.expectEqual(@as(u64, 200), map.len);
 }
 
 test "SwissHashMap -> insert, contains, get (simd)" {
-    try testInsertContainsGet(Map);
-    try testInsertContainsGet(MapHalfLoad);
+    try testInsertContainsGet(Map, std.testing.allocator);
+    try testInsertContainsGet(MapHalfLoad, std.testing.allocator);
 }
 
 test "SwissHashMap -> insert, contains, get (scalar)" {
-    try testInsertContainsGet(MapScalar);
+    try testInsertContainsGet(MapScalar, std.testing.allocator);
+}
+
+test "SwissHashMap -> insert, contains, get (static resolver)" {
+    resolver_test_alloc = .{};
+    try testInsertContainsGet(MapResolver, &resolver_test_alloc);
 }
 
 test "SwissHashMap -> duplicate key overwrites value and does not grow len" {
@@ -93,15 +174,14 @@ test "SwissHashMap -> duplicate key overwrites value and does not grow len" {
 
     try std.testing.expectEqual(@as(u64, 1), map.len);
     const idx = map.insert_key_get_idx(7, alloc);
-    try std.testing.expectEqual(@as(i32, 3), map.val_list[idx]);
+    try std.testing.expectEqual(@as(i32, 3), map.val_list.get_at_index(@intCast(idx)));
 
     try std.testing.expectEqual(@as(?i32, 3), map.remove_key_if_exists(7));
     try std.testing.expectEqual(@as(?i32, null), map.remove_key_if_exists(7));
     try std.testing.expectEqual(@as(u64, 0), map.len);
 }
 
-fn testRemoveLeavesTombstones(comptime M: type) !void {
-    const alloc = std.testing.allocator;
+fn testRemoveLeavesTombstones(comptime M: type, alloc: M.PassedAlloc) !void {
     var map: M = .{};
     defer map.uninit(alloc);
 
@@ -129,7 +209,7 @@ fn testRemoveLeavesTombstones(comptime M: type) !void {
         } else {
             try std.testing.expect(map.contains(key));
             const idx = map.insert_key_get_idx(key, alloc);
-            try std.testing.expectEqual(key, map.val_list[idx]);
+            try std.testing.expectEqual(key, map.val_list.get_at_index(@intCast(idx)));
         }
     }
 
@@ -148,16 +228,21 @@ fn testRemoveLeavesTombstones(comptime M: type) !void {
     for (0..256) |i| {
         const key: i32 = @intCast(i);
         const idx = map.insert_key_get_idx(key, alloc);
-        try std.testing.expectEqual(key + 1, map.val_list[idx]);
+        try std.testing.expectEqual(key + 1, map.val_list.get_at_index(@intCast(idx)));
     }
 }
 
 test "SwissHashMap -> remove keeps probe chains valid (simd)" {
-    try testRemoveLeavesTombstones(Map);
+    try testRemoveLeavesTombstones(Map, std.testing.allocator);
 }
 
 test "SwissHashMap -> remove keeps probe chains valid (scalar)" {
-    try testRemoveLeavesTombstones(MapScalar);
+    try testRemoveLeavesTombstones(MapScalar, std.testing.allocator);
+}
+
+test "SwissHashMap -> remove keeps probe chains valid (static resolver)" {
+    resolver_test_alloc = .{};
+    try testRemoveLeavesTombstones(MapResolver, &resolver_test_alloc);
 }
 
 test "SwissHashMap -> every key collides on the same h1/h2" {
@@ -174,7 +259,7 @@ test "SwissHashMap -> every key collides on the same h1/h2" {
         const key: i32 = @intCast(i);
         try std.testing.expect(map.contains(key));
         const idx = map.insert_key_get_idx(key, alloc);
-        try std.testing.expectEqual(key * 2, map.val_list[idx]);
+        try std.testing.expectEqual(key * 2, map.val_list.get_at_index(@intCast(idx)));
     }
 
     for (0..200) |i| {
@@ -233,18 +318,18 @@ test "SwissHashMap -> miscellaneous public API" {
     map.insert_key_get_ptr_assume_cap(10).* = 100;
     map.insert_key_get_ptr(11, alloc).* = 110;
 
-    map.val_list[map.insert_key_hash_parts_get_idx_assume_cap(12, Map.hash_parts(12))] = 120;
-    map.val_list[map.insert_key_hash_parts_get_idx(13, Map.hash_parts(13), alloc)] = 130;
-    map.val_list[map.insert_key_hash_get_idx_assume_cap(14, Map.hash(14))] = 140;
-    map.val_list[map.insert_key_hash_get_idx(15, Map.hash(15), alloc)] = 150;
-    map.val_list[map.insert_key_get_idx_assume_cap(16)] = 160;
-    map.val_list[map.insert_key_get_idx(17, alloc)] = 170;
+    map.val_list.set_at_index(@intCast(map.insert_key_hash_parts_get_idx_assume_cap(12, Map.hash_parts(12))), 120);
+    map.val_list.set_at_index(@intCast(map.insert_key_hash_parts_get_idx(13, Map.hash_parts(13), alloc)), 130);
+    map.val_list.set_at_index(@intCast(map.insert_key_hash_get_idx_assume_cap(14, Map.hash(14))), 140);
+    map.val_list.set_at_index(@intCast(map.insert_key_hash_get_idx(15, Map.hash(15), alloc)), 150);
+    map.val_list.set_at_index(@intCast(map.insert_key_get_idx_assume_cap(16)), 160);
+    map.val_list.set_at_index(@intCast(map.insert_key_get_idx(17, alloc)), 170);
 
     try std.testing.expect(map.contains_hash_parts(1, Map.hash_parts(1)));
     try std.testing.expect(map.contains_hash(2, Map.hash(2)));
     try std.testing.expect(map.contains(3));
     try std.testing.expect(map.contains_hash_parts(12, Map.hash_parts(12)));
-    try std.testing.expectEqual(@as(i32, 170), map.val_list[map.insert_key_get_idx(17, alloc)]);
+    try std.testing.expectEqual(@as(i32, 170), map.val_list.get_at_index(@intCast(map.insert_key_get_idx(17, alloc))));
 
     try std.testing.expectEqual(@as(i32, 10), map.remove_key_hash_parts(1, Map.hash_parts(1)));
     try std.testing.expectEqual(@as(i32, 20), map.remove_key_hash(2, Map.hash(2)));
@@ -263,8 +348,7 @@ test "SwissHashMap -> miscellaneous public API" {
     try std.testing.expect(!map.delete_key_report_existed(9999));
 }
 
-fn testGetters(comptime M: type) !void {
-    const alloc = std.testing.allocator;
+fn testGetters(comptime M: type, alloc: M.PassedAlloc) !void {
     var map: M = .{};
     defer map.uninit(alloc);
 
@@ -317,8 +401,8 @@ fn testGetters(comptime M: type) !void {
     // The returned pointer is the slot the key actually lives in.
     for ([_]i32{ 0, 7, 150, 299 }) |key| {
         const idx = map.insert_key_get_idx(key, alloc);
-        try std.testing.expectEqual(&map.val_list[idx], map.get_ptr(key));
-        try std.testing.expectEqual(key * 3, map.val_list[idx]);
+        try std.testing.expectEqual(&map.val_list.ptr_many_never_null()[@intCast(idx)], map.get_ptr(key));
+        try std.testing.expectEqual(key * 3, map.val_list.get_at_index(@intCast(idx)));
     }
 
     // Missing keys in a non-empty map (probe chains must end at an EMPTY cell).
@@ -379,14 +463,19 @@ fn testGetters(comptime M: type) !void {
 }
 
 test "SwissHashMap -> getters (simd)" {
-    try testGetters(Map);
-    try testGetters(MapHalfLoad);
+    try testGetters(Map, std.testing.allocator);
+    try testGetters(MapHalfLoad, std.testing.allocator);
 }
 
 test "SwissHashMap -> getters (scalar)" {
-    try testGetters(MapScalar);
+    try testGetters(MapScalar, std.testing.allocator);
+}
+
+test "SwissHashMap -> getters (static resolver)" {
+    resolver_test_alloc = .{};
+    try testGetters(MapResolver, &resolver_test_alloc);
 }
 
 test "SwissHashMap -> getters with identical h1/h2" {
-    try testGetters(MapColliding);
+    try testGetters(MapColliding, std.testing.allocator);
 }

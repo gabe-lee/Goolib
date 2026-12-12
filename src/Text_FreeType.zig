@@ -57,6 +57,14 @@ const num_cast = Cast.num_cast;
 const DEBUG_VAL = Utils.DebugPrint.debug_val;
 const AABB = Root.AABB2.define_aabb2_type;
 
+pub const GlyphRasterAdapter = @import("./Text_FreeType_GlyphRasterAdapter.zig");
+
+comptime {
+    if (build.is_test) {
+        _ = @import("./Text_FreeType_GlyphRasterAdapter.zig");
+    }
+}
+
 ///                     The FreeType Project LICENSE
 ///                     ----------------------------
 ///
@@ -1252,7 +1260,7 @@ pub const Outline = extern struct {
     pub const to_c_ptr_const = c_non_opaque_conversions(Outline, C.struct_FT_Outline_).to_c_ptr_const;
     pub const from_c_ptr_const = c_non_opaque_conversions(Outline, C.struct_FT_Outline_).from_c_ptr_const;
 
-    pub fn get_bbox(self: *Outline, abbox: *BBox) ErrorZig!void {
+    pub fn get_exact_bounding_box(self: *Outline, abbox: *BBox) ErrorZig!void {
         return check_err(C.FT_Outline_Get_BBox(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(abbox))));
     }
 
@@ -1264,7 +1272,7 @@ pub const Outline = extern struct {
         return check_err(C.FT_Outline_Check(@ptrCast(@alignCast(self))));
     }
 
-    pub fn get_cbox(self: *const Outline, acbox: *BBox) void {
+    pub fn get_control_bounding_box(self: *const Outline, acbox: *BBox) void {
         C.FT_Outline_Get_CBox(@ptrCast(@alignCast(self)), @ptrCast(@alignCast(acbox)));
     }
 

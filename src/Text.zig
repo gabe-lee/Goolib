@@ -57,6 +57,7 @@ pub const FreeType = if (CONFIG.INCLUDE_FREETYPE) @import("./Text_FreeType.zig")
 pub const HarfBuzz = if (CONFIG.INCLUDE_HARFBUZZ) @import("./Text_HarfBuzz.zig") else Empty;
 pub const LineBreaking = if (CONFIG.INCLUDE_EZI_CODE) @import("./Text_LineBreaking.zig") else Empty;
 pub const SimpleTrueType = @import("./Text_SimpleTrueType.zig");
+pub const GlyphRasterAdapter = @import("./Text_GlyphRasterizerAdapter.zig");
 
 comptime {
     if (build.is_test) {
@@ -64,5 +65,6 @@ comptime {
         _ = if (CONFIG.INCLUDE_HARFBUZZ) @import("./Text_HarfBuzz.zig") else Empty;
         _ = if (CONFIG.INCLUDE_EZI_CODE) @import("./Text_LineBreaking.zig") else Empty;
         _ = @import("./Text_SimpleTrueType.zig");
+        _ = @import("./Text_GlyphRasterizerAdapter.zig");
     }
 }

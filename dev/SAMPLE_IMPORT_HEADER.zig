@@ -41,6 +41,9 @@ const Utils = Root.Utils;
 const Common = Root.CommonTypes;
 const Test = Root.Testing;
 const AllocatorModule = Root.Allocator;
+const AllocSource = AllocatorModule.AllocSource;
+const AllocatorAdapter = AllocatorModule.AllocatorAdapter;
+const Pointer = Root.Pointer;
 const ListSlice = Root.ListSlice;
 
 const dummy_alloc = AllocatorModule.Dummy.allocator_panic_free_noop;

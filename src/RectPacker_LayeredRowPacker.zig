@@ -1196,7 +1196,8 @@ pub fn LayeredRowPackedAtlas(
 ) type {
     return struct {
         const Self = @This();
-        pub const Packer = LayeredRowPacker(PACKER_DEF.with_no_locks());
+        const CHILD_SOURCE = PACKER_DEF.ALLOC_SOURCE.CachedToPassed();
+        pub const Packer = LayeredRowPacker(PACKER_DEF.with_no_locks().with_alloc(CHILD_SOURCE));
         pub const Rect = Packer.Rect;
         pub const PackedRect = Packer.PackedRect;
         pub const HydratedRect = Packer.HydratedRect;
@@ -1204,7 +1205,7 @@ pub fn LayeredRowPackedAtlas(
         pub const AABB = Packer.AABB;
         pub const Threshold = Packer.Threshold;
         pub const ThresholdVal = Packer.ThresholdVal;
-        pub const Map = HashMap(KEY, PackedRect, HASH, KEYS_EQUAL, HASH_MAP_OVERRIDES);
+        pub const Map = HashMap(KEY, PackedRect, HASH, KEYS_EQUAL, HASH_MAP_OVERRIDES, CHILD_SOURCE);
 
         const RECT_IDX = PACKER_DEF.RECT_IDX;
         const ROW_IDX = PACKER_DEF.ROW_IDX;
@@ -1254,7 +1255,7 @@ pub fn LayeredRowPackedAtlas(
             self.lock_for_write();
             defer self.unlock_for_write();
             self.alloc = Alloc.new_from_init_alloc(alloc);
-            self.hash_map = Map.init_capacity(@intCast(hash_map_cap), self.alloc.get_alloc(Alloc.init_to_passed_alloc(alloc)));
+            self.hash_map = Map.init_capacity(@intCast(hash_map_cap), alloc);
             self.packer.init(@intCast(row_cap), hole_cap, layer_cap, region, default_height_fit_threshold, alloc, io);
         }
 
@@ -1262,14 +1263,14 @@ pub fn LayeredRowPackedAtlas(
             self.lock_for_write();
             defer self.unlock_for_write();
             self.hash_map.clear();
-            self.packer.reset(alloc);
+            self.packer.reset(self.alloc.pass(alloc));
         }
 
         pub fn uninit(self: *Self, alloc: PassedAlloc) void {
             self.lock_for_write();
             defer self.unlock_for_write();
-            self.hash_map.uninit(self.alloc.get_alloc(alloc));
-            self.packer.uninit(alloc);
+            self.hash_map.uninit(self.alloc.pass(alloc));
+            self.packer.uninit(self.alloc.pass(alloc));
         }
 
         pub fn claim_rect(
@@ -1287,9 +1288,9 @@ pub fn LayeredRowPackedAtlas(
             defer self.unlock_for_write();
             const hash_parts = Map.hash_parts(key);
             assert_with_reason(!self.hash_map.contains_hash_parts(key, hash_parts), @src(), "key `{}` is already claimed in the atlas", .{key});
-            const possible_rect = self.packer.claim_rect(size, threshold, waste, rotation, grow, alloc, userdata);
+            const possible_rect = self.packer.claim_rect(size, threshold, waste, rotation, grow, self.alloc.pass(alloc), userdata);
             if (possible_rect) |packed_rect| {
-                self.hash_map.insert_hash_parts(key, packed_rect, hash_parts, self.alloc.get_alloc(alloc));
+                self.hash_map.insert_hash_parts(key, packed_rect, hash_parts, self.alloc.pass(alloc));
                 return self.packer.hydrate_rect(packed_rect);
             }
             return null;
@@ -1314,13 +1315,13 @@ pub fn LayeredRowPackedAtlas(
             self.lock_for_write();
             defer self.unlock_for_write();
             const packed_rect = self.hash_map.remove_key(key);
-            self.packer.release_rect(packed_rect, alloc);
+            self.packer.release_rect(packed_rect, self.alloc.pass(alloc));
         }
 
         pub fn add_layer(self: *Self, alloc: PassedAlloc) LAYER_IDX {
             self.lock_for_write();
             defer self.unlock_for_write();
-            return self.packer.add_layer(alloc);
+            return self.packer.add_layer(self.alloc.pass(alloc));
         }
 
         pub fn layer_count(self: *Self) LAYER_IDX {
