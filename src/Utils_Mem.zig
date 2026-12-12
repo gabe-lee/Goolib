@@ -84,17 +84,26 @@ pub const ValReturnMode = enum(u8) {
 
 pub fn pointer_resides_in_slice(comptime T: type, slice: []const T, pointer: *const T) bool {
     const start_addr = @intFromPtr(slice.ptr);
-    const end_addr = @intFromPtr(slice.ptr + slice.len - 1);
+    const end_addr = @intFromPtr(slice.ptr + slice.len);
     const ptr_addr = @intFromPtr(pointer);
-    return start_addr <= ptr_addr and ptr_addr <= end_addr;
+    return start_addr <= ptr_addr and ptr_addr < end_addr;
 }
 
 pub fn slice_resides_in_slice(comptime T: type, slice: []const T, sub_slice: []const T) bool {
     const start_addr = @intFromPtr(slice.ptr);
-    const end_addr = @intFromPtr(slice.ptr + slice.len - 1);
+    const end_addr = @intFromPtr(slice.ptr + slice.len);
     const sub_start_addr = @intFromPtr(sub_slice.ptr);
-    const sub_end_addr = @intFromPtr(sub_slice.ptr + sub_slice.len - 1);
+    const sub_end_addr = @intFromPtr(sub_slice.ptr + sub_slice.len);
     return start_addr <= sub_start_addr and sub_end_addr <= end_addr;
+}
+
+pub fn slices_overlap(comptime T: type, slice_a: []const T, slice_b: []const T) bool {
+    if (slice_a.len == 0 or slice_b.len == 0) return false;
+    const a_start = @intFromPtr(slice_a.ptr);
+    const a_end = @intFromPtr(slice_a.ptr + slice_a.len);
+    const b_start = @intFromPtr(slice_b.ptr);
+    const b_end = @intFromPtr(slice_b.ptr + slice_b.len);
+    return a_start < b_end and b_start < a_end;
 }
 
 pub fn index_from_pointer(comptime T: type, comptime IDX: type, base_ptr: [*]const T, elem_ptr: *const T) IDX {
@@ -133,45 +142,6 @@ inline fn reverse_vector_slice(comptime N: usize, comptime T: type, a: []T) [N]T
     return res;
 }
 
-// pub fn move_one_and_preserve_displaced(buffer: anytype, old_idx: anytype, new_idx: anytype) void {
-//     const BUF = @TypeOf(buffer);
-//     const T = Types.IndexableChild(BUF);
-//     var widx: isize = @intCast(old_idx);
-//     const step: isize = if (new_idx > old_idx) 1 else -1;
-//     var ridx: isize = widx + step;
-//     const val: T = buffer[old_idx];
-//     while (widx != new_idx) {
-//         buffer[@intCast(widx)] = buffer[@intCast(ridx)];
-//         widx = ridx;
-//         ridx += step;
-//     }
-//     buffer[@intCast(widx)] = val;
-// }
-
-// pub fn move_block_of_elements_include_last_and_preserve_displaced(buffer: anytype, first_idx_to_move: anytype, last_idx_to_move: anytype, idx_to_place_elements: usize) void {
-//     const BUF = @TypeOf(buffer);
-//     const T = Types.IndexableChild(BUF);
-//     Assert.assert_with_reason(first_idx_to_move <= last_idx_to_move, @src(), "`old_first` MUST be <= `old_last_inclusive`, got ({d}, {d})", .{ first_idx_to_move, last_idx_to_move });
-//     const len_a = (last_idx_to_move - first_idx_to_move) + 1;
-//     const slice_a = buffer[first_idx_to_move .. first_idx_to_move + len_a];
-//     var total_range: []T = undefined;
-//     var slice_b: []T = undefined;
-//     if (idx_to_place_elements < first_idx_to_move) {
-//         total_range = buffer[idx_to_place_elements .. last_idx_to_move + 1];
-//         slice_b = buffer[idx_to_place_elements..first_idx_to_move];
-//     } else {
-//         total_range = buffer[first_idx_to_move .. idx_to_place_elements + len_a];
-//         slice_b = buffer[last_idx_to_move + 1 .. idx_to_place_elements + len_a];
-//     }
-//     reverse_slice(slice_a);
-//     reverse_slice(slice_b);
-//     reverse_slice(total_range);
-// }
-
-// pub fn move_range_and_preserve_displaced(slice: anytype, first_elem_to_move: anytype, elems_to_move_end_exclusive: anytype, idx_to_place_elements: anytype) void {
-//     return move_block_of_elements_include_last_and_preserve_displaced(slice, first_elem_to_move, elems_to_move_end_exclusive - 1, idx_to_place_elements);
-// }
-
 /// This function aligns an address forward, with the additional condition that the object
 /// memory span cannot cross some *larger* boundary alignment, *UNLESS* the original offset
 /// was also already aligned to the larger boundary offset. If the aligned address would cause
@@ -188,572 +158,128 @@ pub fn align_forward_without_breaking_align_boundary_unless_offset_boundary_alig
     return std.mem.alignForward(usize, offset, boundary_align);
 }
 
-/// This method deletes all of the indexes from the provided list (sorted low to high)
-/// by moving all indexes above the first one in the list and not ALSO included in the list,
-/// down.
-pub fn remove_sparse_by_indexes_sorted_low_to_high(data_ptr: anytype, len_ptr: anytype, sorted_indexes: []const usize) void {
-    if (sorted_indexes.len == 0 or sorted_indexes[0] >= len_ptr.*) return;
-    const PTR = @TypeOf(data_ptr);
-    const LEN_PTR = @TypeOf(len_ptr);
-    assert_with_reason(Types.type_is_many_item_pointer(PTR), @src(), "type of `data_ptr` must be a many-item-pointer, got type {s}", .{@typeName(PTR)});
-    const PTR_INFO = @typeInfo(PTR).pointer;
-    assert_with_reason(Types.type_is_single_item_pointer(LEN_PTR), @src(), "type of `len_ptr` must be a single-item-pointer to an integer type, got type {s}", .{@typeName(LEN_PTR)});
-    const LEN = @typeInfo(LEN_PTR).pointer.child;
-    assert_with_reason(Types.type_is_int(LEN), @src(), "type of `len_ptr` must be a single-item-pointer to an integer type, got type {s}", .{@typeName(LEN_PTR)});
-    var read_idx: usize = sorted_indexes[0] + 1;
-    var write_idx: usize = sorted_indexes[0];
-    var del_idx_idx: usize = 1;
-    var del_idx: usize = undefined;
-    const slice: []PTR_INFO.child = data_ptr[0..@as(usize, @intCast(len_ptr.*))];
-    while (del_idx_idx < sorted_indexes.len) {
-        del_idx = sorted_indexes[del_idx_idx];
-        while (read_idx < del_idx) {
-            slice[write_idx] = slice[read_idx];
-            read_idx += 1;
-            write_idx += 1;
-        }
-        read_idx += 1;
-        del_idx_idx += 1;
-    }
-    while (read_idx < slice.len) {
-        slice[write_idx] = slice[read_idx];
-        read_idx += 1;
-        write_idx += 1;
-    }
-    len_ptr.* -= @intCast(del_idx_idx);
-}
-
-/// This method deletes all of the indexes from the provided list (sorted low to high)
-/// by moving all indexes above the first on in the list and not ALSO included in the list,
-/// down.
-pub fn remove_sparse_by_values_in_list_order(comptime T: type, data_ptr: [*]T, len_ptr: anytype, known_start_index: usize, equality_func: *const fn (a: T, b: T) bool, values_in_order: []const T) void {
-    if (values_in_order.len == 0) return;
-    const LEN_PTR = @TypeOf(len_ptr);
-    assert_with_reason(Types.type_is_single_item_pointer(LEN_PTR), @src(), "type of `len_ptr` must be a single-item-pointer to an integer type, got type {s}", .{@typeName(LEN_PTR)});
-    const LEN = @typeInfo(LEN_PTR).pointer.child;
-    assert_with_reason(Types.type_is_int(LEN), @src(), "type of `len_ptr` must be a single-item-pointer to an integer type, got type {s}", .{@typeName(LEN_PTR)});
-    var read_idx: usize = known_start_index;
-    var write_idx: usize = known_start_index;
-    var del_val_idx: usize = 0;
-    var del_val: T = values_in_order[0];
-    var found_at_least_one: bool = false;
-    const slice: []T = data_ptr[0..@as(usize, @intCast(len_ptr.*))];
-    while (read_idx < slice.len) {
-        const this_val = slice[read_idx];
-        if (equality_func(this_val, del_val)) {
-            del_val_idx += 1;
-            if (del_val_idx < values_in_order.len) {
-                del_val = values_in_order[del_val_idx];
+/// Compares two of any type for equality. Containers that do not support comparison
+/// on their own are compared on a field-by-field basis. Pointers are not followed.
+///
+/// Struct, Enum, Union, and Opaque types
+pub fn shallow_equals(a: anytype, b: anytype) bool {
+    const T_A = @TypeOf(a);
+    const T_B = @TypeOf(b);
+    const T_SAME = T_A == T_B;
+    const T_DIFF = T_A != T_B;
+    const INFO_A = Types.KindInfo.get_kind_info(T_A);
+    switch (INFO_A) {
+        .STRUCT => |STRUCT| {
+            if (@hasDecl(T_A, "equals") and @TypeOf(@field(T_A, "equals")) == fn (T_A, T_B) bool) {
+                return @call(.auto, @field(T_A, "equals"), .{ a, b });
+            } else if (T_DIFF and @hasDecl(T_B, "equals") and @TypeOf(@field(T_B, "equals")) == fn (T_B, T_A) bool) {
+                return @call(.auto, @field(T_B, "equals"), .{ b, a });
             }
-            write_idx = read_idx;
-            read_idx += 1;
-            found_at_least_one = true;
-            break;
-        } else {
-            read_idx += 1;
-        }
-    }
-    while (read_idx < slice.len and del_val_idx < values_in_order.len) {
-        const this_val = slice[read_idx];
-        if (equality_func(this_val, del_val)) {
-            del_val_idx += 1;
-            read_idx += 1;
-            if (del_val_idx < values_in_order.len) {
-                del_val = values_in_order[del_val_idx];
+            assert_with_reason(T_SAME, @src(), "cannot compare two structs with different types, got `{s}` and `{s}`", .{ @typeName(T_A), @typeName(T_B) });
+            if (STRUCT.layout == .@"packed") return a == b;
+
+            inline for (STRUCT.field_names) |field_info_name| {
+                if (!shallow_equals(@field(a, field_info_name), @field(b, field_info_name))) return false;
             }
-        } else {
-            slice[write_idx] = slice[read_idx];
-            read_idx += 1;
-            write_idx += 1;
-        }
-    }
-    if (!found_at_least_one) return;
-    while (read_idx < slice.len) {
-        slice[write_idx] = slice[read_idx];
-        read_idx += 1;
-        write_idx += 1;
-    }
-    len_ptr.* -= @intCast(del_val_idx);
-}
-
-pub fn reverse_array(arr_ptr: anytype) void {
-    const T = @TypeOf(arr_ptr);
-    const INFO = KindInfo.get_kind_info(T);
-    assert_with_reason(INFO == .POINTER and INFO.POINTER.size == .one and INFO.POINTER.is_const == false, @src(), "`arr_ptr` must be a mutable pointer to an array, got type `{s}`", .{@typeName(T)});
-    const PTR_CHILD = INFO.POINTER.child;
-    const CHILD_INFO = KindInfo.get_kind_info(PTR_CHILD);
-    assert_with_reason(CHILD_INFO == .ARRAY, @src(), "`arr_ptr` must be a mutable pointer to an array, got type `{s}`", .{@typeName(T)});
-    const ARR_INFO = CHILD_INFO.ARRAY;
-    const TT = ARR_INFO.child;
-    const LEN = ARR_INFO.len;
-    const LAST = LEN - 1;
-    const HALF = LEN >> 1;
-    if (HALF <= NON_SIMD_UNROLL_LEN) {
-        inline for (0..HALF) |i| {
-            const tmp = arr_ptr[i];
-            arr_ptr[i] = arr_ptr[LAST - i];
-            arr_ptr[LAST - i] = tmp;
-        }
-    } else {
-        var i: usize = 0;
-        if (use_vectors and !@inComptime() and @bitSizeOf(TT) > 0 and std.math.isPowerOfTwo(@bitSizeOf(TT))) {
-            if (std.simd.suggestVectorLength(T)) |SIMD_SIZE| {
-                if (SIMD_SIZE <= HALF) {
-                    const SIMD_END = HALF - (SIMD_SIZE - 1);
-                    while (i < SIMD_END) : (i += SIMD_SIZE) {
-                        const left_slice = arr_ptr[i .. i + SIMD_SIZE];
-                        const right_slice = arr_ptr[LEN - i - SIMD_SIZE .. LEN - i];
-
-                        const left_shuffled: [SIMD_SIZE]TT = reverse_vector_slice(SIMD_SIZE, TT, left_slice);
-                        const right_shuffled: [SIMD_SIZE]TT = reverse_vector_slice(SIMD_SIZE, TT, right_slice);
-
-                        @memcpy(right_slice, &left_shuffled);
-                        @memcpy(left_slice, &right_shuffled);
-                    }
-                }
-            }
-        }
-        while (true) {
-            const next_i = i + NON_SIMD_UNROLL_LEN;
-            if (next_i > HALF) break;
-            inline for (0..NON_SIMD_UNROLL_LEN) |ii| {
-                const iii = i + ii;
-                const tmp = arr_ptr[iii];
-                arr_ptr[iii] = arr_ptr[LAST - iii];
-                arr_ptr[LAST - iii] = tmp;
-            }
-            i = next_i;
-        }
-        while (i < HALF) : (i += 1) {
-            const tmp = arr_ptr[i];
-            arr_ptr[i] = arr_ptr[LAST - i];
-            arr_ptr[LAST - i] = tmp;
-        }
-    }
-}
-
-pub fn reverse_slice(slice: anytype) void {
-    const T = @TypeOf(slice);
-    const INFO = KindInfo.get_kind_info(T);
-    assert_with_reason(INFO == .POINTER and INFO.POINTER.size == .slice and INFO.POINTER.is_const == false, @src(), "`slice` must be a mutable pointer to a slice, got type `{s}`", .{@typeName(T)});
-    const SLICE = INFO.POINTER;
-    const TT = SLICE.child;
-    const len_ = slice.len;
-    const last = len_ - 1;
-    const half = len_ >> 1;
-    if (half <= NON_SIMD_UNROLL_LEN) {
-        switch (half) {
-            inline 0...NON_SIMD_UNROLL_LEN => |HALF| {
-                inline for (0..HALF) |i| {
-                    const tmp = slice[i];
-                    slice[i] = slice[last - i];
-                    slice[last - i] = tmp;
-                }
-            },
-            else => unreachable,
-        }
-    } else {
-        var i: usize = 0;
-        if (use_vectors and !@inComptime() and @bitSizeOf(TT) > 0 and std.math.isPowerOfTwo(@bitSizeOf(TT))) {
-            if (std.simd.suggestVectorLength(T)) |SIMD_SIZE| {
-                if (SIMD_SIZE <= half) {
-                    const SIMD_END = half - (SIMD_SIZE - 1);
-                    while (i < SIMD_END) : (i += SIMD_SIZE) {
-                        const left_slice = slice[i .. i + SIMD_SIZE];
-                        const right_slice = slice[len_ - i - SIMD_SIZE .. len_ - i];
-                        const left_shuffled: [SIMD_SIZE]TT = reverse_vector_slice(SIMD_SIZE, TT, left_slice);
-                        const right_shuffled: [SIMD_SIZE]TT = reverse_vector_slice(SIMD_SIZE, TT, right_slice);
-                        @memcpy(right_slice, &left_shuffled);
-                        @memcpy(left_slice, &right_shuffled);
-                    }
-                }
-            }
-        }
-        while (true) {
-            const next_i = i + NON_SIMD_UNROLL_LEN;
-            if (next_i > half) break;
-            inline for (0..NON_SIMD_UNROLL_LEN) |ii| {
-                const iii = i + ii;
-                const tmp = slice[iii];
-                slice[iii] = slice[last - iii];
-                slice[last - iii] = tmp;
-            }
-            i = next_i;
-        }
-        while (i < half) : (i += 1) {
-            const tmp = slice[i];
-            slice[i] = slice[last - i];
-            slice[last - i] = tmp;
-        }
-    }
-}
-
-pub fn array_or_slice_equal(a: anytype, b: anytype) bool {
-    const A = @TypeOf(a);
-    const B = @TypeOf(b);
-    const A_INFO = KindInfo.get_kind_info(A);
-    const B_INFO = KindInfo.get_kind_info(B);
-    assert_with_reason(A_INFO.has_indexable_child_that_matches(B_INFO), @src(), "type of `a` `{s}` and type of `b` `{s}` do not have matching indexable child types (or one of them is not indexable)", .{ @typeName(A), @typeName(B) });
-    assert_with_reason(A_INFO.has_len(), @src(), "`a` must have a defined `len` (either be an array, vector, or slice)", .{});
-    assert_with_reason(B_INFO.has_len(), @src(), "`b` must have a defined `len` (either be an array, vector, or slice)", .{});
-    if (a.len != b.len) return false;
-    const LEN = if (A_INFO == .ARRAY or A_INFO == .VECTOR) a.len else b.len;
-    if (LEN <= NON_SIMD_UNROLL_LEN) {
-        switch (LEN) {
-            inline 0...NON_SIMD_UNROLL_LEN => |LEN_2| {
-                inline for (0..LEN_2) |i| {
-                    if (!object_equals(a[i], b[i])) return false;
-                }
-            },
-            else => unreachable,
-        }
-    } else {
-        var i: usize = 0;
-        const ELEM = A_INFO.indexed_child_type();
-        const ELEM_INFO = KindInfo.get_kind_info(ELEM);
-        if (use_vectors and !@inComptime() and ELEM_INFO.has_impicit_equals()) {
-            if (std.simd.suggestVectorLength(ELEM)) |SIMD_SIZE| {
-                while (true) {
-                    const next_i = i + SIMD_SIZE;
-                    if (next_i > LEN) break;
-                    const a_vec_ptr: *const @Vector(SIMD_SIZE, ELEM) = @ptrCast(&a[i]);
-                    const b_vec_ptr: *const @Vector(SIMD_SIZE, ELEM) = @ptrCast(&b[i]);
-                    const a_vec = a_vec_ptr.*;
-                    const b_vec = b_vec_ptr.*;
-                    if (@reduce(.Or, a_vec != b_vec)) return false;
-                    i = next_i;
-                }
-            }
-        }
-        while (true) {
-            const next_i = i + NON_SIMD_UNROLL_LEN;
-            if (next_i > LEN) break;
-            inline for (0..NON_SIMD_UNROLL_LEN) |ii| {
-                const iii = i + ii;
-                if (!object_equals(a[iii], b[iii])) return false;
-            }
-            i = next_i;
-        }
-        while (i < LEN) : (i += 1) {
-            if (!object_equals(a[i], b[i])) return false;
-        }
-    }
-    return true;
-}
-
-pub const CopyLenKind = enum(u8) {
-    ENTIRE_SOURCE_TO_DEST,
-    LIMITED_BY_SMALLER_LEN,
-    PROVIDE_LEN_EXACT,
-    PROVIDE_LEN_MAX,
-    PROVIDE_LEN_MIN,
-};
-
-pub const CopyLen = union(CopyLenKind) {
-    ENTIRE_SOURCE_TO_DEST: void,
-    LIMITED_BY_SMALLER_LEN: void,
-    PROVIDE_LEN_EXACT: usize,
-    PROVIDE_LEN_MAX: usize,
-    PROVIDE_LEN_MIN: usize,
-
-    pub fn copy_entire_source_to_dest() CopyLen {
-        return CopyLen{ .SRC_DST_ALWAYS_SAME_SIZE = {} };
-    }
-    pub fn copy_as_many_elements_as_possible_from_source_to_dest() CopyLen {
-        return CopyLen{ .LIMITED_BY_SMALLER_LEN = {} };
-    }
-    pub fn copy_exact_element_count(count: usize) CopyLen {
-        return CopyLen{ .PROVIDE_LEN_EXACT = count };
-    }
-    pub fn copy_at_most_element_count(count: usize) CopyLen {
-        return CopyLen{ .PROVIDE_LEN_MAX = count };
-    }
-    pub fn copy_at_least_element_count(count: usize) CopyLen {
-        return CopyLen{ .PROVIDE_LEN_MIN = count };
-    }
-};
-
-inline fn single_memcopy_swap_as_integer(
-    comptime UINT_TYPE: type,
-    UINT_PTR: [*]UINT_TYPE,
-    comptime DST_ELEM: type,
-    DST_PTR: [*]DST_ELEM,
-    comptime SRC_ELEM: type,
-    SRC_PTR: [*]SRC_ELEM,
-) void {
-    const UINT_SIZE = @sizeOf(UINT_TYPE);
-    const UINT_ALIGN = @alignOf(UINT_TYPE);
-    const DST_SIZE = @sizeOf(DST_ELEM);
-    const DST_ALIGN = @alignOf(DST_ELEM);
-    const SRC_SIZE = @sizeOf(SRC_ELEM);
-    const SRC_ALIGN = @alignOf(SRC_ELEM);
-    if (SRC_ALIGN == UINT_ALIGN) {
-        const src_uint_ptr: *const UINT_TYPE = @ptrCast(SRC_PTR);
-        UINT_PTR.* = src_uint_ptr.*;
-    } else {
-        const src_bytes_ptr: *const [SRC_SIZE]u8 = @ptrCast(SRC_PTR);
-        const uint_bytes_ptr: *[UINT_SIZE]u8 = @ptrCast(UINT_PTR);
-        @memcpy(uint_bytes_ptr[0..UINT_SIZE], src_bytes_ptr[0..SRC_SIZE]);
-    }
-    UINT_PTR.* = @byteSwap(UINT_PTR.*);
-    if (DST_ALIGN == UINT_ALIGN) {
-        const dst_uint_ptr: *UINT_TYPE = @ptrCast(DST_PTR);
-        dst_uint_ptr.* = UINT_PTR.*;
-    } else {
-        const dst_bytes_ptr: *[DST_SIZE]u8 = @ptrCast(DST_PTR);
-        const uint_bytes_ptr: *const [UINT_SIZE]u8 = @ptrCast(UINT_PTR);
-        @memcpy(dst_bytes_ptr[0..DST_SIZE], uint_bytes_ptr[0..UINT_SIZE]);
-    }
-}
-
-pub fn memcopy_swap_order_typed(noalias dest: anytype, noalias source: anytype, comptime COPY_LEN: CopyLen) void {
-    _ = memcopy_swap_order_typed_get_num_copied(dest, source, COPY_LEN);
-}
-
-pub fn memcopy_swap_order_typed_get_num_copied(noalias dest: anytype, noalias source: anytype, comptime COPY_LEN: CopyLen) usize {
-    const DST = @TypeOf(dest);
-    const SRC = @TypeOf(source);
-    const DST_INFO = KindInfo.get_kind_info(DST);
-    const SRC_INFO = KindInfo.get_kind_info(SRC);
-    const DST_ELEM, const DST_ELEM_SIZE, const DST_LEN: ?usize, const DST_PTR, _ = switch (DST_INFO) {
-        .POINTER => |POINTER| .{
-            POINTER.child,
-            @sizeOf(POINTER.child),
-            switch (POINTER.size) {
-                .one, .c => 1,
-                .many => null,
-                .slice => source.len,
-            },
-            switch (POINTER.size) {
-                .one, .c, .many => @as([*]POINTER.child, @ptrCast(dest)),
-                .slice => @as([*]POINTER.child, @ptrCast(dest.ptr)),
-            },
-            POINTER.alignment,
+            return true;
         },
-        else => assert_unreachable(@src(), "only pointers are allowed for `dest` and `source`", .{}),
-    };
-    const SRC_ELEM, const SRC_ELEM_SIZE, const SRC_LEN: ?usize, const SRC_PTR, _ = switch (SRC_INFO) {
-        .POINTER => |POINTER| .{
-            POINTER.child,
-            @sizeOf(POINTER.child),
-            switch (POINTER.size) {
-                .one, .c => 1,
-                .many => null,
-                .slice => source.len,
-            },
-            switch (POINTER.size) {
-                .one, .c, .many => @as([*]POINTER.child, @ptrCast(source)),
-                .slice => @as([*]POINTER.child, @ptrCast(source.ptr)),
-            },
-            POINTER.alignment,
-        },
-        else => assert_unreachable(@src(), "only pointers are allowed for `dest` and `source`", .{}),
-    };
-    assert_with_reason(SRC_ELEM_SIZE == DST_ELEM_SIZE, @src(), "the size of the dest element (size {d}, type {s}) does not match the size of the source element (size {d}, type {s})", .{ DST_ELEM_SIZE, @typeName(DST_ELEM), SRC_ELEM_SIZE, @typeName(SRC_ELEM) });
-    var TRUE_LEN: usize = if (SRC_LEN == null and DST_LEN == null) switch (COPY_LEN) {
-        .PROVIDE_LEN_EXACT => |EXACT| EXACT,
-        .PROVIDE_LEN_MIN => |MIN| MIN,
-        else => 1,
-    } else if (SRC_LEN == null) DST_LEN.? else if (DST_LEN == null) SRC_LEN.? else get: {
-        switch (COPY_LEN) {
-            .ENTIRE_SOURCE_TO_DEST => {
-                assert_with_reason(SRC_LEN.? == DST_LEN.?, @src(), "when both `source` and `dest` specify lengths and COPY_LEN == ENTIRE_SOURCE_TO_DEST, the lengths MUST be equal, got source len {d} != dest len {d}", .{ SRC_LEN.?, DST_LEN.? });
-                break :get SRC_LEN.?;
-            },
-            else => {
-                break :get @min(SRC_LEN.?, DST_LEN.?);
-            },
-        }
-    };
-    switch (COPY_LEN) {
-        .PROVIDE_LEN_EXACT => |EXACT| {
-            assert_with_reason(TRUE_LEN >= EXACT, @src(), "required to copy {d} elements, but only {d} elements can be copied", .{ EXACT, TRUE_LEN });
-            TRUE_LEN = EXACT;
-        },
-        .PROVIDE_LEN_MAX => |MAX| {
-            TRUE_LEN = @min(TRUE_LEN, MAX);
-        },
-        .PROVIDE_LEN_MIN => |MIN| {
-            assert_with_reason(TRUE_LEN >= MIN, @src(), "required to copy at least {d} elements, but only {d} elements can be copied", .{ MIN, TRUE_LEN });
-            TRUE_LEN = @max(TRUE_LEN, MIN);
-        },
-        else => {},
-    }
-    if (Types.TryUnsignedIntegerWithSameSize(DST_ELEM)) |UINT_TYPE| {
-        var uint_unrolls: [NON_SIMD_UNROLL_LEN]UINT_TYPE = undefined;
-        var i: usize = 0;
-        const NUM_UNROLLS = TRUE_LEN >> NON_SIMD_UNROLL_LEN_BIT_SHIFT;
-        const I_AFTER_UNROLLS = NUM_UNROLLS << NON_SIMD_UNROLL_LEN_BIT_SHIFT;
-        while (i < I_AFTER_UNROLLS) : (i += NON_SIMD_UNROLL_LEN) {
-            inline for (0..NON_SIMD_UNROLL_LEN) |ii| {
-                const iii = i + ii;
-                const local_uint_ptr: [*]UINT_TYPE = @ptrCast(&uint_unrolls[ii]);
-                const local_src_ptr: [*]const SRC_ELEM = SRC_PTR + iii;
-                const local_dst_ptr: [*]DST_ELEM = DST_PTR + iii;
-                single_memcopy_swap_as_integer(UINT_TYPE, local_uint_ptr, DST_ELEM, local_dst_ptr, SRC_ELEM, local_src_ptr);
+        .ERROR_UNION => {
+            if (a) |a_p| {
+                if (b) |b_p| return shallow_equals(a_p, b_p) else |_| return false;
+            } else |a_e| {
+                if (b) |_| return false else |b_e| return a_e == b_e;
             }
-        }
-        var ii: usize = 0;
-        while (i < TRUE_LEN) : ({
-            i += 1;
-            ii += 1;
-        }) {
-            const local_uint_ptr: [*]UINT_TYPE = @ptrCast(&uint_unrolls[ii]);
-            const local_src_ptr: [*]const SRC_ELEM = SRC_PTR + i;
-            const local_dst_ptr: [*]DST_ELEM = DST_PTR + i;
-            single_memcopy_swap_as_integer(UINT_TYPE, local_uint_ptr, DST_ELEM, local_dst_ptr, SRC_ELEM, local_src_ptr);
-        }
-    } else {}
-}
-
-pub fn memcopy_swap_order_builtin_any(comptime TYPE: type, noalias dest: *align(@alignOf(TYPE)) [@sizeOf(TYPE)]u8, noalias source: *align(@alignOf(TYPE)) const [@sizeOf(TYPE)]u8) void {
-    @memcpy(dest, source);
-    const UINT_TYPE = Types.UnsignedIntegerWithSameSize(TYPE);
-    const dest_int: *UINT_TYPE = @ptrCast(dest);
-    dest_int.* = @byteSwap(dest_int.*);
-}
-
-fn get_real_dest_src(byte_len: anytype, dest: anytype, comptime source: anytype) struct { []u8, []const u8 } {
-    const DEST = @TypeOf(dest);
-    const SRC = @TypeOf(source);
-    const DEST_INFO = KindInfo.get_kind_info(DEST);
-    const SRC_INFO = KindInfo.get_kind_info(SRC);
-    const real_dest: []u8 = switch (DEST_INFO) {
-        .POINTER => |POINTER| switch (POINTER.size) {
-            .one, .c, .many => @as([*]u8, @ptrCast(dest))[0..byte_len],
-            .slice => @as([*]u8, @ptrCast(dest.ptr))[0..byte_len],
         },
-        .OPTIONAL => |OPTIONAL| check_non_null: {
-            assert_with_reason(dest != null, @src(), "cannot copy to a null destination", .{});
-            break :check_non_null switch (KindInfo.get_kind_info(OPTIONAL.child)) {
-                .POINTER => |POINTER| switch (POINTER.size) {
-                    .one, .c, .many => @as([*]u8, @ptrCast(dest.?))[0..byte_len],
-                    .slice => @as([*]u8, @ptrCast(dest.?.ptr))[0..byte_len],
+        .UNION => |UNION| {
+            if (@hasDecl(T_A, "equals") and @TypeOf(@field(T_A, "equals")) == fn (T_A, T_B) bool) {
+                return @call(.auto, @field(T_A, "equals"), .{ a, b });
+            } else if (T_DIFF and @hasDecl(T_B, "equals") and @TypeOf(@field(T_B, "equals")) == fn (T_B, T_A) bool) {
+                return @call(.auto, @field(T_B, "equals"), .{ b, a });
+            }
+            assert_with_reason(T_SAME, @src(), "cannot compare two unions with different types, got `{s}` and `{s}`", .{ @typeName(T_A), @typeName(T_B) });
+            if (UNION.tag_type) |UnionTag| {
+                const tag_a: UnionTag = a;
+                const tag_b: UnionTag = b;
+                if (tag_a != tag_b) return false;
+
+                return switch (a) {
+                    inline else => |val, tag| return shallow_equals(val, @field(b, @tagName(tag))),
+                };
+            }
+            if (UNION.layout == .@"packed") {
+                const CONTAINER = packed struct {
+                    u: T_A,
+                };
+                const u_a = CONTAINER{
+                    .u = a,
+                };
+                const u_b = CONTAINER{
+                    .u = b,
+                };
+                return u_a == u_b;
+            }
+            @compileError("cannot compare untagged and non-packed union type " ++ @typeName(T_A));
+        },
+        .ARRAY => {
+            assert_with_reason(T_SAME, @src(), "cannot compare two arrays with different types, got `{s}` and `{s}`", .{ @typeName(T_A), @typeName(T_B) });
+            for (a[0..], b[0..]) |aa, bb|
+                if (!shallow_equals(aa, bb)) return false;
+            return true;
+        },
+        .VECTOR => |VECTOR| {
+            assert_with_reason(T_SAME, @src(), "cannot compare two vectors with different types, got `{s}` and `{s}`", .{ @typeName(T_A), @typeName(T_B) });
+            const arr_a: [VECTOR.len]VECTOR.child = a;
+            const arr_b: [VECTOR.len]VECTOR.child = b;
+            for (arr_a[0..], arr_b[0..]) |aa, bb|
+                if (!shallow_equals(aa, bb)) return false;
+            return true;
+        },
+        .POINTER => {
+            const flat_a = Types.get_flat_ptr_info(a);
+            const flat_b = Types.get_flat_ptr_info(b);
+            return flat_a.equals(flat_b);
+        },
+        .OPTIONAL => |OPTIONAL| {
+            const child_info = Types.KindInfo.get_kind_info(OPTIONAL.child);
+            switch (child_info) {
+                .POINTER => {
+                    const flat_a = Types.get_flat_ptr_info(a);
+                    const flat_b = Types.get_flat_ptr_info(b);
+                    return flat_a.equals(flat_b);
                 },
-                else => assert_unreachable(@src(), "dest must be a pointer type, got type `{s}`", .{@typeName(SRC)}),
-            };
-        },
-        else => assert_unreachable(@src(), "dest must be a pointer type, got type `{s}`", .{@typeName(SRC)}),
-    };
-    const real_src: []const u8 = switch (SRC_INFO) {
-        .POINTER => |POINTER| switch (POINTER.size) {
-            .one, .c, .many => @as([*]u8, @ptrCast(source))[0..byte_len],
-            .slice => @as([*]u8, @ptrCast(source.ptr))[0..byte_len],
-        },
-        .OPTIONAL => |OPTIONAL| check_non_null: {
-            assert_with_reason(source != null, @src(), "cannot copy from a null source", .{});
-            break :check_non_null switch (KindInfo.get_kind_info(OPTIONAL.child)) {
-                .POINTER => |POINTER| switch (POINTER.size) {
-                    .one, .c, .many => @as([*]u8, @ptrCast(source.?))[0..byte_len],
-                    .slice => @as([*]u8, @ptrCast(source.?.ptr))[0..byte_len],
+                else => {
+                    assert_with_reason(T_SAME, @src(), "cannot compare two optionals with different types, got `{s}` and `{s}`", .{ @typeName(T_A), @typeName(T_B) });
+                    if (a == null and b == null) return true;
+                    if (a == null or b == null) return false;
+                    return shallow_equals(a.?, b.?);
                 },
-                else => assert_unreachable(@src(), "source must be a pointer type, got type `{s}`", .{@typeName(SRC)}),
-            };
+            }
         },
-        else => assert_unreachable(@src(), "source must be a pointer type, got type `{s}`", .{@typeName(SRC)}),
-    };
-    return .{ real_dest, real_src };
-}
-
-pub fn memcopy_exact_byte_len(byte_len: anytype, noalias dest: anytype, noalias source: anytype) []u8 {
-    const real_dest: []u8, const real_src: []const u8 = get_real_dest_src(byte_len, dest, source);
-    @memcpy(real_dest[0..byte_len], real_src[0..byte_len]);
-}
-
-pub fn memcopy_while_reversing_order(noalias dest: anytype, noalias source: anytype) void {
-    const DST = @TypeOf(dest);
-    const SRC = @TypeOf(source);
-    const DST_INFO = KindInfo.get_kind_info(DST);
-    const SRC_INFO = KindInfo.get_kind_info(SRC);
-    assert_with_reason(DST_INFO.has_indexable_child_that_matches(SRC_INFO), @src(), "type of `dest` `{s}` and type of `source` `{s}` do not have matching indexable child types (or one of them is not indexable)", .{ @typeName(DST), @typeName(SRC) });
-    assert_with_reason(DST_INFO.is_pointer() and SRC_INFO.is_pointer() and DST_INFO.POINTER.is_const == false, @src(), "both `dest` and `source` must be pointer types that can be indexed, and `dest` must not be const, got invalid dest `{s}` or source `{s}`", .{ @typeName(DST), @typeName(SRC) });
-    assert_with_reason(DST_INFO.has_len() or SRC_INFO.has_len(), @src(), "either `dest` or `source` must have a defined `len` (either be an array, vector, or slice)", .{});
-    if (DST_INFO.has_len() and SRC_INFO.has_len()) {
-        const dest_len = DST_INFO.get_len(dest);
-        const source_len = SRC_INFO.get_len(source);
-        assert_with_reason(dest_len == source_len, @src(), "dest len {d} does not match source len {d}", .{ dest_len, source_len });
-    }
-    const CHILD = DST_INFO.indexed_child_type();
-    const len_ = if (DST_INFO.has_len()) DST_INFO.get_len(dest) else SRC_INFO.get_len(source);
-    const last = len_ - 1;
-    if (len_ <= NON_SIMD_UNROLL_LEN) {
-        switch (len_) {
-            inline 0...NON_SIMD_UNROLL_LEN => |LEN| {
-                inline for (0..LEN) |i| {
-                    dest[i] = source[last - i];
-                }
-            },
-            else => unreachable,
-        }
-    } else {
-        var i: usize = 0;
-        if (use_vectors and !@inComptime()) {
-            if (std.simd.suggestVectorLength(CHILD)) |SIMD_SIZE| {
-                if (SIMD_SIZE <= len_) {
-                    const SIMD_END = len_ - (SIMD_SIZE - 1);
-                    while (i < SIMD_END) : (i += SIMD_SIZE) {
-                        const dest_chunk = dest[i .. i + SIMD_SIZE];
-                        const src_chunk = source[len_ - i - SIMD_SIZE .. len_ - i];
-                        const src_reversed: [SIMD_SIZE]CHILD = reverse_vector_slice(SIMD_SIZE, CHILD, src_chunk);
-                        @memcpy(dest_chunk, &src_reversed);
-                    }
-                }
+        .ENUM => {
+            if (@hasDecl(T_A, "equals") and @TypeOf(@field(T_A, "equals")) == fn (T_A, T_B) bool) {
+                return @call(.auto, @field(T_A, "equals"), .{ a, b });
+            } else if (T_DIFF and @hasDecl(T_B, "equals") and @TypeOf(@field(T_B, "equals")) == fn (T_B, T_A) bool) {
+                return @call(.auto, @field(T_B, "equals"), .{ b, a });
             }
-        }
-        while (true) {
-            const next_i = i + NON_SIMD_UNROLL_LEN;
-            if (next_i > len_) break;
-            inline for (0..NON_SIMD_UNROLL_LEN) |ii| {
-                const iii = i + ii;
-                dest[iii] = source[last - iii];
+            assert_with_reason(T_SAME, @src(), "cannot compare two enums with different types, got `{s}` and `{s}`", .{ @typeName(T_A), @typeName(T_B) });
+            return a == b;
+        },
+        .OPAQUE => {
+            if (@hasDecl(T_A, "equals") and @TypeOf(@field(T_A, "equals")) == fn (T_A, T_B) bool) {
+                return @call(.auto, @field(T_A, "equals"), .{ a, b });
+            } else if (T_DIFF and @hasDecl(T_B, "equals") and @TypeOf(@field(T_B, "equals")) == fn (T_B, T_A) bool) {
+                return @call(.auto, @field(T_B, "equals"), .{ b, a });
             }
-            i = next_i;
-        }
-        while (i < len_) : (i += 1) {
-            dest[i] = source[last - i];
-        }
+            assert_unreachable(@src(), "opaque types can only be tested for equality if they implement `pub fn equals(a: T, b: T) bool`", .{});
+        },
+        .ERROR_SET => {
+            if (@hasDecl(T_A, "equals") and @TypeOf(@field(T_A, "equals")) == fn (T_A, T_B) bool) {
+                return @call(.auto, @field(T_A, "equals"), .{ a, b });
+            } else if (T_DIFF and @hasDecl(T_B, "equals") and @TypeOf(@field(T_B, "equals")) == fn (T_B, T_A) bool) {
+                return @call(.auto, @field(T_B, "equals"), .{ b, a });
+            }
+            return a == b;
+        },
+        else => return Math.upgrade_equal_to(a, b),
     }
-}
-
-pub fn memcopy_from_reader_while_reversing_order(dest: anytype, source: *std.Io.Reader) std.Io.Reader.Error!void {
-    const DST = @TypeOf(dest);
-    const DST_INFO = KindInfo.get_kind_info(DST);
-    assert_with_reason(DST_INFO.has_indexable_child_type(u8), @src(), "type of `dest` `{s}` must have an indexable child type of `u8`", .{@typeName(DST)});
-    assert_with_reason(DST_INFO.is_pointer() and DST_INFO.POINTER.is_const == false, @src(), "`dest` must be a pointer type that can be indexed, and must not be const, got invalid dest `{s}`", .{@typeName(DST)});
-    assert_with_reason(DST_INFO.has_len(), @src(), "`dest` must have a defined `len` (either be an array, vector, or slice)", .{});
-    const len_ = DST_INFO.get_len(dest);
-    const last = len_ - 1;
-    var i: usize = 0;
-    var byte: [1]u8 = undefined;
-    while (i < len_) : (i += 1) {
-        try source.readSliceAll(byte[0..1]);
-        dest[last - i] = byte[0];
-    }
-}
-
-pub fn memcopy_to_writer_while_reversing_order(dest: *std.Io.Writer, source: anytype) std.Io.Writer.Error!void {
-    const SRC = @TypeOf(source);
-    const SRC_INFO = KindInfo.get_kind_info(SRC);
-    assert_with_reason(SRC_INFO.has_indexable_child_type(u8), @src(), "type of `source` `{s}` must have an indexable child type of `u8`", .{@typeName(SRC)});
-    assert_with_reason(SRC_INFO.is_pointer(), @src(), "`source` must be a pointer type that can be indexed, got invalid source `{s}`", .{@typeName(SRC)});
-    assert_with_reason(SRC_INFO.has_len(), @src(), "`source` must have a defined `len` (either be an array, vector, or slice)", .{});
-    const len_ = SRC_INFO.get_len(source);
-    const last = len_ - 1;
-    var i: usize = 0;
-    while (i < len_) : (i += 1) {
-        try dest.writeByte(source[last - i]);
-    }
-}
-
-pub fn copy_arbitrary_length_bytes_in_native_endian_to_typed_pointer(comptime DEST_T: type, noalias dest: *DEST_T, noalias source: []const u8) void {
-    const DEST_LEN = @sizeOf(DEST_T);
-    assert_with_reason(source.len <= DEST_LEN, @src(), "source bytes (len {d}) are larger than dest pointer child size ({d})", .{ source.len, DEST_LEN });
-    const dest_bytes: [*]u8 = @ptrCast(dest);
-    const len_diff = DEST_LEN - source.len;
-    const copy_start = if (Endian.native_is_little_endian()) 0 else len_diff;
-    const copy_end = if (Endian.native_is_little_endian()) source.len else DEST_LEN;
-    const zero_start = if (Endian.native_is_little_endian()) source.len else 0;
-    const zero_end = if (Endian.native_is_little_endian()) DEST_LEN else len_diff;
-    @memset(dest_bytes[zero_start..zero_end], 0);
-    @memcpy(dest_bytes[copy_start..copy_end], source);
 }

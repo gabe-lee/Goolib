@@ -48,11 +48,10 @@ pub const File = @import("./Utils_File.zig");
 pub const Mem = @import("./Utils_Mem.zig");
 pub const Format = @import("./Utils_Format.zig");
 pub const Compare = @import("./Utils_Compare.zig");
-pub const Search = @import("./Utils_Search.zig");
 pub const RecipeInference = @import("./Utils_RecipeInference.zig");
-pub const Traverser = @import("./Utils_Traverser.zig");
 pub const DebugPrint = @import("./Utils_DebugPrint.zig");
 pub const UTF8 = @import("./Utils_UTF8.zig");
+pub const FieldAccess = @import("./Utils_FieldAccess.zig");
 
 comptime {
     if (build.is_test) {
@@ -62,11 +61,10 @@ comptime {
         _ = @import("./Utils_Mem.zig");
         _ = @import("./Utils_Format.zig");
         _ = @import("./Utils_Compare.zig");
-        _ = @import("./Utils_Search.zig");
         _ = @import("./Utils_RecipeInference.zig");
-        _ = @import("./Utils_Traverser.zig");
         _ = @import("./Utils_DebugPrint.zig");
         _ = @import("./Utils_UTF8.zig");
+        _ = @import("./Utils_FieldAccess.zig");
     }
 }
 
