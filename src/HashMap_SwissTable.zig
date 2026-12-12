@@ -39,6 +39,9 @@ const Utils = Root.Utils;
 const Common = Root.CommonTypes;
 const Test = Root.Testing;
 const dummy_alloc = Root.Allocator.Dummy.allocator_panic_free_noop;
+const AllocModule = Root.Allocator;
+const AllocSource = AllocModule.AllocSource;
+const AllocAdapter = AllocModule.AllocatorAdapter;
 const Random = std.Random;
 const Io = std.Io;
 const Growth = Common.GrowthModel;
@@ -192,6 +195,7 @@ pub fn SwissHashMap(
     comptime HASH: fn (KEY) u64,
     comptime KEYS_EQUAL: fn (KEY, KEY) bool,
     comptime OVERRIDES: Overrides,
+    comptime ALLOC_SOURCE: AllocSource,
 ) type {
     if (comptime OVERRIDES.OVERRIDE_MAX_LOAD_PERCENT) |MAX| {
         switch (MAX) {
@@ -206,13 +210,22 @@ pub fn SwissHashMap(
     return struct {
         const Self = @This();
 
-        val_list: [*]VAL = undefined,
-        state_list: [*]CellState = undefined,
-        keys_list: [*]KEY = undefined,
+        val_list: ValPtr = .{},
+        state_list: StatePtr = .{},
+        keys_list: KeyPtr = .{},
         len: u64 = 0,
         cap: u64 = 0,
         mask: u64 = 0,
         dead: u64 = 0,
+        alloc: Alloc = .{},
+
+        pub const Alloc = AllocAdapter(ALLOC_SOURCE);
+        pub const ValPtr = Alloc.Pointer(VAL);
+        pub const StatePtr = Alloc.Pointer(CellState);
+        pub const KeyPtr = Alloc.Pointer(KEY);
+        pub const PassedAlloc = Alloc.PassedAlloc;
+        pub const InitAlloc = Alloc.InitAlloc;
+        pub const CachedAlloc = Alloc.CachedAlloc;
 
         pub const SIMD_SIZE: comptime_int = @max(1, @min(64, if (OVERRIDES.OVERRIDE_SIMD_LANE_COUNT) |CNT| round_pow_2: {
             var out: comptime_int = @max(1, CNT);
@@ -238,24 +251,26 @@ pub fn SwissHashMap(
             code: u64,
             state: CellState,
         };
-        pub fn init_capacity(cap: u64, alloc: Allocator) Self {
-            var self = Self{};
-            self.grow(cap, alloc);
+        pub fn init_capacity(cap: u64, init_alloc: InitAlloc) Self {
+            var self = Self{
+                .alloc = Alloc.init_to_cached_alloc(init_alloc),
+            };
+            self.grow(cap, Alloc.init_to_passed_alloc(init_alloc));
             return self;
         }
-        pub fn init_empty() Self {
-            return Self{};
+        pub fn init_empty(cached_alloc: CachedAlloc) Self {
+            return Self{ .alloc = cached_alloc };
         }
         pub fn clear(self: *Self) void {
-            @memset(self.state_list[0..self.cap], CellState.EMPTY);
+            @memset(self.state_list.ptr_many_never_null()[0..self.cap], CellState.EMPTY);
             self.len = 0;
             self.dead = 0;
         }
-        pub fn uninit(self: *Self, alloc: Allocator) void {
+        pub fn uninit(self: *Self, passed_alloc: PassedAlloc) void {
             if (self.cap != 0) {
-                alloc.free(self.val_list[0..self.cap]);
-                alloc.free(self.keys_list[0..self.cap]);
-                alloc.free(self.state_list[0 .. self.cap + SIMD_SIZE]);
+                self.alloc.free_types(VAL, self.val_list, self.cap, passed_alloc);
+                self.alloc.free_types(KEY, self.keys_list, self.cap, passed_alloc);
+                self.alloc.free_types(CellState, self.state_list, self.cap + SIMD_SIZE, passed_alloc);
             }
             self.* = .{};
         }
@@ -290,22 +305,24 @@ pub fn SwissHashMap(
         }
 
         inline fn set_cells_empty(self: Self, start: u64, end_exclusive: u64) void {
-            @memset(self.state_list[start..end_exclusive], CellState.EMPTY);
+            @memset(self.state_list.slice_range_never_null(start, end_exclusive), CellState.EMPTY);
         }
 
         pub fn contains_hash_parts(self: Self, key: KEY, key_hash_parts: HashParts) bool {
+            const self_state_list = self.state_list.ptr_many_never_null();
+            const self_keys_list = self.keys_list.ptr_many_never_null();
             if (self.cap == 0) return false;
             if (comptime SIMD_SIZE > 1) {
                 var index: u64 = key_hash_parts.code & self.mask;
                 const key_state_vec: StateVector = @splat(key_hash_parts.state.raw());
                 while (true) {
-                    const stored_state_vec: StateVector = @as(*align(1) const StateVector, @ptrCast(&self.state_list[index])).*;
+                    const stored_state_vec: StateVector = @as(*align(1) const StateVector, @ptrCast(&self_state_list.man[index])).*;
                     const match_state_vec: BoolVector = stored_state_vec == key_state_vec;
                     var match_state_int: BoolVectorInt = @bitCast(match_state_vec);
                     while (match_state_int != 0) {
                         const lane: u64 = @ctz(match_state_int);
                         const pos: u64 = (index + lane) & self.mask;
-                        if (KEYS_EQUAL(key, self.keys_list[pos])) return true;
+                        if (KEYS_EQUAL(key, self_keys_list[pos])) return true;
                         match_state_int &= (match_state_int - 1);
                     }
                     const empty_state_vec: BoolVector = stored_state_vec == EMPTY_STATE_VECTOR;
@@ -316,9 +333,9 @@ pub fn SwissHashMap(
             } else {
                 var index: u64 = key_hash_parts.code & self.mask;
                 while (true) {
-                    const stored_state = self.state_list[index];
+                    const stored_state = self_state_list[index];
                     if (stored_state == key_hash_parts.state) {
-                        if (KEYS_EQUAL(key, self.keys_list[index])) return true;
+                        if (KEYS_EQUAL(key, self_keys_list[index])) return true;
                     }
                     if (stored_state.is_empty()) return false;
                     index = (index + 1) & self.mask;
@@ -332,6 +349,9 @@ pub fn SwissHashMap(
             return self.contains_hash(key, HASH(key));
         }
         fn get_internal(self: Self, key: KEY, key_hash_parts: HashParts, comptime MODE: GetMode, comptime OPT: OptMode) MODE.Type(OPT, VAL) {
+            const self_state_list = self.state_list.ptr_many_never_null();
+            const self_keys_list = self.keys_list.ptr_many_never_null();
+            const self_val_list = self.val_list.ptr_many_never_null();
             if (self.cap == 0) {
                 switch (comptime OPT) {
                     .MUST_EXIST => assert_unreachable(@src(), "hash map contains 0 items, nothing to get", .{}),
@@ -342,16 +362,16 @@ pub fn SwissHashMap(
                 var index: u64 = key_hash_parts.code & self.mask;
                 const key_state_vec: StateVector = @splat(key_hash_parts.state.raw());
                 while (true) {
-                    const stored_state_vec: StateVector = @as(*align(1) const StateVector, @ptrCast(&self.state_list[index])).*;
+                    const stored_state_vec: StateVector = @as(*align(1) const StateVector, @ptrCast(&self_state_list[index])).*;
                     const match_state_vec: BoolVector = stored_state_vec == key_state_vec;
                     var match_state_int: BoolVectorInt = @bitCast(match_state_vec);
                     while (match_state_int != 0) {
                         const lane: u64 = @ctz(match_state_int);
                         const pos: u64 = (index + lane) & self.mask;
-                        if (KEYS_EQUAL(key, self.keys_list[pos])) return switch (comptime MODE) {
-                            .VAL => self.val_list[pos],
-                            .PTR => &self.val_list[pos],
-                            .PTR_CONST => &self.val_list[pos],
+                        if (KEYS_EQUAL(key, self_keys_list[pos])) return switch (comptime MODE) {
+                            .VAL => self_val_list[pos],
+                            .PTR => &self_val_list[pos],
+                            .PTR_CONST => &self_val_list[pos],
                         };
                         match_state_int &= (match_state_int - 1);
                     }
@@ -373,12 +393,12 @@ pub fn SwissHashMap(
             } else {
                 var index: u64 = key_hash_parts.code & self.mask;
                 while (true) {
-                    const stored_state = self.state_list[index];
+                    const stored_state = self_state_list[index];
                     if (stored_state == key_hash_parts.state) {
-                        if (KEYS_EQUAL(key, self.keys_list[index])) return switch (comptime MODE) {
-                            .VAL => self.val_list[index],
-                            .PTR => &self.val_list[index],
-                            .PTR_CONST => &self.val_list[index],
+                        if (KEYS_EQUAL(key, self_keys_list[index])) return switch (comptime MODE) {
+                            .VAL => self_val_list[index],
+                            .PTR => &self_val_list[index],
+                            .PTR_CONST => &self_val_list[index],
                         };
                     }
                     if (stored_state.is_empty()) {
@@ -464,12 +484,13 @@ pub fn SwissHashMap(
         }
 
         fn set_state(self: Self, index: u64, state: CellState) void {
+            const self_state_list = self.state_list.ptr_many_never_null();
             if (comptime SIMD_SIZE > 1) {
                 const mirrored_index = ((index -% SIMD_SIZE) & self.mask) + SIMD_SIZE;
-                self.state_list[index] = state;
-                self.state_list[mirrored_index] = state;
+                self_state_list[index] = state;
+                self_state_list[mirrored_index] = state;
             } else {
-                self.state_list[index] = state;
+                self_state_list[index] = state;
             }
         }
 
@@ -484,7 +505,7 @@ pub fn SwissHashMap(
             return out + 1;
         }
 
-        fn grow_internal(self: *Self, min_slots: u64, alloc: Allocator) void {
+        fn grow_internal(self: *Self, min_slots: u64, passed_alloc: PassedAlloc) void {
             var new_cap: u64 = pow2_ceil(@max(SIMD_SIZE, self.cap << 1));
             while (MAX_LOAD.calc(new_cap) <= min_slots) {
                 new_cap <<= 1;
@@ -495,9 +516,9 @@ pub fn SwissHashMap(
             const old_states = self.state_list;
             const old_cap = self.cap;
             const old_state_cap = self.cap + SIMD_SIZE;
-            self.val_list = (alloc.alloc(VAL, new_cap) catch |e| assert_unreachable_err(@src(), e)).ptr;
-            self.keys_list = (alloc.alloc(KEY, new_cap) catch |e| assert_unreachable_err(@src(), e)).ptr;
-            self.state_list = (alloc.alloc(CellState, new_state_cap) catch |e| assert_unreachable_err(@src(), e)).ptr;
+            self.val_list = self.alloc.alloc_types(VAL, new_cap, passed_alloc).to_non_null();
+            self.keys_list = self.alloc.alloc_types(KEY, new_cap, passed_alloc).to_non_null();
+            self.state_list = self.alloc.alloc_types(CellState, new_state_cap, passed_alloc).to_non_null();
             self.cap = new_cap;
             self.mask = new_cap - 1;
             self.len = 0;
@@ -511,24 +532,27 @@ pub fn SwissHashMap(
                 }
             }
             if (old_cap != 0) {
-                alloc.free(old_vals[0..old_cap]);
-                alloc.free(old_keys[0..old_cap]);
-                alloc.free(old_states[0..old_state_cap]);
+                self.alloc.free_types(VAL, old_vals, @intCast(old_cap), passed_alloc);
+                self.alloc.free_types(KEY, old_keys, @intCast(old_cap), passed_alloc);
+                self.alloc.free_types(CellState, old_states, @intCast(old_state_cap), passed_alloc);
             }
         }
 
-        pub inline fn grow(self: *Self, min_capacity: u64, alloc: Allocator) void {
+        pub inline fn grow(self: *Self, min_capacity: u64, passed_alloc: PassedAlloc) void {
             if (self.cap < min_capacity) {
-                return self.grow_internal(min_capacity, alloc);
+                return self.grow_internal(min_capacity, passed_alloc);
             }
         }
 
         fn insert_remap(self: *Self, key: KEY, val: VAL) void {
+            const self_state_list = self.state_list.ptr_many_never_null();
+            const self_keys_list = self.keys_list.ptr_many_never_null();
+            const self_val_list = self.val_list.ptr_many_never_null();
             const key_hash_parts: HashParts = hash_parts(key);
             if (comptime SIMD_SIZE > 1) {
                 var index = key_hash_parts.code & self.mask;
                 while (true) {
-                    const stored_state_vec: StateVector = @as(*align(1) const StateVector, @ptrCast(&self.state_list[index])).*;
+                    const stored_state_vec: StateVector = @as(*align(1) const StateVector, @ptrCast(&self_state_list[index])).*;
 
                     const empty_state_vec: BoolVector = stored_state_vec == EMPTY_STATE_VECTOR;
                     const empty_state_int: BoolVectorInt = @bitCast(empty_state_vec);
@@ -538,8 +562,8 @@ pub fn SwissHashMap(
                         const true_index = (index + lane) & self.mask;
 
                         self.set_state(true_index, key_hash_parts.state);
-                        self.keys_list[true_index] = key;
-                        self.val_list[true_index] = val;
+                        self_keys_list[true_index] = key;
+                        self_val_list[true_index] = val;
                         self.len += 1;
                         return;
                     }
@@ -548,11 +572,11 @@ pub fn SwissHashMap(
             } else {
                 var index: u64 = key_hash_parts.code & self.mask;
                 while (true) {
-                    const stored_state = self.state_list[index];
+                    const stored_state = self_state_list[index];
                     if (stored_state.is_empty()) {
-                        self.keys_list[index] = key;
+                        self_keys_list[index] = key;
                         self.set_state(index, key_hash_parts.state);
-                        self.val_list[index] = val;
+                        self_val_list[index] = val;
                         self.len += 1;
                         return;
                     }
@@ -562,18 +586,20 @@ pub fn SwissHashMap(
         }
 
         pub fn insert_key_hash_parts_get_idx_assume_cap(self: *Self, key: KEY, key_hash_parts: HashParts) u64 {
+            const self_state_list = self.state_list.ptr_many_never_null();
+            const self_keys_list = self.keys_list.ptr_many_never_null();
             if (comptime SIMD_SIZE > 1) {
                 var index = key_hash_parts.code & self.mask;
                 var first_deleted: u64 = INVALID_IDX;
                 const key_state_vec: StateVector = @splat(key_hash_parts.state.raw());
                 while (true) {
-                    const stored_state_vec: StateVector = @as(*align(1) const StateVector, @ptrCast(&self.state_list[index])).*;
+                    const stored_state_vec: StateVector = @as(*align(1) const StateVector, @ptrCast(&self_state_list[index])).*;
                     const match_state_vec: BoolVector = stored_state_vec == key_state_vec;
                     var match_state_int: BoolVectorInt = @bitCast(match_state_vec);
                     while (match_state_int != 0) {
                         const lane: u64 = @ctz(match_state_int);
                         const true_index: u64 = (index + lane) & self.mask;
-                        if (KEYS_EQUAL(key, self.keys_list[true_index])) {
+                        if (KEYS_EQUAL(key, self_keys_list[true_index])) {
                             return true_index;
                         }
                         match_state_int &= (match_state_int - 1);
@@ -591,11 +617,11 @@ pub fn SwissHashMap(
                             target_index = (index + lane) & self.mask;
                         }
 
-                        if (self.state_list[target_index].is_deleted()) {
+                        if (self_state_list[target_index].is_deleted()) {
                             self.dead -= 1;
                         }
                         self.set_state(target_index, key_hash_parts.state);
-                        self.keys_list[target_index] = key;
+                        self_keys_list[target_index] = key;
                         self.len += 1;
                         return target_index;
                     }
@@ -610,8 +636,8 @@ pub fn SwissHashMap(
                 var index: u64 = key_hash_parts.code & self.mask;
                 var first_deleted: u64 = INVALID_IDX;
                 while (true) {
-                    const stored_state = self.state_list[index];
-                    if (stored_state == key_hash_parts.state and KEYS_EQUAL(self.keys_list[index], key)) {
+                    const stored_state = self_state_list[index];
+                    if (stored_state == key_hash_parts.state and KEYS_EQUAL(self_keys_list[index], key)) {
                         return index;
                     }
                     if (stored_state.is_deleted()) {
@@ -621,7 +647,7 @@ pub fn SwissHashMap(
                     }
                     if (stored_state.is_empty()) {
                         const target_index = if (first_deleted != INVALID_IDX) first_deleted else index;
-                        self.keys_list[target_index] = key;
+                        self_keys_list[target_index] = key;
                         self.set_state(target_index, key_hash_parts.state);
                         self.len += 1;
                         if (target_index == first_deleted) {
@@ -633,10 +659,10 @@ pub fn SwissHashMap(
                 }
             }
         }
-        pub fn insert_key_hash_parts_get_idx(self: *Self, key: KEY, key_hash_parts: HashParts, alloc: Allocator) u64 {
+        pub fn insert_key_hash_parts_get_idx(self: *Self, key: KEY, key_hash_parts: HashParts, passed_alloc: PassedAlloc) u64 {
             const len_plus_dead_plus_one = self.len + self.dead + 1;
             if (len_plus_dead_plus_one >= MAX_LOAD.calc(self.cap)) {
-                self.grow_internal(len_plus_dead_plus_one, alloc);
+                self.grow_internal(len_plus_dead_plus_one, passed_alloc);
             }
             return self.insert_key_hash_parts_get_idx_assume_cap(key, key_hash_parts);
         }
@@ -644,80 +670,83 @@ pub fn SwissHashMap(
             const key_hash_parts = hash_to_parts(key_hash);
             return self.insert_key_hash_parts_get_idx_assume_cap(key, key_hash_parts);
         }
-        pub inline fn insert_key_hash_get_idx(self: *Self, key: KEY, key_hash: u64, alloc: Allocator) u64 {
+        pub inline fn insert_key_hash_get_idx(self: *Self, key: KEY, key_hash: u64, passed_alloc: PassedAlloc) u64 {
             const key_hash_parts = hash_to_parts(key_hash);
-            return self.insert_key_hash_parts_get_idx(key, key_hash_parts, alloc);
+            return self.insert_key_hash_parts_get_idx(key, key_hash_parts, passed_alloc);
         }
         pub inline fn insert_key_get_idx_assume_cap(self: *Self, key: KEY) u64 {
             const key_hash_parts = hash_parts(key);
             return self.insert_key_hash_parts_get_idx_assume_cap(key, key_hash_parts);
         }
-        pub inline fn insert_key_get_idx(self: *Self, key: KEY, alloc: Allocator) u64 {
+        pub inline fn insert_key_get_idx(self: *Self, key: KEY, passed_alloc: PassedAlloc) u64 {
             const key_hash_parts = hash_parts(key);
-            return self.insert_key_hash_parts_get_idx(key, key_hash_parts, alloc);
+            return self.insert_key_hash_parts_get_idx(key, key_hash_parts, passed_alloc);
         }
         pub inline fn insert_key_hash_parts_get_ptr_assume_cap(self: *Self, key: KEY, key_hash_parts: HashParts) *VAL {
-            return &self.val_list[self.insert_key_hash_parts_get_idx_assume_cap(key, key_hash_parts)];
+            return &self.val_list.ptr_many_never_null()[self.insert_key_hash_parts_get_idx_assume_cap(key, key_hash_parts)];
         }
-        pub inline fn insert_key_hash_parts_get_ptr(self: *Self, key: KEY, key_hash_parts: HashParts, alloc: Allocator) *VAL {
-            return &self.val_list[self.insert_key_hash_parts_get_idx(key, key_hash_parts, alloc)];
+        pub inline fn insert_key_hash_parts_get_ptr(self: *Self, key: KEY, key_hash_parts: HashParts, passed_alloc: PassedAlloc) *VAL {
+            return &self.val_list.ptr_many_never_null()[self.insert_key_hash_parts_get_idx(key, key_hash_parts, passed_alloc)];
         }
         pub inline fn insert_key_hash_get_ptr_assume_cap(self: *Self, key: KEY, key_hash: u64) *VAL {
-            return &self.val_list[self.insert_key_hash_get_idx_assume_cap(key, key_hash)];
+            return &self.val_list.ptr_many_never_null()[self.insert_key_hash_get_idx_assume_cap(key, key_hash)];
         }
-        pub inline fn insert_key_hash_get_ptr(self: *Self, key: KEY, key_hash: u64, alloc: Allocator) *VAL {
-            return &self.val_list[self.insert_key_hash_get_idx(key, key_hash, alloc)];
+        pub inline fn insert_key_hash_get_ptr(self: *Self, key: KEY, key_hash: u64, passed_alloc: PassedAlloc) *VAL {
+            return &self.val_list.ptr_many_never_null()[self.insert_key_hash_get_idx(key, key_hash, passed_alloc)];
         }
         pub inline fn insert_key_get_ptr_assume_cap(self: *Self, key: KEY) *VAL {
-            return &self.val_list[self.insert_key_get_idx_assume_cap(key)];
+            return &self.val_list.ptr_many_never_null()[self.insert_key_get_idx_assume_cap(key)];
         }
-        pub inline fn insert_key_get_ptr(self: *Self, key: KEY, alloc: Allocator) *VAL {
-            return &self.val_list[self.insert_key_get_idx(key, alloc)];
+        pub inline fn insert_key_get_ptr(self: *Self, key: KEY, passed_alloc: PassedAlloc) *VAL {
+            return &self.val_list.ptr_many_never_null()[self.insert_key_get_idx(key, passed_alloc)];
         }
         pub inline fn insert_hash_parts_assume_cap(self: *Self, key: KEY, val: VAL, key_hash_parts: HashParts) void {
             const idx = self.insert_key_hash_parts_get_idx_assume_cap(key, key_hash_parts);
-            self.val_list[idx] = val;
+            self.val_list.set_at_index(@intCast(idx), val);
         }
-        pub inline fn insert_hash_parts(self: *Self, key: KEY, val: VAL, key_hash_parts: HashParts, alloc: Allocator) void {
-            const idx = self.insert_key_hash_parts_get_idx(key, key_hash_parts, alloc);
-            self.val_list[idx] = val;
+        pub inline fn insert_hash_parts(self: *Self, key: KEY, val: VAL, key_hash_parts: HashParts, passed_alloc: PassedAlloc) void {
+            const idx = self.insert_key_hash_parts_get_idx(key, key_hash_parts, passed_alloc);
+            self.val_list.set_at_index(@intCast(idx), val);
         }
         pub inline fn insert_hash_assume_cap(self: *Self, key: KEY, val: VAL, key_hash: u64) void {
             const idx = self.insert_key_hash_get_idx_assume_cap(key, key_hash);
-            self.val_list[idx] = val;
+            self.val_list.set_at_index(@intCast(idx), val);
         }
-        pub inline fn insert_hash(self: *Self, key: KEY, val: VAL, key_hash: u64, alloc: Allocator) void {
-            const idx = self.insert_key_hash_get_idx(key, key_hash, alloc);
-            self.val_list[idx] = val;
+        pub inline fn insert_hash(self: *Self, key: KEY, val: VAL, key_hash: u64, passed_alloc: PassedAlloc) void {
+            const idx = self.insert_key_hash_get_idx(key, key_hash, passed_alloc);
+            self.val_list.set_at_index(@intCast(idx), val);
         }
         pub inline fn insert_assume_cap(self: *Self, key: KEY, val: VAL) void {
             const idx = self.insert_key_get_idx_assume_cap(key);
-            self.val_list[idx] = val;
+            self.val_list.set_at_index(@intCast(idx), val);
         }
-        pub inline fn insert(self: *Self, key: KEY, val: VAL, alloc: Allocator) void {
-            const idx = self.insert_key_get_idx(key, alloc);
-            self.val_list[idx] = val;
+        pub inline fn insert(self: *Self, key: KEY, val: VAL, passed_alloc: PassedAlloc) void {
+            const idx = self.insert_key_get_idx(key, passed_alloc);
+            self.val_list.set_at_index(@intCast(idx), val);
         }
 
         pub fn remove_key_hash_parts(self: *Self, key: KEY, key_hash_parts: HashParts) VAL {
             if (self.cap == 0) {
                 assert_unreachable(@src(), "key `{}` did not exist in hash map", .{key});
             }
+            const self_state_list = self.state_list.ptr_many_never_null();
+            const self_keys_list = self.keys_list.ptr_many_never_null();
+            const self_val_list = self.val_list.ptr_many_never_null();
             if (comptime SIMD_SIZE > 1) {
                 var index: u64 = key_hash_parts.code & self.mask;
                 const key_state_vec: StateVector = @splat(key_hash_parts.state.raw());
                 while (true) {
-                    const stored_state_vec: StateVector = @as(*align(1) const StateVector, @ptrCast(&self.state_list[index])).*;
+                    const stored_state_vec: StateVector = @as(*align(1) const StateVector, @ptrCast(&self_state_list[index])).*;
                     const match_state_vec: BoolVector = stored_state_vec == key_state_vec;
                     var match_state_int: BoolVectorInt = @bitCast(match_state_vec);
                     while (match_state_int != 0) {
                         const lane: u64 = @ctz(match_state_int);
                         const pos: u64 = (index + lane) & self.mask;
-                        if (KEYS_EQUAL(key, self.keys_list[pos])) {
+                        if (KEYS_EQUAL(key, self_keys_list[pos])) {
                             self.set_state(pos, .DELETED);
                             self.len -= 1;
                             self.dead += 1;
-                            return self.val_list[pos];
+                            return self_val_list[pos];
                         }
                         match_state_int &= (match_state_int - 1);
                     }
@@ -732,15 +761,15 @@ pub fn SwissHashMap(
             } else {
                 var index: u64 = key_hash_parts.code & self.mask;
                 while (true) {
-                    const stored_state: CellState = self.state_list[index];
+                    const stored_state: CellState = self_state_list[index];
                     if (stored_state.is_empty()) {
                         assert_unreachable(@src(), "key `{}` did not exist in hash map", .{key});
                     }
-                    if (stored_state == key_hash_parts.state and KEYS_EQUAL(self.keys_list[index], key)) {
+                    if (stored_state == key_hash_parts.state and KEYS_EQUAL(self_keys_list[index], key)) {
                         self.set_state(index, CellState.DELETED);
                         self.len -= 1;
                         self.dead += 1;
-                        return self.val_list[index];
+                        return self_val_list[index];
                     }
                     index = (index + 1) & self.mask;
                 }
@@ -754,21 +783,24 @@ pub fn SwissHashMap(
         }
         pub fn remove_key_hash_parts_if_exists(self: *Self, key: KEY, key_hash_parts: HashParts) ?VAL {
             if (self.cap == 0) return null;
+            const self_state_list = self.state_list.ptr_many_never_null();
+            const self_keys_list = self.keys_list.ptr_many_never_null();
+            const self_val_list = self.val_list.ptr_many_never_null();
             if (comptime SIMD_SIZE > 1) {
                 var index: u64 = key_hash_parts.code & self.mask;
                 const key_state_vec: StateVector = @splat(key_hash_parts.state.raw());
                 while (true) {
-                    const stored_state_vec: StateVector = @as(*align(1) const StateVector, @ptrCast(&self.state_list[index])).*;
+                    const stored_state_vec: StateVector = @as(*align(1) const StateVector, @ptrCast(&self_state_list[index])).*;
                     const match_state_vec: BoolVector = stored_state_vec == key_state_vec;
                     var match_state_int: BoolVectorInt = @bitCast(match_state_vec);
                     while (match_state_int != 0) {
                         const lane: u64 = @ctz(match_state_int);
                         const pos: u64 = (index + lane) & self.mask;
-                        if (KEYS_EQUAL(key, self.keys_list[pos])) {
+                        if (KEYS_EQUAL(key, self_keys_list[pos])) {
                             self.set_state(pos, .DELETED);
                             self.len -= 1;
                             self.dead += 1;
-                            return self.val_list[pos];
+                            return self_val_list[pos];
                         }
                         match_state_int &= (match_state_int - 1);
                     }
@@ -781,13 +813,13 @@ pub fn SwissHashMap(
             } else {
                 var index: u64 = key_hash_parts.code & self.mask;
                 while (true) {
-                    const stored_state: CellState = self.state_list[index];
+                    const stored_state: CellState = self_state_list[index];
                     if (stored_state.is_empty()) return null;
-                    if (stored_state == key_hash_parts.state and KEYS_EQUAL(self.keys_list[index], key)) {
+                    if (stored_state == key_hash_parts.state and KEYS_EQUAL(self_keys_list[index], key)) {
                         self.set_state(index, CellState.DELETED);
                         self.len -= 1;
                         self.dead += 1;
-                        return self.val_list[index];
+                        return self_val_list[index];
                     }
                     index = (index + 1) & self.mask;
                 }
@@ -886,24 +918,28 @@ pub fn GlobalSwissHashMap(
     comptime HASH: fn (KEY) u64,
     comptime KEYS_EQUAL: fn (KEY, KEY) bool,
     comptime OVERRIDES: Overrides,
+    comptime ALLOC_SOURCE: AllocSource,
 ) type {
     return struct {
         const Self = @This();
-        const Map = SwissHashMap(KEY, VAL, HASH, KEYS_EQUAL, OVERRIDES);
+        const Map = SwissHashMap(KEY, VAL, HASH, KEYS_EQUAL, OVERRIDES, ALLOC_SOURCE);
 
         var map: Map = .{};
 
         pub const SIMD_SIZE: comptime_int = Map.SIMD_SIZE;
         pub const HashParts = Map.HashParts;
+        pub const PassedAlloc = Map.PassedAlloc;
+        pub const InitAlloc = Map.InitAlloc;
+        pub const CachedAlloc = Map.CachedAlloc;
 
-        pub inline fn init_capacity(cap: u64, alloc: Allocator) Self {
-            map = Map.init_capacity(cap, alloc);
+        pub inline fn init_capacity(cap: u64, init_alloc: InitAlloc) Self {
+            map = Map.init_capacity(cap, init_alloc);
         }
-        pub inline fn init_empty() Self {
-            map = Map.init_empty();
+        pub inline fn init_empty(cached_alloc: CachedAlloc) Self {
+            map = Map.init_empty(cached_alloc);
         }
-        pub inline fn uninit(alloc: Allocator) void {
-            map.uninit(alloc);
+        pub inline fn uninit(passed_alloc: PassedAlloc) void {
+            map.uninit(passed_alloc);
         }
         pub inline fn hash(key: KEY) u64 {
             return HASH(key);
@@ -982,62 +1018,62 @@ pub fn GlobalSwissHashMap(
             return map.get_ptr_const_if_exists(key);
         }
 
-        pub inline fn grow(min_capacity: u64, alloc: Allocator) void {
+        pub inline fn grow(min_capacity: u64, alloc: PassedAlloc) void {
             return map.grow(min_capacity, alloc);
         }
 
         pub inline fn insert_key_hash_parts_get_idx_assume_cap(key: KEY, key_hash_parts: HashParts) u64 {
             return map.insert_key_hash_parts_get_idx_assume_cap(key, key_hash_parts);
         }
-        pub inline fn insert_key_hash_parts_get_idx(key: KEY, key_hash_parts: HashParts, alloc: Allocator) u64 {
+        pub inline fn insert_key_hash_parts_get_idx(key: KEY, key_hash_parts: HashParts, alloc: PassedAlloc) u64 {
             return map.insert_key_hash_parts_get_idx(key, key_hash_parts, alloc);
         }
         pub inline fn insert_key_hash_get_idx_assume_cap(key: KEY, key_hash: u64) u64 {
             return map.insert_key_hash_get_idx_assume_cap(key, key_hash);
         }
-        pub inline fn insert_key_hash_get_idx(key: KEY, key_hash: u64, alloc: Allocator) u64 {
+        pub inline fn insert_key_hash_get_idx(key: KEY, key_hash: u64, alloc: PassedAlloc) u64 {
             return map.insert_key_hash_get_idx(key, key_hash, alloc);
         }
         pub inline fn insert_key_get_idx_assume_cap(key: KEY) u64 {
             return map.insert_key_get_idx_assume_cap(key);
         }
-        pub inline fn insert_key_get_idx(key: KEY, alloc: Allocator) u64 {
+        pub inline fn insert_key_get_idx(key: KEY, alloc: PassedAlloc) u64 {
             return map.insert_key_get_idx(key, alloc);
         }
         pub inline fn insert_key_hash_parts_get_ptr_assume_cap(key: KEY, key_hash_parts: HashParts) *VAL {
             return map.insert_key_hash_parts_get_ptr_assume_cap(key, key_hash_parts);
         }
-        pub inline fn insert_key_hash_parts_get_ptr(key: KEY, key_hash_parts: HashParts, alloc: Allocator) *VAL {
+        pub inline fn insert_key_hash_parts_get_ptr(key: KEY, key_hash_parts: HashParts, alloc: PassedAlloc) *VAL {
             return map.insert_key_hash_parts_get_ptr(key, key_hash_parts, alloc);
         }
         pub inline fn insert_key_hash_get_ptr_assume_cap(key: KEY, key_hash: u64) *VAL {
             return map.insert_key_hash_get_ptr_assume_cap(key, key_hash);
         }
-        pub inline fn insert_key_hash_get_ptr(key: KEY, key_hash: u64, alloc: Allocator) *VAL {
+        pub inline fn insert_key_hash_get_ptr(key: KEY, key_hash: u64, alloc: PassedAlloc) *VAL {
             return map.insert_key_hash_get_ptr(key, key_hash, alloc);
         }
         pub inline fn insert_key_get_ptr_assume_cap(key: KEY) *VAL {
             return map.insert_key_get_ptr_assume_cap(key);
         }
-        pub inline fn insert_key_get_ptr(key: KEY, alloc: Allocator) *VAL {
+        pub inline fn insert_key_get_ptr(key: KEY, alloc: PassedAlloc) *VAL {
             return map.insert_key_get_ptr(key, alloc);
         }
         pub inline fn insert_hash_parts_assume_cap(key: KEY, val: VAL, key_hash_parts: HashParts) void {
             return map.insert_hash_parts_assume_cap(key, val, key_hash_parts);
         }
-        pub inline fn insert_hash_parts(key: KEY, val: VAL, key_hash_parts: HashParts, alloc: Allocator) void {
+        pub inline fn insert_hash_parts(key: KEY, val: VAL, key_hash_parts: HashParts, alloc: PassedAlloc) void {
             return map.insert_hash_parts(key, val, key_hash_parts, alloc);
         }
         pub inline fn insert_hash_assume_cap(key: KEY, val: VAL, key_hash: u64) void {
             return map.insert_hash_assume_cap(key, val, key_hash);
         }
-        pub inline fn insert_hash(key: KEY, val: VAL, key_hash: u64, alloc: Allocator) void {
+        pub inline fn insert_hash(key: KEY, val: VAL, key_hash: u64, alloc: PassedAlloc) void {
             return map.insert_hash(key, val, key_hash, alloc);
         }
         pub inline fn insert_assume_cap(key: KEY, val: VAL) void {
             return map.insert_assume_cap(key, val);
         }
-        pub inline fn insert(key: KEY, val: VAL, alloc: Allocator) void {
+        pub inline fn insert(key: KEY, val: VAL, alloc: PassedAlloc) void {
             return map.insert(key, val, alloc);
         }
 
