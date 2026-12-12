@@ -279,7 +279,7 @@ pub const Path = union(enum) {
     pub fn open_as_file(self: Path, io: Io, options: OpenFileOptions) File.OpenError!File {
         switch (self) {
             .ABSOLUTE => |path| {
-                return Dir.openFileAbsolute(io, path, options);
+                return Dir.openFileAbsolute(io, path.path, options);
             },
             .RELATIVE_DIR => |info| {
                 return info.dir.openFile(io, info.sub_path, options);

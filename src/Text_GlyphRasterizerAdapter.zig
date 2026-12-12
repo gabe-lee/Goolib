@@ -194,7 +194,7 @@ pub const FontSource = union(FontSourceKind) {
         return h.final();
     }
     pub fn hash_to(self: FontSource, h: *std.hash.Wyhash) void {
-        switch (self.font) {
+        switch (self) {
             .BYTES => |b| {
                 h.update(&.{1});
                 h.update(as_bytes(&b.ptr));
@@ -219,23 +219,27 @@ pub const FontSource = union(FontSourceKind) {
         }
     }
     pub fn eql(a: FontSource, b: FontSource) bool {
-        if (@backingInt(a.font) != @backingInt(b.font)) return false;
-        switch (a.font) {
+        if (@backingInt(a) != @backingInt(b)) return false;
+        switch (a) {
             .BYTES => |a_bytes| {
-                if (a_bytes.ptr != b.font.BYTES.ptr or a_bytes.len != b.font.BYTES.len) return false;
+                const b_bytes = b.BYTES;
+                if (a_bytes.ptr != b_bytes.ptr or a_bytes.len != b_bytes.len) return false;
             },
             .PATH => |a_path| {
-                if (@backingInt(a_path) != @backingInt(b.font.PATH)) return false;
+                if (@backingInt(a_path) != @backingInt(b.PATH)) return false;
                 switch (a_path) {
                     .ABSOLUTE => |a_abs_path| {
-                        if (a_abs_path.path.ptr != b.font.PATH.ABSOLUTE.path.ptr or a_abs_path.path.len != b.font.PATH.ABSOLUTE.path.len) return false;
+                        const b_abs_path = b.PATH.ABSOLUTE;
+                        if (a_abs_path.path.ptr != b_abs_path.path.ptr or a_abs_path.path.len != b_abs_path.path.len) return false;
                     },
                     .RELATIVE_DIR => |a_rel_path| {
-                        if (a_rel_path.sub_path.ptr != b.font.PATH.RELATIVE_DIR.sub_path.ptr or a_rel_path.sub_path.len != b.font.PATH.RELATIVE_DIR.sub_path.len or a_rel_path.dir.handle != b.font.PATH.RELATIVE_DIR.dir.handle) return false;
+                        const b_rel_path = b.PATH.RELATIVE_DIR;
+                        if (a_rel_path.sub_path.ptr != b_rel_path.sub_path.ptr or a_rel_path.sub_path.len != b_rel_path.sub_path.len or a_rel_path.dir.handle != b_rel_path.dir.handle) return false;
                     },
                 }
             },
         }
+        return true;
     }
 };
 

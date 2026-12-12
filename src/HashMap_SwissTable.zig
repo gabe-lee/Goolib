@@ -685,22 +685,28 @@ pub fn SwissHashMap(
             return self.insert_key_hash_parts_get_idx(key, key_hash_parts, passed_alloc);
         }
         pub inline fn insert_key_hash_parts_get_ptr_assume_cap(self: *Self, key: KEY, key_hash_parts: HashParts) *VAL {
-            return &self.val_list.ptr_many_never_null()[self.insert_key_hash_parts_get_idx_assume_cap(key, key_hash_parts)];
+            const idx = self.insert_key_hash_parts_get_idx_assume_cap(key, key_hash_parts);
+            return &self.val_list.ptr_many_never_null()[idx];
         }
         pub inline fn insert_key_hash_parts_get_ptr(self: *Self, key: KEY, key_hash_parts: HashParts, passed_alloc: PassedAlloc) *VAL {
-            return &self.val_list.ptr_many_never_null()[self.insert_key_hash_parts_get_idx(key, key_hash_parts, passed_alloc)];
+            const idx = self.insert_key_hash_parts_get_idx(key, key_hash_parts, passed_alloc);
+            return &self.val_list.ptr_many_never_null()[idx];
         }
         pub inline fn insert_key_hash_get_ptr_assume_cap(self: *Self, key: KEY, key_hash: u64) *VAL {
-            return &self.val_list.ptr_many_never_null()[self.insert_key_hash_get_idx_assume_cap(key, key_hash)];
+            const idx = self.insert_key_hash_get_idx_assume_cap(key, key_hash);
+            return &self.val_list.ptr_many_never_null()[idx];
         }
         pub inline fn insert_key_hash_get_ptr(self: *Self, key: KEY, key_hash: u64, passed_alloc: PassedAlloc) *VAL {
-            return &self.val_list.ptr_many_never_null()[self.insert_key_hash_get_idx(key, key_hash, passed_alloc)];
+            const idx = self.insert_key_hash_get_idx(key, key_hash, passed_alloc);
+            return &self.val_list.ptr_many_never_null()[idx];
         }
         pub inline fn insert_key_get_ptr_assume_cap(self: *Self, key: KEY) *VAL {
-            return &self.val_list.ptr_many_never_null()[self.insert_key_get_idx_assume_cap(key)];
+            const idx = self.insert_key_get_idx_assume_cap(key);
+            return &self.val_list.ptr_many_never_null()[idx];
         }
         pub inline fn insert_key_get_ptr(self: *Self, key: KEY, passed_alloc: PassedAlloc) *VAL {
-            return &self.val_list.ptr_many_never_null()[self.insert_key_get_idx(key, passed_alloc)];
+            const idx = self.insert_key_get_idx(key, passed_alloc);
+            return &self.val_list.ptr_many_never_null()[idx];
         }
         pub inline fn insert_hash_parts_assume_cap(self: *Self, key: KEY, val: VAL, key_hash_parts: HashParts) void {
             const idx = self.insert_key_hash_parts_get_idx_assume_cap(key, key_hash_parts);
@@ -893,6 +899,34 @@ pub fn SwissHashMap(
                 }
                 return null;
             }
+            pub fn next_key_val_ptr(self: *Iterator) ?KeyValPtr {
+                while (self.curr < self.map.cap) {
+                    const state = self.map.state_list.get_at_index(@intCast(self.curr));
+
+                    if (state.is_filled()) {
+                        const val: *VAL = &self.map.val_list.increment(@intCast(self.curr)).ptr_many_never_null()[0];
+                        const key = self.map.keys_list.get_at_index(@intCast(self.curr));
+                        self.curr += 1;
+                        return KeyValPtr{ .key = key, .val = val };
+                    }
+                    self.curr += 1;
+                }
+                return null;
+            }
+            pub fn next_key_val_ptr_const(self: *Iterator) ?KeyValPtrConst {
+                while (self.curr < self.map.cap) {
+                    const state = self.map.state_list.get_at_index(@intCast(self.curr));
+
+                    if (state.is_filled()) {
+                        const val: *const VAL = &self.map.val_list.increment(@intCast(self.curr)).ptr_many_never_null()[0];
+                        const key = self.map.keys_list.get_at_index(@intCast(self.curr));
+                        self.curr += 1;
+                        return KeyValPtrConst{ .key = key, .val = val };
+                    }
+                    self.curr += 1;
+                }
+                return null;
+            }
             pub fn next_key(self: *Iterator) ?KEY {
                 while (self.curr < self.map.cap) {
                     const state = self.map.state_list.get_at_index(@intCast(self.curr));
@@ -910,6 +944,14 @@ pub fn SwissHashMap(
         pub const KeyVal = struct {
             key: KEY,
             val: VAL,
+        };
+        pub const KeyValPtr = struct {
+            key: KEY,
+            val: *VAL,
+        };
+        pub const KeyValPtrConst = struct {
+            key: KEY,
+            val: *const VAL,
         };
     };
 }
@@ -1154,6 +1196,34 @@ pub fn GlobalSwissHashMap(
                 }
                 return null;
             }
+            pub fn next_key_val_ptr(self: *Iterator) ?KeyValPtr {
+                while (self.curr < map.cap) {
+                    const state = map.state_list.get_at_index(@intCast(self.curr));
+
+                    if (state.is_filled()) {
+                        const val: *VAL = &map.val_list.increment(@intCast(self.curr)).ptr_many_never_null()[0];
+                        const key = map.keys_list.get_at_index(@intCast(self.curr));
+                        self.curr += 1;
+                        return KeyValPtr{ .key = key, .val = val };
+                    }
+                    self.curr += 1;
+                }
+                return null;
+            }
+            pub fn next_key_val_ptr_const(self: *Iterator) ?KeyValPtrConst {
+                while (self.curr < map.cap) {
+                    const state = map.state_list.get_at_index(@intCast(self.curr));
+
+                    if (state.is_filled()) {
+                        const val: *const VAL = &map.val_list.increment(@intCast(self.curr)).ptr_many_never_null()[0];
+                        const key = map.keys_list.get_at_index(@intCast(self.curr));
+                        self.curr += 1;
+                        return KeyValPtr{ .key = key, .val = val };
+                    }
+                    self.curr += 1;
+                }
+                return null;
+            }
             pub fn next_key(self: *Iterator) ?KEY {
                 while (self.curr < map.cap) {
                     const state = map.state_list.get_at_index(@intCast(self.curr));
@@ -1169,5 +1239,7 @@ pub fn GlobalSwissHashMap(
             }
         };
         pub const KeyVal = Map.KeyVal;
+        pub const KeyValPtr = Map.KeyValPtr;
+        pub const KeyValPtrConst = Map.KeyValPtrConst;
     };
 }

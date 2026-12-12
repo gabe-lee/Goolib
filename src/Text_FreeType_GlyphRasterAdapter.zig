@@ -24,6 +24,12 @@
 const std = @import("std");
 const build = @import("builtin");
 
+comptime {
+    if (build.is_test) {
+        _ = @import("./Text_FreeType_GlyphRasterAdapter_Tests.zig");
+    }
+}
+
 /// std imports
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -65,6 +71,8 @@ const HashMapModule = Root.HashMap.SwissTableHashMapModule;
 const AdapterModule = Root.Text.GlyphRasterAdapter;
 const AdapterHintFlags = AdapterModule.GlyphHinting.Flag;
 const RenderFlags = AdapterModule.RenderMode.Flag;
+const RenderMode = AdapterModule.RenderMode;
+const RasterDest = AdapterModule.RasterDest;
 const GlyphRasterCheckSizeOptions = AdapterModule.GlyphRasterCheckSizeOptions;
 const GlyphRasterSizeResult = AdapterModule.GlyphRasterSizeResult;
 const GlyphRasterOptions = AdapterModule.GlyphRasterOptions;
@@ -83,7 +91,7 @@ const FontSourceWithIndex = struct {
     pub fn hash(self: FontSourceWithIndex) u64 {
         var h = std.hash.Wyhash.init(0);
         h.update(std.mem.asBytes(&self.index));
-        self.source.hash_to(h);
+        self.source.hash_to(&h);
         return h.final();
     }
 
@@ -105,6 +113,9 @@ pub const AdapterDef = struct {
     HASH_MAP_OVERRIDES: HashMapModule.Overrides = .{},
     /// `true` uses `glyph -> outline -> get_bounding_box` instead of the slightly faster `glyph -> outline -> get_control_point_bounding_box`
     TIGHTER_BOUNDING_BOXES: bool = true,
+    /// `true` adds an additional linear check through the font cache for existing font faces that share the same backing data,
+    /// `false` disallows and `font_index` that isn't 0
+    ENABLE_FONT_FILES_WITH_MULTIPLE_FACES: bool = false,
 };
 
 pub fn Adapter(comptime DEF: AdapterDef) type {
@@ -121,6 +132,7 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
         const DOES_EVICT = DEF.EVICTION_POLICY != .NO_EVICTION;
         const TICK_EVICTION = DEF.EVICTION_POLICY == .TICK_BASED_EVICTION;
         const TIGHT_BOXES = DEF.TIGHTER_BOUNDING_BOXES;
+        const ALLOW_MULTI_FACE = DEF.ENABLE_FONT_FILES_WITH_MULTIPLE_FACES;
 
         lib: *FT.Library,
         font_cache: FaceMap = .{},
@@ -166,13 +178,12 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
             }
         };
 
-        pub const FaceMap = HashMap(FontSourceWithIndex, FontFaceWithTicks, FontSourceWithIndex.hash, FontSourceWithIndex.eql, .{}, CHILD_SOURCE);
+        pub const FaceMap = HashMap(FontSourceWithIndex, FontFaceWithTicks, FontSourceWithIndex.hash, FontSourceWithIndex.eql, DEF.HASH_MAP_OVERRIDES, CHILD_SOURCE);
 
-        pub fn init_empty(lib: *FT.Library, init_alloc: InitAlloc, io: Io, eviction: EvictionPolicy) Self {
+        pub fn init_empty(lib: *FT.Library, init_alloc: InitAlloc, io: Io) Self {
             return Self{
                 .lib = lib,
                 .alloc = Alloc.new_from_init_alloc(init_alloc),
-                .eviction_settings = eviction,
                 .io = io,
             };
         }
@@ -193,16 +204,29 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
                         try self.lib.new_memory_face(data, @intCast(font_key.index), &face);
                     },
                     .PATH => |path| {
-                        // Look for an existing allocation matching the source path so we dont double-allocate Font files with multiple faces (.TTC)
-                        // This also prevents double-allocating for invalid font indexes
-                        // The number of simultaneous fonts in use is usually not large enough to make this linear search too expensive
-                        const iter = self.font_cache.iterator();
-                        while (iter.next_key_val()) |existing| {
-                            if (font_key.source.eql(existing.key.source) and existing.val.allocated_bytes.not_null()) {
-                                try self.lib.new_memory_face(existing.val.allocated_bytes.slice_never_null(existing.val.allocated_bytes_len), @intCast(font_key.index), &face);
+                        if (comptime ALLOW_MULTI_FACE) {
+                            // Look for an existing allocation matching the source path so we dont double-allocate Font files with multiple faces (.TTC)
+                            // This also prevents double-allocating for invalid font indexes
+                            // The number of simultaneous fonts in use is usually not large enough to make this linear search too expensive
+                            var existing_ptr: ?*FontFaceWithTicks = null;
+                            var iter = self.font_cache.iterator();
+                            while (iter.next_key_val()) |existing| {
+                                if (font_key.source.eql(existing.key.source) and existing.val.allocated_bytes.not_null()) {
+                                    existing_ptr = self.font_cache.get_ptr_if_exists_key_hash_parts(existing.key, FaceMap.hash_parts(existing.key));
+                                    break;
+                                }
+                            }
+                            if (existing_ptr) |owner| {
+                                if (comptime TICK_EVICTION) {
+                                    owner.last_used_ticks = ticks;
+                                }
+                                try self.lib.new_memory_face(owner.allocated_bytes.slice_never_null(owner.allocated_bytes_len), @intCast(font_key.index), &face);
                                 break :get_face_and_bytes;
                             }
+                        } else {
+                            assert_with_reason(font_key.index == 0, @src(), "all `font_index` must be 0 when multiple font faces per file is not enabled, got {}", .{font_key});
                         }
+
                         // Load a new file and allocate its bytes in memory
                         const file = try path.open_as_file(self.io, .{});
                         defer file.close(self.io);
@@ -211,6 +235,7 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
                         new_allocated_bytes = self.alloc.alloc_bytes(file_size, {});
                         if (new_allocated_bytes.is_null()) return error.OutOfMemory;
                         new_allocated_bytes_len = file_size;
+                        errdefer self.alloc.free_bytes(new_allocated_bytes.to_non_null(), new_allocated_bytes_len, {});
                         const new_data = new_allocated_bytes.slice_never_null(file_size);
                         const n = try file.readPositionalAll(self.io, new_data, 0);
                         try self.lib.new_memory_face(new_data[0..n], @intCast(font_key.index), &face);
@@ -221,10 +246,10 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
                     .face = face.?,
                     .allocated_bytes = new_allocated_bytes,
                     .allocated_bytes_len = new_allocated_bytes_len,
-                    .last_used_ticks = ticks,
+                    .last_used_ticks = if (comptime TICK_EVICTION) ticks else {},
                 };
                 self.font_cache.insert_hash_parts(font_key, new_face, hash_parts, self.alloc.pass({}));
-                return new_face.face;
+                return face.?;
             }
         }
 
@@ -265,49 +290,50 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
                 load_flags = load_flags.set_enum(.NO_BITMAP);
                 load_flags = load_flags.set_enum(.NO_HINTING);
             }
-            const special = FaceSpecialData{
-                .hints = options.hinting.raw,
-                .render = options.render_mode.raw,
-            };
-            face.generic.data = special.to_generic();
             return load_flags;
         }
 
         fn get_pixel_box(face: *FT.Face, options: GlyphRasterCheckSizeOptions) anyerror!IRect {
-            var pixel_box: IRect = .ZERO;
-            const spread = if (options.render_mode.has_any_bits_in_enum(.SDF_MASK_1_CH_ENUM)) @as(i32, @intCast(options.sdf_spread_distance)) else 0;
+            var pixel_box: IRect = .{ .pos = .{}, .size = .{} };
+            const spread = if (options.render_mode.has_any_bits_in_enum(.SDF_MASK_1_CH_ENUM)) @as(i32, @intCast(options.sdf_spread_distance_max)) else 0;
             if (face.glyph.?.format == .BITMAP) {
                 pixel_box.pos.x = @as(i32, @intCast(face.glyph.?.bitmap_left)) - spread;
-                pixel_box.pos.y = @as(i32, @intCast(face.glyph.?.bitmap_top)) - spread;
+                pixel_box.pos.y = @as(i32, @intCast(face.glyph.?.bitmap_top)) - @as(i32, @intCast(face.glyph.?.bitmap.rows)) - spread;
                 pixel_box.size.x = @as(i32, @intCast(face.glyph.?.bitmap.width)) + (2 * spread);
                 pixel_box.size.y = @as(i32, @intCast(face.glyph.?.bitmap.rows)) + (2 * spread);
             } else {
-                const box: FT.BBox = undefined;
+                var box: FT.BBox = undefined;
                 if (comptime TIGHT_BOXES) {
                     try face.glyph.?.outline.get_exact_bounding_box(&box);
                 } else {
-                    try face.glyph.?.outline.get_control_bounding_box(&box);
+                    face.glyph.?.outline.get_control_bounding_box(&box);
                 }
-                const x_min = box.xMin & ~@as(FT.IntPos, 63);
-                const y_min = box.yMin & ~@as(FT.IntPos, 63);
-                const x_max = (box.xMax + 63) & ~@as(FT.IntPos, 63);
-                const y_max = (box.yMax + 63) & ~@as(FT.IntPos, 63);
+                const sub_pixel = options.sub_pixel_offset.get_fixed_26_6();
+                const sub_x: FT.IntPos = @intCast(sub_pixel.x);
+                const sub_y: FT.IntPos = @intCast(sub_pixel.y);
 
-                const px_x: i32 = @as(i32, @intCast(x_min >> 6)) - spread;
-                const px_y: i32 = @as(i32, @intCast(y_min >> 6)) - spread;
+                const x_min = (box.x_min + sub_x) & ~@as(FT.IntPos, 63);
+                const y_min = (box.y_min + sub_y) & ~@as(FT.IntPos, 63);
+                const x_max = ((box.x_max + sub_x) + 63) & ~@as(FT.IntPos, 63);
+                const y_max = ((box.y_max + sub_y) + 63) & ~@as(FT.IntPos, 63);
 
-                const px_width: i32 = (@as(i32, @intCast(x_max - x_min)) >> 6) + (2 * spread);
-                const px_height: i32 = (@as(i32, @intCast(y_max - y_min)) >> 6) + (2 * spread);
-                pixel_box.pos.x = px_x;
-                pixel_box.pos.y = px_y;
-                pixel_box.size.x = px_width;
-                pixel_box.size.y = px_height;
+                const px_x: i32 = @intCast((x_min >> 6) - spread);
+                const px_y: i32 = @intCast((y_min >> 6) - spread);
+                const px_width: i32 = @intCast(((x_max - x_min) >> 6) + @as(FT.IntPos, 2 * spread));
+                const px_height: i32 = @intCast(((y_max - y_min) >> 6) + @as(FT.IntPos, 2 * spread));
+                pixel_box.pos = .new(px_x, px_y);
+                pixel_box.size = .new(px_width, px_height);
+
+                // Move the outline so that the glyph's pixel-aligned bounding box starts at (spread, spread).
+                // The fractional part of the sub-pixel offset is preserved so that it still affects rasterization.
+                const translate_x = sub_x - x_min + (@as(FT.IntPos, spread) << 6);
+                const translate_y = sub_y - y_min + (@as(FT.IntPos, spread) << 6);
+                face.glyph.?.outline.translate(translate_x, translate_y);
             }
-            const special = FaceSpecialData{};
+            var special = FaceSpecialData{};
             special.px_translated_x = @intCast(@max(math.minInt(i16), @min(math.maxInt(i16), pixel_box.pos.x)));
             special.px_translated_y = @intCast(@max(math.minInt(i16), @min(math.maxInt(i16), pixel_box.pos.y)));
             face.generic.data = special.to_generic();
-            face.glyph.?.outline.translate(-(@as(FT.IntPos, @intCast(pixel_box.pos.x)) << 6), -(@as(FT.IntPos, @intCast(pixel_box.pos.y)) << 6));
             return pixel_box;
         }
 
@@ -322,9 +348,136 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
             if (options.glyph >= face.num_glyphs) return GlyphRasterSizeResult.missing_glyph();
             const load_flags = try set_face_settings(face, options);
             try face.load_glyph(@intCast(options.glyph), load_flags);
-            const pixel_box = try get_pixel_box(face);
-            if (pixel_box.size == .ZERO) return GlyphRasterSizeResult.glyph_is_non_rendered();
+            const pixel_box = try get_pixel_box(face, options);
+            if (pixel_box.size.x == 0 or pixel_box.size.y == 0) return GlyphRasterSizeResult.glyph_is_non_rendered();
             return GlyphRasterSizeResult.glyph_bounding_rect(pixel_box);
+        }
+
+        fn copy_scratch_to_dest(dest: RasterDest, data: []const u8, src_stride: usize) void {
+            const width: usize = dest.pixel_width;
+            const stride: usize = dest.row_stride_in_bytes();
+            var dst_row: [*]u8 = dest.first_byte_of_first_pixel;
+            var y: usize = 0;
+            while (y < dest.pixel_height) : (y += 1) {
+                const src_row = data[y * src_stride ..][0..width];
+                if (dest.bytes_per_pixel == 1) {
+                    @memcpy(dst_row[0..width], src_row);
+                } else {
+                    var x: usize = 0;
+                    var dst_px: [*]u8 = dst_row;
+                    while (x < width) : (x += 1) {
+                        dst_px[0] = src_row[x];
+                        dst_px += dest.bytes_per_pixel;
+                    }
+                }
+                if (dest.y_direction_of_dest == .Y_INCREASES_UPWARD) {
+                    dst_row -= stride;
+                } else {
+                    dst_row += stride;
+                }
+            }
+        }
+
+        fn render_grey_to_dest(self: *Self, face: *FT.Face, dest: RasterDest, comptime MONO: bool) anyerror!void {
+            const width: usize = dest.pixel_width;
+            const height: usize = dest.pixel_height;
+            if (width == 0 or height == 0) return;
+            const scratch_len = width * height;
+            const scratch = self.alloc.alloc_bytes(scratch_len, {});
+            if (scratch.is_null()) return error.OutOfMemory;
+            defer self.alloc.free_bytes(scratch.to_non_null(), scratch_len, {});
+            const data = scratch.slice_never_null(scratch_len);
+            @memset(data, 0);
+            const target = FT.Bitmap{
+                .buffer = data.ptr,
+                .num_grays = if (comptime MONO) 2 else 256,
+                .palette = null,
+                .palette_mode = .NONE,
+                .pitch = @intCast(width),
+                .pixel_mode = .GRAY,
+                .rows = @intCast(height),
+                .width = @intCast(width),
+            };
+            try self.lib.outline_get_bitmap(&face.glyph.?.outline, &target);
+            copy_scratch_to_dest(dest, data, width);
+        }
+
+        fn render_mono_to_dest(self: *Self, face: *FT.Face, dest: RasterDest) anyerror!void {
+            const width: usize = dest.pixel_width;
+            const height: usize = dest.pixel_height;
+            if (width == 0 or height == 0) return;
+            const src_stride = (width + 7) / 8;
+            const scratch_len = src_stride * height;
+            const scratch = self.alloc.alloc_bytes(scratch_len, {});
+            if (scratch.is_null()) return error.OutOfMemory;
+            defer self.alloc.free_bytes(scratch.to_non_null(), scratch_len, {});
+            const data = scratch.slice_never_null(scratch_len);
+            @memset(data, 0);
+            const target = FT.Bitmap{
+                .buffer = data.ptr,
+                .num_grays = 1,
+                .palette = null,
+                .palette_mode = .NONE,
+                .pitch = @intCast(src_stride),
+                .pixel_mode = .MONO,
+                .rows = @intCast(height),
+                .width = @intCast(width),
+            };
+            try self.lib.outline_get_bitmap(&face.glyph.?.outline, &target);
+
+            const stride: usize = dest.row_stride_in_bytes();
+            var dst_row: [*]u8 = dest.first_byte_of_first_pixel;
+            var y: usize = 0;
+            while (y < height) : (y += 1) {
+                var x: usize = 0;
+                var dst_px: [*]u8 = dst_row;
+                while (x < width) : (x += 1) {
+                    const byte = data[(y * src_stride) + (x >> 3)];
+                    const bit: u8 = (byte >> @intCast(7 - (x & 7))) & 1;
+                    dst_px[0] = if (bit != 0) 255 else 0;
+                    dst_px += dest.bytes_per_pixel;
+                }
+                if (dest.y_direction_of_dest == .Y_INCREASES_UPWARD) {
+                    dst_row -= stride;
+                } else {
+                    dst_row += stride;
+                }
+            }
+        }
+
+        fn copy_bitmap_to_dest(dest: RasterDest, bmp: FT.Bitmap) void {
+            const src_ptr: [*]const u8 = bmp.buffer.?;
+            const src_stride: usize = @intCast(@abs(bmp.pitch));
+            const copy_w: usize = @min(@as(usize, @intCast(bmp.width)), dest.pixel_width);
+            const copy_h: usize = @min(@as(usize, @intCast(bmp.rows)), dest.pixel_height);
+            const stride: usize = dest.row_stride_in_bytes();
+            var src_row: [*]const u8 = src_ptr;
+            var dst_row: [*]u8 = dest.first_byte_of_first_pixel;
+            var y: usize = 0;
+            while (y < copy_h) : (y += 1) {
+                if (dest.bytes_per_pixel == 1) {
+                    @memcpy(dst_row[0..copy_w], src_row[0..copy_w]);
+                } else {
+                    var x: usize = 0;
+                    var dst_px: [*]u8 = dst_row;
+                    var src_px: [*]const u8 = src_row;
+                    while (x < copy_w) : (x += 1) {
+                        dst_px[0] = src_px[0];
+                        dst_px += dest.bytes_per_pixel;
+                        src_px += 1;
+                    }
+                }
+                if (bmp.pitch >= 0) {
+                    src_row += src_stride;
+                } else {
+                    src_row -= src_stride;
+                }
+                if (dest.y_direction_of_dest == .Y_INCREASES_UPWARD) {
+                    dst_row -= stride;
+                } else {
+                    dst_row += stride;
+                }
+            }
         }
 
         /// Rasterize the glyph to the destination bytes, returning any error that occured.
@@ -334,40 +487,31 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
                 .index = options.font_index,
             };
             const face: *FT.Face = try self.get_face(font_key, options.current_ticks);
+            if (options.glyph >= face.num_glyphs) return error.GLYPH_RASTERIZER_MISSING_GLYPH;
+
             const special = FaceSpecialData.from_generic(face.generic.data);
-            var dest = options.raster_dest.change_corner(.BOT_LEFT);
-            const i_stride = dest.signed_row_stride_in_bytes();
-            const render_flags = options.render_mode;
-            const bytes_left_in_pixel = dest.bytes_per_pixel;
+            var dest = options.raster_dest.change_corner(.TOP_LEFT);
+            var bytes_left_in_pixel = dest.bytes_per_pixel;
+            var render_flags = options.render_mode;
+            if (render_flags.raw == 0) {
+                render_flags = RenderMode.from_enum(.GREY_8_BIT);
+            }
+
             if (render_flags.has_enum(.GREY_1_BIT)) {
                 if (bytes_left_in_pixel < 1) return error.GLYPH_RASTERIZER_TARGET_RAN_OUT_OF_BYTES_IN_PIXEL;
-                const target = FT.Bitmap{
-                    .buffer = dest.first_byte_of_first_pixel,
-                    .num_grays = 1,
-                    .palette = null,
-                    .palette_mode = .NONE,
-                    .pitch = @intCast(i_stride),
-                    .pixel_mode = .MONO,
-                    .rows = @intCast(dest.pixel_height),
-                    .width = @intCast(dest.pixel_width),
-                };
-                try self.lib.outline_get_bitmap(&face.glyph.?.outline, &target);
+                try self.render_mono_to_dest(face, dest);
                 bytes_left_in_pixel -= 1;
                 dest.first_byte_of_first_pixel += 1;
             }
-            if (render_flags.has_enum(.GREY_8_BIT) or render_flags.has_enum(.GREY_8_BIT_NO_AA)) {
+            if (render_flags.has_enum(.GREY_8_BIT)) {
                 if (bytes_left_in_pixel < 1) return error.GLYPH_RASTERIZER_TARGET_RAN_OUT_OF_BYTES_IN_PIXEL;
-                const target = FT.Bitmap{
-                    .buffer = dest.first_byte_of_first_pixel,
-                    .num_grays = 256,
-                    .palette = null,
-                    .palette_mode = .NONE,
-                    .pitch = @intCast(i_stride),
-                    .pixel_mode = .GRAY,
-                    .rows = @intCast(dest.pixel_height),
-                    .width = @intCast(dest.pixel_width),
-                };git
-                try self.lib.outline_get_bitmap(&face.glyph.?.outline, &target);
+                try self.render_grey_to_dest(face, dest, false);
+                bytes_left_in_pixel -= 1;
+                dest.first_byte_of_first_pixel += 1;
+            }
+            if (render_flags.has_enum(.GREY_8_BIT_NO_AA)) {
+                if (bytes_left_in_pixel < 1) return error.GLYPH_RASTERIZER_TARGET_RAN_OUT_OF_BYTES_IN_PIXEL;
+                try self.render_grey_to_dest(face, dest, true);
                 bytes_left_in_pixel -= 1;
                 dest.first_byte_of_first_pixel += 1;
             }
@@ -375,63 +519,23 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
                 if (bytes_left_in_pixel < 1) return error.GLYPH_RASTERIZER_TARGET_RAN_OUT_OF_BYTES_IN_PIXEL;
                 if (special.px_translated_x != 0 or special.px_translated_y != 0) {
                     if (special.px_translated_x == math.minInt(i16) or special.px_translated_x == math.maxInt(i16) or special.px_translated_y == math.minInt(i16) or special.px_translated_y == math.maxInt(i16)) {
-                        // we cannot simply un-translate because it might have been clamped, we have to reload the entire glyph.
-                        const load_flags = try set_face_settings(face, options.to_size_opts());
-                        try face.load_glyph(options.glyph, load_flags);
+                        // We cannot simply un-translate because it might have been clamped, so reload the entire glyph.
+                        const reload_flags = try set_face_settings(face, options.to_size_opts());
+                        try face.load_glyph(options.glyph, reload_flags);
                     } else {
+                        // Calling `get_pixel_box` moved the outline so its pixel box starts at (spread, spread).
+                        // FreeType's SDF renderer generates its own bitmap around the outline, so move it back.
                         face.glyph.?.outline.translate((@as(FT.IntPos, @intCast(special.px_translated_x)) << 6), (@as(FT.IntPos, @intCast(special.px_translated_y)) << 6));
                     }
                 }
-                const spread: FT.Int = @intCast(options.sdf_spread_distance);
-                const fliy_y: FT.IntBool = .FALSE;
+                const spread: FT.Int = @intCast(options.sdf_spread_distance_max);
+                const flip_y: FT.IntBool = .FALSE;
                 try self.lib.property_set("sdf", "spread", &spread);
                 try self.lib.property_set("bsdf", "spread", &spread);
-                try self.lib.property_set("sdf", "flip_y", &fliy_y);
-                try self.lib.property_set("bsdf", "flip_y", &fliy_y);
-                face.glyph.?.render(.SDF);
-
-                const bmp = face.glyph.?.bitmap;
-                const src_ptr: [*]const u8 = bmp.buffer.?;
-                const src_height: u32 = @intCast(bmp.rows);
-                const src_width: u32 = @intCast(bmp.width);
-                const src_stride_bytes: u32 = @intCast(@abs(bmp.pitch));
-
-                const copy_w = @min(src_width, dest.pixel_width);
-                const copy_h = @min(src_height, dest.pixel_height);
-                const dest_stride_bytes = dest.row_stride_in_bytes();
-
-                dest = dest.change_corner(.TOP_LEFT);
-
-                var y: u32 = 0;
-                var src_row: [*]const u8 = if (bmp.pitch >= 0)
-                    src_ptr
-                else
-                    src_ptr + ((src_height - 1) * @as(u32, @intCast(-bmp.pitch)));
-                var dst_row: [*]u8 = dest.first_byte_of_first_pixel;
-                while (y < copy_h) : (y += 1) {
-                    if (dest.bytes_per_pixel == 1) {
-                        @memcpy(dst_row[0..copy_w], src_row[0..copy_w]);
-                    } else {
-                        var x: u32 = 0;
-                        var dst_px: [*]u8 = dst_row;
-                        var src_px: [*]const u8 = src_row;
-                        while (x < copy_w) : (x += 1) {
-                            dst_px[0] = src_px[0];
-                            dst_px += dest.bytes_per_pixel;
-                            src_px += 1;
-                        }
-                    }
-                    if (bmp.pitch >= 0) {
-                        src_row += src_stride_bytes;
-                    } else {
-                        src_row -= src_stride_bytes;
-                    }
-                    if (dest.y_direction_of_dest == .Y_INCREASES_UPWARD) {
-                        dst_row -= dest_stride_bytes;
-                    } else {
-                        dst_row += dest_stride_bytes;
-                    }
-                }
+                try self.lib.property_set("sdf", "flip_y", &flip_y);
+                try self.lib.property_set("bsdf", "flip_y", &flip_y);
+                try face.glyph.?.render(.SDF);
+                copy_bitmap_to_dest(dest, face.glyph.?.bitmap);
                 bytes_left_in_pixel -= 1;
                 dest.first_byte_of_first_pixel += 1;
             }
@@ -448,13 +552,27 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
                     self.eviction_settings.next_check_evict = current_ticks + self.eviction_settings.check_evict_threshold;
                     var iter = self.font_cache.iterator();
                     while (iter.next_key_val()) |kv| {
-                        if (current_ticks - kv.val.last_used_ticks > self.eviction_settings.ticks_before_eviction) {
-                            try kv.val.face.done();
-                            if (kv.val.allocated_bytes.not_null()) {
+                        if (current_ticks <= kv.val.last_used_ticks) continue;
+                        if (current_ticks - kv.val.last_used_ticks <= self.eviction_settings.ticks_before_eviction) continue;
+                        try kv.val.face.done();
+                        if (kv.val.allocated_bytes.not_null()) {
+                            // Attempt to transfer ownership to another font face from the same source.
+                            var transferred = false;
+                            var other_iter = self.font_cache.iterator();
+                            while (other_iter.next_key_val_ptr()) |other_kv| {
+                                if (!other_kv.key.source.eql(kv.key.source)) continue;
+                                if (other_kv.key.index == kv.key.index) continue;
+                                assert_with_reason_debug_only(other_kv.val.allocated_bytes.is_null() and other_kv.val.allocated_bytes_len == 0, @src(), "multiple font faces from the same file double allocated the file, {}, {}", .{ kv.key, other_kv.key });
+                                other_kv.val.allocated_bytes = kv.val.allocated_bytes;
+                                other_kv.val.allocated_bytes_len = kv.val.allocated_bytes_len;
+                                transferred = true;
+                                break;
+                            }
+                            if (!transferred) {
                                 self.alloc.free_bytes(kv.val.allocated_bytes.to_non_null(), kv.val.allocated_bytes_len, {});
                             }
-                            self.font_cache.delete_key(kv.key);
                         }
+                        self.font_cache.delete_key(kv.key);
                     }
                 }
             }
