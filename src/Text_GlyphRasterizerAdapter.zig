@@ -69,7 +69,7 @@ pub const FirstByteCorner = enum {
     BOT_LEFT,
 };
 
-pub const RasterDestYDirection = enum {
+pub const YDirection = enum {
     Y_INCREASES_UPWARD,
     Y_INCREASES_DOWNWARD,
 };
@@ -121,7 +121,7 @@ pub const RasterDest = struct {
     row_stride_in_pixels: u32,
     bytes_per_pixel: u32,
     first_pixel_corner: FirstByteCorner,
-    y_direction_of_dest: RasterDestYDirection,
+    y_direction_of_dest: YDirection,
 
     pub fn row_stride_in_bytes(self: RasterDest) u32 {
         return self.row_stride_in_pixels * self.bytes_per_pixel;
@@ -579,10 +579,21 @@ pub const GlyphRasterSizeKind = enum {
     GLYPH_RECT,
 };
 
+pub const GlyphRasterRect = struct {
+    /// The bounding rectangle of the glyph after rasterization.
+    rect: IRect,
+    /// The direction of the Y axis that `rect` is expressed in.
+    ///
+    /// When `Y_INCREASES_UPWARD`, `rect.pos` is the bottom-left corner and the true
+    /// top-left corner is `rect.pos + (0, rect.size.y)`.
+    /// When `Y_INCREASES_DOWNWARD`, `rect.pos` is already the top-left corner.
+    rect_y_dir: YDirection,
+};
+
 pub const GlyphRasterSizeResult = union(GlyphRasterSizeKind) {
     MISSING_GLYPH: void,
     GLYPH_IS_NON_RENDERED: void,
-    GLYPH_RECT: IRect,
+    GLYPH_RECT: GlyphRasterRect,
 
     pub fn missing_glyph() GlyphRasterSizeResult {
         return GlyphRasterSizeResult{ .MISSING_GLYPH = {} };
@@ -590,8 +601,8 @@ pub const GlyphRasterSizeResult = union(GlyphRasterSizeKind) {
     pub fn glyph_is_non_rendered() GlyphRasterSizeResult {
         return GlyphRasterSizeResult{ .GLYPH_IS_NON_RENDERED = {} };
     }
-    pub fn glyph_bounding_rect(rect: IRect) GlyphRasterSizeResult {
-        return GlyphRasterSizeResult{ .GLYPH_RECT = rect };
+    pub fn glyph_bounding_rect(rect: IRect, rect_y_dir: YDirection) GlyphRasterSizeResult {
+        return GlyphRasterSizeResult{ .GLYPH_RECT = .{ .rect = rect, .rect_y_dir = rect_y_dir } };
     }
 };
 
@@ -695,7 +706,8 @@ pub const GlyphRasterInterface = struct {
     vtable: *const VTable = &VTABLE_UNIMPLEMENTED,
 
     pub const VTable = struct {
-        /// Get the expected bounding box (`Rect2(i32)`) of the glyph after rasterization,
+        /// Get the expected bounding box of the glyph after rasterization as a `GlyphRasterRect`
+        /// (a rectangle plus the Y direction needed to find its true top-left corner),
         /// or indicate if the glyph doesnt exist in the font, is non-rendered, or an error occured
         get_size_for_rasterized_glyph: *const fn (obj: ?*anyopaque, options: GlyphRasterCheckSizeOptions) anyerror!GlyphRasterSizeResult,
         /// Rasterize the glyph to the destination bytes, returning any error that occured.
@@ -726,7 +738,8 @@ pub const GlyphRasterInterface = struct {
         return error.NOT_IMPLEMENTED;
     }
 
-    /// Get the expected bounding box (`Rect2(i32)`) of the glyph after rasterization,
+    /// Get the expected bounding box of the glyph after rasterization as a `GlyphRasterRect`
+    /// (a rectangle plus the Y direction needed to find its true top-left corner),
     /// or indicate if the glyph doesnt exist in the font, is non-rendered, or an error occured
     pub fn get_size_for_rasterized_glyph(self: Self, options: GlyphRasterCheckSizeOptions) anyerror!GlyphRasterSizeResult {
         return self.vtable.get_size_for_rasterized_glyph(self.object, options);
@@ -945,7 +958,8 @@ pub fn GlyphRasterAdapter(comptime RASTER_SOURCE: GlyphRasterSource) type {
             return Self{ .cache = cache };
         }
 
-        /// Get the expected bounding box (`Rect2(i32)`) of the glyph after rasterization,
+        /// Get the expected bounding box of the glyph after rasterization as a `GlyphRasterRect`
+        /// (a rectangle plus the Y direction needed to find its true top-left corner),
         /// or indicate if the glyph doesnt exist in the font, is non-rendered, or an error occured
         pub inline fn get_size_for_rasterized_glyph(self: Self, options: GlyphRasterCheckSizeOptions, passed_glyph_rasterizer: PassedType) anyerror!GlyphRasterSizeResult {
             if (comptime RASTER_SOURCE.USE_PASSED()) {

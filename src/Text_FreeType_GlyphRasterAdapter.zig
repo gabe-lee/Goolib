@@ -337,7 +337,8 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
             return pixel_box;
         }
 
-        /// Get the expected bounding box (`Rect2(i32)`) of the glyph after rasterization,
+        /// Get the expected bounding box of the glyph after rasterization as a `GlyphRasterRect`
+        /// (a rectangle plus the Y direction needed to find its true top-left corner),
         /// or indicate if the glyph doesnt exist in the font, is non-rendered, or an error occured
         pub fn get_size_for_rasterized_glyph(self: *Self, options: GlyphRasterCheckSizeOptions) anyerror!GlyphRasterSizeResult {
             const font_key = FontSourceWithIndex{
@@ -350,12 +351,24 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
             try face.load_glyph(@intCast(options.glyph), load_flags);
             const pixel_box = try get_pixel_box(face, options);
             if (pixel_box.size.x == 0 or pixel_box.size.y == 0) return GlyphRasterSizeResult.glyph_is_non_rendered();
-            return GlyphRasterSizeResult.glyph_bounding_rect(pixel_box);
+            // The pixel box is expressed in FreeType's Y-up glyph space, so `pixel_box.pos`
+            // is the bottom-left corner and the caller must move up by `pixel_box.size.y`
+            // to reach the true top-left corner.
+            return GlyphRasterSizeResult.glyph_bounding_rect(pixel_box, .Y_INCREASES_UPWARD);
+        }
+
+        /// Move one row in the destination's positive-Y direction. This takes both
+        /// `first_pixel_corner` and `y_direction_of_dest` into account.
+        fn advance_dest_row(dst_row: [*]u8, dest: RasterDest) [*]u8 {
+            const signed_stride = dest.signed_row_stride_in_bytes();
+            if (signed_stride >= 0) {
+                return dst_row + @as(usize, @intCast(signed_stride));
+            }
+            return dst_row - @as(usize, @intCast(-signed_stride));
         }
 
         fn copy_scratch_to_dest(dest: RasterDest, data: []const u8, src_stride: usize) void {
             const width: usize = dest.pixel_width;
-            const stride: usize = dest.row_stride_in_bytes();
             var dst_row: [*]u8 = dest.first_byte_of_first_pixel;
             var y: usize = 0;
             while (y < dest.pixel_height) : (y += 1) {
@@ -370,11 +383,7 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
                         dst_px += dest.bytes_per_pixel;
                     }
                 }
-                if (dest.y_direction_of_dest == .Y_INCREASES_UPWARD) {
-                    dst_row -= stride;
-                } else {
-                    dst_row += stride;
-                }
+                dst_row = advance_dest_row(dst_row, dest);
             }
         }
 
@@ -388,12 +397,15 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
             defer self.alloc.free_bytes(scratch.to_non_null(), scratch_len, {});
             const data = scratch.slice_never_null(scratch_len);
             @memset(data, 0);
+            // A negative pitch stores the bitmap bottom-up (row 0 is the glyph's bottom row).
+            // `rasterize_glyph` therefore starts non-SDF output at the destination's
+            // bottom-left corner (`.BOT_LEFT`).
             const target = FT.Bitmap{
                 .buffer = data.ptr,
                 .num_grays = if (comptime MONO) 2 else 256,
                 .palette = null,
                 .palette_mode = .NONE,
-                .pitch = @intCast(width),
+                .pitch = -@as(c_int, @intCast(width)),
                 .pixel_mode = .GRAY,
                 .rows = @intCast(height),
                 .width = @intCast(width),
@@ -413,19 +425,19 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
             defer self.alloc.free_bytes(scratch.to_non_null(), scratch_len, {});
             const data = scratch.slice_never_null(scratch_len);
             @memset(data, 0);
+            // See `render_grey_to_dest`: a negative pitch produces bottom-up rows.
             const target = FT.Bitmap{
                 .buffer = data.ptr,
                 .num_grays = 1,
                 .palette = null,
                 .palette_mode = .NONE,
-                .pitch = @intCast(src_stride),
+                .pitch = -@as(c_int, @intCast(src_stride)),
                 .pixel_mode = .MONO,
                 .rows = @intCast(height),
                 .width = @intCast(width),
             };
             try self.lib.outline_get_bitmap(&face.glyph.?.outline, &target);
 
-            const stride: usize = dest.row_stride_in_bytes();
             var dst_row: [*]u8 = dest.first_byte_of_first_pixel;
             var y: usize = 0;
             while (y < height) : (y += 1) {
@@ -437,11 +449,7 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
                     dst_px[0] = if (bit != 0) 255 else 0;
                     dst_px += dest.bytes_per_pixel;
                 }
-                if (dest.y_direction_of_dest == .Y_INCREASES_UPWARD) {
-                    dst_row -= stride;
-                } else {
-                    dst_row += stride;
-                }
+                dst_row = advance_dest_row(dst_row, dest);
             }
         }
 
@@ -450,7 +458,6 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
             const src_stride: usize = @intCast(@abs(bmp.pitch));
             const copy_w: usize = @min(@as(usize, @intCast(bmp.width)), dest.pixel_width);
             const copy_h: usize = @min(@as(usize, @intCast(bmp.rows)), dest.pixel_height);
-            const stride: usize = dest.row_stride_in_bytes();
             var src_row: [*]const u8 = src_ptr;
             var dst_row: [*]u8 = dest.first_byte_of_first_pixel;
             var y: usize = 0;
@@ -472,11 +479,7 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
                 } else {
                     src_row -= src_stride;
                 }
-                if (dest.y_direction_of_dest == .Y_INCREASES_UPWARD) {
-                    dst_row -= stride;
-                } else {
-                    dst_row += stride;
-                }
+                dst_row = advance_dest_row(dst_row, dest);
             }
         }
 
@@ -490,8 +493,8 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
             if (options.glyph >= face.num_glyphs) return error.GLYPH_RASTERIZER_MISSING_GLYPH;
 
             const special = FaceSpecialData.from_generic(face.generic.data);
-            var dest = options.raster_dest.change_corner(.TOP_LEFT);
-            var bytes_left_in_pixel = dest.bytes_per_pixel;
+            var bytes_left_in_pixel = options.raster_dest.bytes_per_pixel;
+            var byte_offset_in_pixel: u32 = 0;
             var render_flags = options.render_mode;
             if (render_flags.raw == 0) {
                 render_flags = RenderMode.from_enum(.GREY_8_BIT);
@@ -499,37 +502,45 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
 
             if (render_flags.has_enum(.GREY_1_BIT)) {
                 if (bytes_left_in_pixel < 1) return error.GLYPH_RASTERIZER_TARGET_RAN_OUT_OF_BYTES_IN_PIXEL;
+                var dest = options.raster_dest.change_corner(.BOT_LEFT);
+                dest.first_byte_of_first_pixel += byte_offset_in_pixel;
                 try self.render_mono_to_dest(face, dest);
                 bytes_left_in_pixel -= 1;
-                dest.first_byte_of_first_pixel += 1;
+                byte_offset_in_pixel += 1;
             }
             if (render_flags.has_enum(.GREY_8_BIT)) {
                 if (bytes_left_in_pixel < 1) return error.GLYPH_RASTERIZER_TARGET_RAN_OUT_OF_BYTES_IN_PIXEL;
+                var dest = options.raster_dest.change_corner(.BOT_LEFT);
+                dest.first_byte_of_first_pixel += byte_offset_in_pixel;
                 try self.render_grey_to_dest(face, dest, false);
                 bytes_left_in_pixel -= 1;
-                dest.first_byte_of_first_pixel += 1;
+                byte_offset_in_pixel += 1;
             }
             if (render_flags.has_enum(.GREY_8_BIT_NO_AA)) {
                 if (bytes_left_in_pixel < 1) return error.GLYPH_RASTERIZER_TARGET_RAN_OUT_OF_BYTES_IN_PIXEL;
+                var dest = options.raster_dest.change_corner(.BOT_LEFT);
+                dest.first_byte_of_first_pixel += byte_offset_in_pixel;
                 try self.render_grey_to_dest(face, dest, true);
                 bytes_left_in_pixel -= 1;
-                dest.first_byte_of_first_pixel += 1;
+                byte_offset_in_pixel += 1;
             }
             if (render_flags.has_enum(.SDF_8_BIT) or render_flags.has_enum(.PSDF_8_BIT)) {
                 if (bytes_left_in_pixel < 1) return error.GLYPH_RASTERIZER_TARGET_RAN_OUT_OF_BYTES_IN_PIXEL;
+                var dest = options.raster_dest.change_corner(.TOP_LEFT);
+                dest.first_byte_of_first_pixel += byte_offset_in_pixel;
                 if (special.px_translated_x != 0 or special.px_translated_y != 0) {
                     if (special.px_translated_x == math.minInt(i16) or special.px_translated_x == math.maxInt(i16) or special.px_translated_y == math.minInt(i16) or special.px_translated_y == math.maxInt(i16)) {
                         // We cannot simply un-translate because it might have been clamped, so reload the entire glyph.
                         const reload_flags = try set_face_settings(face, options.to_size_opts());
                         try face.load_glyph(options.glyph, reload_flags);
                     } else {
-                        // Calling `get_pixel_box` moved the outline so its pixel box starts at (spread, spread).
+                        // Calling `get_pixel_box` moved the outline so its pixel box starts at (spread, spread) or (0, 0).
                         // FreeType's SDF renderer generates its own bitmap around the outline, so move it back.
                         face.glyph.?.outline.translate((@as(FT.IntPos, @intCast(special.px_translated_x)) << 6), (@as(FT.IntPos, @intCast(special.px_translated_y)) << 6));
                     }
                 }
                 const spread: FT.Int = @intCast(options.sdf_spread_distance_max);
-                const flip_y: FT.IntBool = .FALSE;
+                const flip_y: FT.Int = 0;
                 try self.lib.property_set("sdf", "spread", &spread);
                 try self.lib.property_set("bsdf", "spread", &spread);
                 try self.lib.property_set("sdf", "flip_y", &flip_y);
@@ -537,7 +548,7 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
                 try face.glyph.?.render(.SDF);
                 copy_bitmap_to_dest(dest, face.glyph.?.bitmap);
                 bytes_left_in_pixel -= 1;
-                dest.first_byte_of_first_pixel += 1;
+                byte_offset_in_pixel += 1;
             }
         }
 

@@ -44,7 +44,8 @@ const GlyphRasterCheckSizeOptions = AdapterModule.GlyphRasterCheckSizeOptions;
 const GlyphRasterSizeResult = AdapterModule.GlyphRasterSizeResult;
 const RenderMode = AdapterModule.RenderMode;
 const RasterDest = AdapterModule.RasterDest;
-const IRect = AdapterModule.IRect;
+const GlyphRasterRect = AdapterModule.GlyphRasterRect;
+const YDirection = AdapterModule.YDirection;
 
 const FONT_PATH = "vendor/fonts/Lato/Lato-Regular.ttf";
 const OUT_DIR = "test_out/Text_FreeType_GlyphRasterizer";
@@ -114,7 +115,7 @@ fn size_options_adv(glyph: u32, render_mode: RenderMode) GlyphRasterCheckSizeOpt
     };
 }
 
-fn require_rect(result: GlyphRasterSizeResult) !IRect {
+fn require_rect(result: GlyphRasterSizeResult) !GlyphRasterRect {
     return switch (result) {
         .GLYPH_RECT => |rect| rect,
         .MISSING_GLYPH => error.TestUnexpectedResult,
@@ -156,10 +157,11 @@ fn render_glyph_to_grid(
     options: GlyphRasterCheckSizeOptions,
 ) !OutGrid {
     const rect = try require_rect(try adapter.get_size_for_rasterized_glyph(options));
-    try expect(rect.size.x > 0);
-    try expect(rect.size.y > 0);
-    const width: u32 = @intCast(rect.size.x);
-    const height: u32 = @intCast(rect.size.y);
+    try expectEqual(YDirection.Y_INCREASES_UPWARD, rect.rect_y_dir);
+    try expect(rect.rect.size.x > 0);
+    try expect(rect.rect.size.y > 0);
+    const width: u32 = @intCast(rect.rect.size.x);
+    const height: u32 = @intCast(rect.rect.size.y);
 
     var grid: OutGrid = .{};
     grid.discard_and_realloc(width, height, 0, alloc);
@@ -174,10 +176,11 @@ fn render_glyph_to_grid_adv(
     options: GlyphRasterCheckSizeOptions,
 ) !OutGridAdv {
     const rect = try require_rect(try adapter.get_size_for_rasterized_glyph(options));
-    try expect(rect.size.x > 0);
-    try expect(rect.size.y > 0);
-    const width: u32 = @intCast(rect.size.x);
-    const height: u32 = @intCast(rect.size.y);
+    try expectEqual(YDirection.Y_INCREASES_UPWARD, rect.rect_y_dir);
+    try expect(rect.rect.size.x > 0);
+    try expect(rect.rect.size.y > 0);
+    const width: u32 = @intCast(rect.rect.size.x);
+    const height: u32 = @intCast(rect.rect.size.y);
 
     var grid: OutGridAdv = .{};
     grid.discard_and_realloc(width, height, @splat(0), alloc);
@@ -269,10 +272,11 @@ test "FreeType GlyphRasterAdapter -> glyph size queries" {
     var adapter = RasterAdapter.init_empty(lib, alloc, io);
 
     const a_rect = try require_rect(try adapter.get_size_for_rasterized_glyph(size_options(info.a_index, .GREY_8_BIT)));
-    try expect(a_rect.size.x > 0);
-    try expect(a_rect.size.y > 0);
+    try expectEqual(YDirection.Y_INCREASES_UPWARD, a_rect.rect_y_dir);
+    try expect(a_rect.rect.size.x > 0);
+    try expect(a_rect.rect.size.y > 0);
     // 'A' is a cap-height glyph at ~48px and should be taller than it is wide.
-    try expect(a_rect.size.y > a_rect.size.x);
+    try expect(a_rect.rect.size.y > a_rect.rect.size.x);
 
     const small_rect = try require_rect(try adapter.get_size_for_rasterized_glyph(.{
         .font = font_source(),
@@ -280,17 +284,17 @@ test "FreeType GlyphRasterAdapter -> glyph size queries" {
         .size = FontSize.pixels_per_em_float(.new_splat(16)),
         .render_mode = RenderMode.from_enum(.GREY_8_BIT),
     }));
-    try expect(small_rect.size.x < a_rect.size.x);
-    try expect(small_rect.size.y < a_rect.size.y);
+    try expect(small_rect.rect.size.x < a_rect.rect.size.x);
+    try expect(small_rect.rect.size.y < a_rect.rect.size.y);
 
     // A one-pixel sub-pixel offset should move the reported glyph box by exactly one pixel.
     var sub_pixel_opts = size_options(info.a_index, .GREY_8_BIT);
     sub_pixel_opts.sub_pixel_offset = AdapterModule.PixelOffset.pixel_offset_fixed_26_6(.new(64, 64));
     const sub_pixel_rect = try require_rect(try adapter.get_size_for_rasterized_glyph(sub_pixel_opts));
-    try expectEqual(a_rect.pos.x + 1, sub_pixel_rect.pos.x);
-    try expectEqual(a_rect.pos.y + 1, sub_pixel_rect.pos.y);
-    try expectEqual(a_rect.size.x, sub_pixel_rect.size.x);
-    try expectEqual(a_rect.size.y, sub_pixel_rect.size.y);
+    try expectEqual(a_rect.rect.pos.x + 1, sub_pixel_rect.rect.pos.x);
+    try expectEqual(a_rect.rect.pos.y + 1, sub_pixel_rect.rect.pos.y);
+    try expectEqual(a_rect.rect.size.x, sub_pixel_rect.rect.size.x);
+    try expectEqual(a_rect.rect.size.y, sub_pixel_rect.rect.size.y);
 
     // Glyph indexes equal to or larger than `num_glyphs` do not exist.
     try expect_size_kind(try adapter.get_size_for_rasterized_glyph(size_options(info.num_glyphs, .GREY_8_BIT)), .MISSING_GLYPH);
@@ -303,8 +307,8 @@ test "FreeType GlyphRasterAdapter -> glyph size queries" {
     const LooseRasterAdapter = FT.GlyphRasterAdapter.Adapter(.{ .TIGHTER_BOUNDING_BOXES = false });
     var loose_adapter = LooseRasterAdapter.init_empty(lib, alloc, io);
     const loose_rect = try require_rect(try loose_adapter.get_size_for_rasterized_glyph(size_options(info.a_index, .GREY_8_BIT)));
-    try expect(loose_rect.size.x >= a_rect.size.x);
-    try expect(loose_rect.size.y >= a_rect.size.y);
+    try expect(loose_rect.rect.size.x >= a_rect.rect.size.x);
+    try expect(loose_rect.rect.size.y >= a_rect.rect.size.y);
 
     // Tick-based eviction should unload and free faces that have not been used recently.
     const TickRasterAdapter = FT.GlyphRasterAdapter.Adapter(.{ .EVICTION_POLICY = .TICK_BASED_EVICTION });
@@ -414,13 +418,13 @@ test "FreeType GlyphRasterAdapter -> glyph sheet through DataGrid regions" {
         glyph_indices[i] = try resolve_char_index(lib, char);
     }
 
-    var rects: [CHARS.len]IRect = undefined;
+    var rects: [CHARS.len]GlyphRasterRect = undefined;
     var sheet_width: u32 = MARGIN;
     var sheet_height: u32 = 0;
     for (glyph_indices, 0..) |glyph, i| {
         rects[i] = try require_rect(try adapter.get_size_for_rasterized_glyph(size_options(glyph, .GREY_8_BIT)));
-        sheet_width += @as(u32, @intCast(rects[i].size.x)) + GAP;
-        sheet_height = @max(sheet_height, @as(u32, @intCast(rects[i].size.y)));
+        sheet_width += @as(u32, @intCast(rects[i].rect.size.x)) + GAP;
+        sheet_height = @max(sheet_height, @as(u32, @intCast(rects[i].rect.size.y)));
     }
     sheet_width -= GAP;
     sheet_width += MARGIN;
@@ -432,8 +436,8 @@ test "FreeType GlyphRasterAdapter -> glyph sheet through DataGrid regions" {
 
     var x: u32 = MARGIN;
     for (glyph_indices, 0..) |glyph, i| {
-        const w: u32 = @intCast(rects[i].size.x);
-        const h: u32 = @intCast(rects[i].size.y);
+        const w: u32 = @intCast(rects[i].rect.size.x);
+        const h: u32 = @intCast(rects[i].rect.size.y);
         const dest = dest_for_grid(sheet, x, MARGIN, w, h, sheet_width);
         try adapter.rasterize_glyph(size_options(glyph, .GREY_8_BIT).to_raster_options(dest));
         x += w + GAP;

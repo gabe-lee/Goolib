@@ -149,7 +149,7 @@ test "Shape -> Scanline Rasterized Triangle" {
         },
         .ROW_COLUMN_ORDER = .ROW_MAJOR,
         .X_ORDER = .LEFT_TO_RIGHT,
-        .Y_ORDER = .TOP_TO_BOTTOM,
+        .Y_ORDER = .BOTTOM_TO_TOP,
     };
     const alloc = std.heap.page_allocator;
     const OUT_GRID = DataGrid(OUT_DEF);
@@ -185,7 +185,7 @@ test "Shape -> Analytical Cell/Span Accumulator Rasterized Triangle" {
         },
         .ROW_COLUMN_ORDER = .ROW_MAJOR,
         .X_ORDER = .LEFT_TO_RIGHT,
-        .Y_ORDER = .TOP_TO_BOTTOM,
+        .Y_ORDER = .BOTTOM_TO_TOP,
     };
     const OUT_GRID = DataGrid(OUT_DEF);
     var output_grid = OUT_GRID.allocate_new(.new(54, 54), 0, alloc);

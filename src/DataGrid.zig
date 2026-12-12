@@ -438,14 +438,14 @@ pub fn DataGrid(comptime DEFINITION: GridDefinition) type {
             return self.get_scanline(x, y, width);
         }
         pub fn get_h_scanline_with_origin(self: Self, origin: Origin, x: Idx, y: Idx, width_direction: XOrder, width: Idx) CellList.Slice {
-            return self.get_h_scanline(self.get_x_with_origin_and_span_width(origin, x, width, width_direction), y, width);
+            return self.get_h_scanline(self.get_x_with_origin_and_span_width(origin, x, width, width_direction), self.get_y_with_origin(origin, y), width);
         }
         pub fn get_v_scanline(self: Self, x: Idx, y: Idx, height: Idx) CellList.Slice {
             Assert.assert_with_reason(ROW_COLUMN_ORDER == .COLUMN_MAJOR, @src(), "can only use `get_v_scanline` when `ROW_COLUMN_ORDER == .COLUMN_MAJOR`", .{});
             return self.get_scanline(x, y, height);
         }
         pub fn get_v_scanline_with_origin(self: Self, origin: Origin, x: Idx, y: Idx, height_direction: YOrder, height: Idx) CellList.Slice {
-            return self.get_v_scanline(x, self.get_y_with_origin_and_span_height(origin, y, height, height_direction), height);
+            return self.get_v_scanline(self.get_x_with_origin(origin, x), self.get_y_with_origin_and_span_height(origin, y, height, height_direction), height);
         }
         pub fn get_cell(self: Self, x: Idx, y: Idx) Cell {
             const idx = self.get_idx(x, y);
