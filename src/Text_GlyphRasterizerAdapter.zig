@@ -143,7 +143,7 @@ pub const RasterDest = struct {
     pub fn change_corner(self: RasterDest, new_corner: FirstByteCorner) RasterDest {
         if (self.first_pixel_corner == new_corner) return self;
         const byte_stride = self.row_stride_in_bytes();
-        const y_delta_bytes = (self.pixel_height - 1) * byte_stride;
+        const y_delta_bytes: u32 = if (self.pixel_height == 0) 0 else (self.pixel_height - 1) * byte_stride;
         var out = self;
         switch (self.first_pixel_corner) {
             .TOP_LEFT => switch (self.y_direction_of_dest) {
@@ -163,6 +163,7 @@ pub const RasterDest = struct {
                 },
             },
         }
+        out.first_pixel_corner = new_corner;
         return out;
     }
 };
@@ -204,7 +205,6 @@ pub const FontSize = union(enum) {
 
     pub fn to_fixed_26_6(self: FontSize) FontSize {
         switch (self) {
-            .NONE => return FontSize{ .PIXELS_PER_EM_FIXED_26_6 = Vec_26_6.ZERO },
             .PIXELS_PER_EM_FIXED_26_6 => return self,
             .PIXELS_PER_EM_FLOAT => |val| {
                 return FontSize{ .PIXELS_PER_EM_FIXED_26_6 = Vec_26_6{
@@ -216,12 +216,11 @@ pub const FontSize = union(enum) {
     }
     pub fn to_float(self: FontSize) FontSize {
         switch (self) {
-            .NONE => return FontSize{ .PIXELS_PER_EM_FLOAT = Vec_26_6.ZERO },
             .PIXELS_PER_EM_FLOAT => return self,
             .PIXELS_PER_EM_FIXED_26_6 => |val| {
                 return FontSize{ .PIXELS_PER_EM_FLOAT = FVec{
                     .x = @as(f32, @floatFromInt(val.x)) / 64.0,
-                    .y = @as(f32, @floatFromInt(val.x)) / 64.0,
+                    .y = @as(f32, @floatFromInt(val.y)) / 64.0,
                 } };
             },
         }
@@ -269,7 +268,7 @@ pub const PixelOffset = union(enum) {
             .PIXELS_FIXED_26_6 => |val| {
                 return PixelOffset{ .PIXELS_FLOAT = FVec{
                     .x = @as(f32, @floatFromInt(val.x)) / 64.0,
-                    .y = @as(f32, @floatFromInt(val.x)) / 64.0,
+                    .y = @as(f32, @floatFromInt(val.y)) / 64.0,
                 } };
             },
         }
@@ -323,7 +322,7 @@ pub const GlyphRasterKeyFull = struct {
     sdf_spread_distance: u8 = 127,
     /// The settings for fonts with variable axes. Fonts that have no variable axes, or backends that
     /// do not support variable axes may choose to ignore these values.
-    var_axes: AxisVariations = AxisVariations.use_previous_font_axis_settings(),
+    var_axes: AxisVariations = AxisVariations.use_default_variable_axes_settings(),
 
     pub fn to_size_check_options(self: GlyphRasterKeyFull, current_ticks: u64) GlyphRasterCheckSizeOptions {
         return GlyphRasterCheckSizeOptions{
@@ -382,30 +381,36 @@ pub const GlyphRasterKeyFull = struct {
         h.update(as_bytes(&self.sdf_spread_distance_max));
         h.update(as_bytes(&self.sdf_spread_distance));
         switch (self.var_axes) {
-            .DEFAULT => {
+            .USE_DEFAULT_VARIABLE_AXES_SETTINGS => {
                 h.update(&.{1});
             },
-            .SET_VARIABLE_AXES_FIXED_16_16 => |LIST| {
-                h.update(&.{2});
-                h.update(slice_as_bytes(LIST));
-            },
             .SET_VARIABLE_AXES_FIXED_16_16_GUARANTEED_ORDER => |LIST| {
-                h.update(&.{3});
-                h.update(slice_as_bytes(LIST));
-            },
-            .SET_VARIABLE_AXES_FLOAT => |LIST| {
-                h.update(&.{4});
+                h.update(&.{2});
                 h.update(slice_as_bytes(LIST));
             },
             .SET_VARIABLE_AXES_FLOAT_GUARANTEED_ORDER => |LIST| {
                 h.update(&.{3});
                 h.update(slice_as_bytes(LIST));
             },
+            .SET_VARIABLE_AXES_FIXED_16_16 => |LIST| {
+                h.update(&.{4});
+                for (LIST) |axis| {
+                    h.update(as_bytes(&axis.val));
+                    h.update(axis.tag[0..]);
+                }
+            },
+            .SET_VARIABLE_AXES_FLOAT => |LIST| {
+                h.update(&.{5});
+                for (LIST) |axis| {
+                    h.update(as_bytes(&axis.val));
+                    h.update(axis.tag[0..]);
+                }
+            },
         }
         return h.final();
     }
 
-    /// This is not GUARANTEED to return true for two input that have equal rasterizer/output results,
+    /// This is not GUARANTEED to return true for two inputs that have equal rasterizer/output results,
     /// nor is it GUARANTEED to return false for two inputs that have unequal rasterizer/output results,
     /// but it should be 'good enough' for most cases. If you need better equality, or have some other
     /// solution for unique glyph keys, ignore this.
@@ -439,9 +444,11 @@ pub const GlyphRasterKeyFull = struct {
         }
         if (@backingInt(a.var_axes) != @backingInt(b.var_axes)) return false;
         switch (a.var_axes) {
-            .DEFAULT => {},
+            .USE_DEFAULT_VARIABLE_AXES_SETTINGS => {},
             .SET_VARIABLE_AXES_FIXED_16_16 => |LIST| {
-                for (LIST, b.var_axes.SET_VARIABLE_AXES_FIXED_16_16) |aa, bb| {
+                const other = b.var_axes.SET_VARIABLE_AXES_FIXED_16_16;
+                if (LIST.len != other.len) return false;
+                for (LIST, other) |aa, bb| {
                     if (aa.val != bb.val or !std.mem.eql(u8, aa.tag[0..], bb.tag[0..])) return false;
                 }
             },
@@ -449,12 +456,14 @@ pub const GlyphRasterKeyFull = struct {
                 if (!std.mem.eql(Fixed_16_16, LIST, b.var_axes.SET_VARIABLE_AXES_FIXED_16_16_GUARANTEED_ORDER)) return false;
             },
             .SET_VARIABLE_AXES_FLOAT => |LIST| {
-                for (LIST, b.var_axes.SET_VARIABLE_AXES_FLOAT) |aa, bb| {
-                    if (aa.val != bb.val or !std.mem.eql(u8, aa.tag[0..], bb.tag[0..])) return false;
+                const other = b.var_axes.SET_VARIABLE_AXES_FLOAT;
+                if (LIST.len != other.len) return false;
+                for (LIST, other) |aa, bb| {
+                    if (@as(u32, @bitCast(aa.val)) != @as(u32, @bitCast(bb.val)) or !std.mem.eql(u8, aa.tag[0..], bb.tag[0..])) return false;
                 }
             },
             .SET_VARIABLE_AXES_FLOAT_GUARANTEED_ORDER => |LIST| {
-                if (!std.mem.eql(f32, LIST, b.var_axes.SET_VARIABLE_AXES_FLOAT_GUARANTEED_ORDER)) return false;
+                if (!std.mem.eql(u8, slice_as_bytes(LIST), slice_as_bytes(b.var_axes.SET_VARIABLE_AXES_FLOAT_GUARANTEED_ORDER))) return false;
             },
         }
         return true;
@@ -502,23 +511,36 @@ pub const GlyphRasterCheckSizeOptions = struct {
     sdf_spread_distance: u8 = 127,
     /// The settings for fonts with variable axes. Fonts that have no variable axes, or backends that
     /// do not support variable axes may choose to ignore these values.
-    var_axes: AxisVariations = AxisVariations.use_previous_font_axis_settings(),
+    var_axes: AxisVariations = AxisVariations.use_default_variable_axes_settings(),
     /// The current relative application time (ticks since application start).
     /// Implementations may choose to ignore this parameter, and applications that do not have
     /// ticks may choose to supply the exact same value on every call, which the implementation
     /// should handle gracefully as if no time has passed at all since the first call.
     current_ticks: u64 = 0,
+
+    pub fn to_raster_options(self: GlyphRasterCheckSizeOptions, raster_dest: RasterDest) GlyphRasterOptions {
+        return GlyphRasterOptions{
+            .font = self.font,
+            .font_index = self.font_index,
+            .glyph = self.glyph,
+            .size = self.size,
+            .hinting = self.hinting,
+            .render_mode = self.render_mode,
+            .sdf_min_value = self.sdf_min_value,
+            .sdf_max_value = self.sdf_max_value,
+            .sdf_spread_distance = self.sdf_spread_distance,
+            .sdf_spread_distance_max = self.sdf_spread_distance_max,
+            .var_axes = self.var_axes,
+            .raster_dest = raster_dest,
+            .current_ticks = self.current_ticks,
+        };
+    }
 };
 
 pub const GlyphRasterSizeKind = enum {
     MISSING_GLYPH,
     GLYPH_IS_NON_RENDERED,
-    RASTERIZER_ERROR,
     GLYPH_RECT,
-};
-
-pub const GlyphSize = struct {
-    pixel_rect: IRect,
 };
 
 pub const GlyphRasterSizeResult = union(GlyphRasterSizeKind) {
@@ -578,7 +600,7 @@ pub const GlyphRasterOptions = struct {
     sdf_spread_distance: u8 = 127,
     /// The settings for fonts with variable axes. Fonts that have no variable axes, or backends that
     /// do not support variable axes may choose to ignore these values.
-    var_axes: AxisVariations = AxisVariations.reset_font_variable_axes_to_default(),
+    var_axes: AxisVariations = AxisVariations.use_default_variable_axes_settings(),
     /// The destination bytes to rasterize to.
     raster_dest: RasterDest,
     /// The current relative application time (ticks since application start).
@@ -799,14 +821,14 @@ pub const FontAxisValueFixed_16_16 = struct {
 };
 
 pub const AxisVariations = union(enum) {
-    DEFAULT: void,
+    USE_DEFAULT_VARIABLE_AXES_SETTINGS: void,
     SET_VARIABLE_AXES_FIXED_16_16_GUARANTEED_ORDER: []const Fixed_16_16,
     SET_VARIABLE_AXES_FLOAT_GUARANTEED_ORDER: []const f32,
     SET_VARIABLE_AXES_FIXED_16_16: []const FontAxisValueFixed_16_16,
     SET_VARIABLE_AXES_FLOAT: []const FontAxisValueFloat,
 
-    pub fn default_font_variable_axes() AxisVariations {
-        return AxisVariations{ .DEFAULT = {} };
+    pub fn use_default_variable_axes_settings() AxisVariations {
+        return AxisVariations{ .USE_DEFAULT_VARIABLE_AXES_SETTINGS = {} };
     }
     pub fn set_font_variable_axes_fixed_16_16_guaranteed_order(data: []const Fixed_16_16) AxisVariations {
         return AxisVariations{ .SET_VARIABLE_AXES_FIXED_16_16_GUARANTEED_ORDER = data };
