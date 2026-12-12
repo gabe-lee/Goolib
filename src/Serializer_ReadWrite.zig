@@ -46,7 +46,6 @@ const Writer = std.Io.Writer;
 const Hash = std.hash.XxHash64;
 const PowerOf2 = MathX.PowerOf2;
 const Pool = Root.Pool.Simple.SimplePool;
-const StackStatic = Root.Stack.StackStatic;
 const SliceRangeSmall = Root.CommonTypes.SliceRangeSmall;
 
 const DUMMY_ALLOC = DummyAllocator.allocator_panic_free_noop;
@@ -60,9 +59,6 @@ const bit_cast = Root.Cast.bit_cast;
 const read_int = std.mem.readInt;
 const DEBUG = std.debug.print;
 const DEBUG_CT = Utils.comptime_debug_print;
-const reverse_slice = Utils.Mem.reverse_slice;
-const reverse_array = Utils.Mem.reverse_array;
-const array_or_slice_equal = Utils.Mem.array_or_slice_equal;
 const ptr_as_bytes = Utils.Mem.ptr_as_bytes;
 const zig_zag_encode = MathX.zig_zag_encode;
 const zig_zag_decode = MathX.zig_zag_decode;

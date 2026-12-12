@@ -37,7 +37,6 @@ const Utils = Root.Utils;
 const Cast = Root.Cast;
 const Hash = std.hash.XxHash64;
 const Assert = Root.Assert;
-const Sort = Root.Sort;
 const Allocator = std.mem.Allocator;
 const KindInfo = Types.KindInfo;
 const StructField = std.lang.Type.StructField;

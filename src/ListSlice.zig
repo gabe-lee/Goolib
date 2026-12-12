@@ -426,7 +426,8 @@ pub fn ListSlice(comptime DEF: ListDef) type {
     }
     const _E_INT = @Int(.unsigned, @intCast(std.math.log2_int_ceil(usize, _NUM_FIELDS)));
     const _PROTO = struct {
-        fn field_a_should_have_memory_offset_after_field_b(a: Type.StructFieldTypeAttrPkg, b: Type.StructFieldTypeAttrPkg) bool {
+        fn field_a_should_have_memory_offset_after_field_b(list: SliceMutable(Type.StructFieldTypeAttrPkg), a_idx: u32, b: Type.StructFieldTypeAttrPkg, _: void, _: void) bool {
+            const a = list.get(a_idx);
             return (@sizeOf(a.type) == 0) or @alignOf(a.type) < @alignOf(b.type);
         }
     };
@@ -443,7 +444,7 @@ pub fn ListSlice(comptime DEF: ListDef) type {
                     };
                 }
                 if (FIELD_LAYOUT == .SPLIT_FIELDS) {
-                    Root.Sort.InsertionSort.insertion_sort_with_func(bundles[0..], _PROTO.field_a_should_have_memory_offset_after_field_b);
+                    SliceMutable(Type.StructFieldTypeAttrPkg).from_slice_keep_data(bundles[0..]).insertion_sort(_PROTO.field_a_should_have_memory_offset_after_field_b);
                 }
                 var e_val: [_NUM_FIELDS]_E_INT = undefined;
                 var names: [_NUM_FIELDS][]const u8 = undefined;

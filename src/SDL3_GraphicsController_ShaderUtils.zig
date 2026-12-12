@@ -57,7 +57,6 @@ const Common = Root.CommonTypes;
 pub const Bool32 = Common.Bool32;
 pub const Bool16 = Common.Bool16;
 pub const Bool8 = Common.Bool8;
-const Sort = Root.Sort.InsertionSort;
 const QuickWriter = Root.QuickWriter;
 const IncludeOffests = Common.IncludeOffests;
 const SDL3 = Root.SDL3;
@@ -65,6 +64,8 @@ const GPU_VertexElementFormat = SDL3.GpuVertexElementFormat;
 const InterfaceSignature = Types.InterfaceSignature;
 const MethodDefinition = Types.MethodDefinition;
 const SourceLocation = std.lang.SourceLocation;
+const ListSliceModule = Root.ListSlice;
+const SliceMut = ListSliceModule.SliceMutable;
 
 const assert_with_reason = Assert.assert_with_reason;
 const assert_unreachable = Assert.assert_unreachable;
@@ -92,7 +93,8 @@ const FieldOrPad = union(FieldOrPadKind) {
     FIELD: usize,
     PAD: BufferSpan,
 
-    fn field_or_pad_offset_larger(a: FieldOrPad, b: FieldOrPad, field_locations: []const usize) bool {
+    fn field_or_pad_offset_larger(list: SliceMut(FieldOrPad), a_idx: u32, b: FieldOrPad, field_locations: []const usize, comptime _: void) bool {
+        const a = list.get(a_idx);
         const a_off = switch (a) {
             .FIELD => |f| field_locations[f],
             .PAD => |p| p.offset,
@@ -410,7 +412,7 @@ pub fn UniformOrStorageStruct(comptime FIELDS: type, comptime INCLUDE_LAYOUT: In
     }
 
     const field_locs_slice: []const usize = field_locations[0.._NUM_FIELDS];
-    Sort.insertion_sort_with_func_and_userdata(all_slots[0..SLOT_COUNT], field_locs_slice, FieldOrPad.field_or_pad_offset_larger);
+    SliceMut(FieldOrPad).from_slice_keep_data(all_slots[0..SLOT_COUNT]).insertion_sort_advanced(field_locs_slice, {}, .COMPTIME_FN_PTR, {}, FieldOrPad.field_or_pad_offset_larger);
 
     // --- Synthesize the CPU-side Data struct with actual named fields ---
     const PAD_NAMES = blk: {
