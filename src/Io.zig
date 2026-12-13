@@ -216,6 +216,11 @@ pub fn IoAdapter(comptime SOURCE: IoSource) type {
                 init_to_passed(init),
             };
         }
+
+        pub inline fn io_from_init(init: InitIo) Io {
+            const self, const passed = io_adapter_and_passed_from_init(init);
+            return self.io(passed);
+        }
     };
 }
 
