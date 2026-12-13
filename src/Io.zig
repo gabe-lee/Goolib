@@ -210,6 +210,10 @@ pub fn IoAdapter(comptime SOURCE: IoSource) type {
             }
         }
 
+        pub inline fn io_adapter_from_init(init: InitIo) Self {
+            Self{ .cached = init_to_cached(init) };
+        }
+
         pub inline fn io_adapter_and_passed_from_init(init: InitIo) struct { Self, PassedIo } {
             return .{
                 Self{ .cached = init_to_cached(init) },
