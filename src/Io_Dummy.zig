@@ -35,11 +35,6 @@ const Duration = Io.Duration;
 const ConcurrentError = Io.ConcurrentError;
 const Dir = Io.Dir;
 
-// pub const io_unreachable_panic = Io{
-//     .userdata = null,
-//     .vtable = &unreach.vtable,
-// };
-
 pub const io_undefined = Io{
     .userdata = null,
     .vtable = &undef.vtable,
@@ -155,89 +150,3 @@ const undef = struct {
         .unlockStderr = undefined,
     };
 };
-
-// const unreach = struct {
-//     const vtable = Io.VTable{
-//         .async = async,
-//         .await = await,
-//         .batchAwaitAsync = batchAwaitAsync,
-//         .batchAwaitConcurrent = batchAwaitConcurrent,
-//         .batchCancel = batchCancel,
-//         .cancel = cancel,
-//         .checkCancel = checkCancel,
-//         .childKill = childKill,
-//         .childWait = childWait,
-//         .clockResolution = clockResolution,
-//         .concurrent = concurrent,
-//         .crashHandler = crashHandler,
-//         .dirAccess = dirAccess,
-//         .dirClose = dirClose,
-//     };
-
-//     fn async(
-//         _: ?*anyopaque,
-//         _: []u8,
-//         _: std.mem.Alignment,
-//         _: []const u8,
-//         _: std.mem.Alignment,
-//         _: *const fn (context: *const anyopaque, result: *anyopaque) void,
-//     ) ?*AnyFuture {
-//         assert_unreachable(@src(), "no Io interface provided", .{});
-//     }
-
-//     fn await(
-//         _: ?*anyopaque,
-//         _: *AnyFuture,
-//         _: []u8,
-//         _: std.mem.Alignment,
-//     ) void {
-//         assert_unreachable(@src(), "no Io interface provided", .{});
-//     }
-
-//     fn batchAwaitAsync(_: ?*anyopaque, _: *Batch) Cancelable!void {
-//         assert_unreachable(@src(), "no Io interface provided", .{});
-//     }
-//     fn batchAwaitConcurrent(_: ?*anyopaque, _: *Batch, _: Timeout) Batch.AwaitConcurrentError!void {
-//         assert_unreachable(@src(), "no Io interface provided", .{});
-//     }
-//     fn batchCancel(_: ?*anyopaque, _: *Batch) void {
-//         assert_unreachable(@src(), "no Io interface provided", .{});
-//     }
-//     fn cancel(
-//         _: ?*anyopaque,
-//         _: *AnyFuture,
-//         _: []u8,
-//         _: std.mem.Alignment,
-//     ) void {
-//         assert_unreachable(@src(), "no Io interface provided", .{});
-//     }
-//     fn checkCancel(_: ?*anyopaque) Cancelable!void {
-//         assert_unreachable(@src(), "no Io interface provided", .{});
-//     }
-//     fn childKill(_: ?*anyopaque, _: *std.process.Child) void {
-//         assert_unreachable(@src(), "no Io interface provided", .{});
-//     }
-//     fn childWait(_: ?*anyopaque, _: *std.process.Child) std.process.Child.WaitError!std.process.Child.Term {
-//         assert_unreachable(@src(), "no Io interface provided", .{});
-//     }
-//     fn clockResolution(_: ?*anyopaque, _: Clock) Clock.ResolutionError!Duration {
-//         assert_unreachable(@src(), "no Io interface provided", .{});
-//     }
-//     fn concurrent(
-//         _: ?*anyopaque,
-//         _: usize,
-//         _: std.mem.Alignment,
-//         _: []const u8,
-//         _: std.mem.Alignment,
-//         _: *const fn (context: *const anyopaque, result: *anyopaque) void,
-//     ) ConcurrentError!*AnyFuture {
-//         assert_unreachable(@src(), "no Io interface provided", .{});
-//     }
-//     fn crashHandler(_: ?*anyopaque) void {
-//         assert_unreachable(@src(), "no Io interface provided", .{});
-//     }
-//     fn dirAccess(_: ?*anyopaque, _: Dir, _: []const u8, _: Dir.AccessOptions) Dir.AccessError!void {
-//         assert_unreachable(@src(), "no Io interface provided", .{});
-//     }
-//     fn dirClose(?*anyopaque, []const Dir) void {}
-// };
