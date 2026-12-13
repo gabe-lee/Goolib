@@ -182,6 +182,7 @@ pub fn IoAdapter(comptime SOURCE: IoSource) type {
         pub const StaticIo = SOURCE.STATIC_TYPE();
         pub const CachedIo = SOURCE.CACHED_TYPE();
         pub const PassedIo = SOURCE.PASSED_TYPE();
+        pub const InitIo = SOURCE.INIT_TYPE();
 
         pub inline fn io_adapter(cached: CachedIo) Self {
             return Self{ .cached = cached };
@@ -193,6 +194,26 @@ pub fn IoAdapter(comptime SOURCE: IoSource) type {
                 .CACHED_IO_INTERFACE => self.cached,
                 .PASSED_IO_INTERFACE => passed,
                 .STATIC_IO_INTERFACE_PTR => STATIC.*,
+            };
+        }
+
+        pub inline fn init_to_cached(init: InitIo) CachedIo {
+            switch (comptime SOURCE) {
+                .CACHED_IO_INTERFACE => return init,
+                else => return {},
+            }
+        }
+        pub inline fn init_to_passed(init: InitIo) PassedIo {
+            switch (comptime SOURCE) {
+                .PASSED_IO_INTERFACE => return init,
+                else => return {},
+            }
+        }
+
+        pub inline fn io_adapter_and_passed_from_init(init: InitIo) struct { Self, PassedIo } {
+            return .{
+                Self{ .cached = init_to_cached(init) },
+                init_to_passed(init),
             };
         }
     };
