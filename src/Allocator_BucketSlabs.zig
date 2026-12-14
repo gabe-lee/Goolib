@@ -970,7 +970,7 @@ pub fn GlobalBucketSlabsAlloc(comptime DEF: GlobalDef) type {
         const Lock = LOCK_KIND.lock_type(true);
         const LockInit = LOCK_KIND.init_lock(true);
         const IoType = LOCK_KIND.io_type();
-        const IoInit: IoType = if (NEED_IO) Root.DummyIo.io_undefined else {};
+        const IoInit: IoType = if (NEED_IO) Root.Io.Dummy.io_undefined else {};
         const NEED_IO = IoType != void;
         const THREADLOCAL = DEF.THREAD_SAFETY.use_threadlocal();
         pub const UNIQUE_NAME = DEF.UNIQUE_NAME;

@@ -61,198 +61,200 @@ const DEBUG_VAL = Utils.DebugPrint.debug_val;
 
 pub const Dummy = @import("./Io_Dummy.zig");
 
-pub const IoSourceKind = enum {
-    NO_IO_USE,
-    PASSED_IO_INTERFACE,
-    CACHED_IO_INTERFACE,
-    STATIC_IO_INTERFACE_PTR,
-};
+// pub const IoSourceKind = enum {
+//     NO_IO_USE,
+//     PASSED_IO_INTERFACE,
+//     CACHED_IO_INTERFACE,
+//     STATIC_IO_INTERFACE_PTR,
+// };
 
-pub const IoSource = union(IoSourceKind) {
-    NO_IO_USE: void,
-    PASSED_IO_INTERFACE: void,
-    CACHED_IO_INTERFACE: void,
-    STATIC_IO_INTERFACE_PTR: *const Io,
+// pub const IoSource = union(IoSourceKind) {
+//     NO_IO_USE: void,
+//     PASSED_IO_INTERFACE: void,
+//     CACHED_IO_INTERFACE: void,
+//     STATIC_IO_INTERFACE_PTR: *const Io,
 
-    pub fn no_io() IoSource {
-        return IoSource{ .NO_IO_USE = {} };
-    }
-    pub fn passed_io_interface() IoSource {
-        return IoSource{ .PASSED_IO_INTERFACE = {} };
-    }
-    pub fn cached_io_interface() IoSource {
-        return IoSource{ .CACHED_IO_INTERFACE = {} };
-    }
-    pub fn static_io_interface_ptr(comptime ptr: *const Io) IoSource {
-        return IoSource{ .STATIC_IO_INTERFACE_PTR = ptr };
-    }
+//     pub fn no_io() IoSource {
+//         return IoSource{ .NO_IO_USE = {} };
+//     }
+//     pub fn passed_io_interface() IoSource {
+//         return IoSource{ .PASSED_IO_INTERFACE = {} };
+//     }
+//     pub fn cached_io_interface() IoSource {
+//         return IoSource{ .CACHED_IO_INTERFACE = {} };
+//     }
+//     pub fn static_io_interface_ptr(comptime ptr: *const Io) IoSource {
+//         return IoSource{ .STATIC_IO_INTERFACE_PTR = ptr };
+//     }
 
-    pub fn CachedToPassed(comptime self: IoSource) IoSource {
-        return switch (comptime self) {
-            .NO_IO_USE,
-            .PASSED_IO_INTERFACE,
-            .STATIC_IO_INTERFACE_PTR,
-            => self,
-            .CACHED_IO_INTERFACE => IoSource.passed_io_interface(),
-        };
-    }
+//     pub fn CachedToPassed(comptime self: IoSource) IoSource {
+//         return switch (comptime self) {
+//             .NO_IO_USE,
+//             .PASSED_IO_INTERFACE,
+//             .STATIC_IO_INTERFACE_PTR,
+//             => self,
+//             .CACHED_IO_INTERFACE => IoSource.passed_io_interface(),
+//         };
+//     }
 
-    pub fn STATIC_TYPE(comptime self: IoSource) type {
-        return switch (comptime self) {
-            .NO_IO_USE => void,
-            .PASSED_IO_INTERFACE => void,
-            .CACHED_IO_INTERFACE => void,
-            .STATIC_IO_INTERFACE_PTR => *const Io,
-        };
-    }
-    pub fn STATIC_TYPE_INIT(comptime self: IoSource) self.STATIC_TYPE() {
-        return switch (comptime self) {
-            .NO_IO_USE => {},
-            .PASSED_IO_INTERFACE => {},
-            .CACHED_IO_INTERFACE => {},
-            .STATIC_IO_INTERFACE_PTR => |PTR| PTR,
-        };
-    }
-    pub fn CACHED_TYPE(comptime self: IoSource) type {
-        return switch (comptime self) {
-            .NO_IO_USE => void,
-            .PASSED_IO_INTERFACE => void,
-            .CACHED_IO_INTERFACE => Io,
-            .STATIC_IO_INTERFACE_PTR => void,
-        };
-    }
-    pub fn CACHED_TYPE_INIT(comptime self: IoSource) self.CACHED_TYPE() {
-        return switch (comptime self) {
-            .NO_IO_USE => {},
-            .PASSED_IO_INTERFACE => {},
-            .CACHED_IO_INTERFACE => Dummy.io_undefined,
-            .STATIC_IO_INTERFACE_PTR => {},
-        };
-    }
-    pub fn INIT_TYPE(comptime self: IoSource) type {
-        return switch (comptime self) {
-            .NO_IO_USE => void,
-            .PASSED_IO_INTERFACE => Io,
-            .CACHED_IO_INTERFACE => Io,
-            .STATIC_IO_INTERFACE_PTR => void,
-        };
-    }
-    pub fn INIT_TYPE_NIL(comptime self: IoSource) self.INIT_TYPE() {
-        return switch (comptime self) {
-            .NO_IO_USE => {},
-            .PASSED_IO_INTERFACE => Dummy.io_undefined,
-            .CACHED_IO_INTERFACE => Dummy.io_undefined,
-            .STATIC_IO_INTERFACE_PTR => {},
-        };
-    }
-    pub fn PASSED_TYPE(comptime self: IoSource) type {
-        return switch (comptime self) {
-            .NO_IO_USE => void,
-            .PASSED_IO_INTERFACE => Io,
-            .CACHED_IO_INTERFACE => void,
-            .STATIC_IO_INTERFACE_PTR => void,
-        };
-    }
-    pub fn PASSED_TYPE_NIL(comptime self: IoSource) self.PASSED_TYPE() {
-        return switch (comptime self) {
-            .NO_IO_USE => {},
-            .PASSED_IO_INTERFACE => Dummy.io_undefined,
-            .CACHED_IO_INTERFACE => {},
-            .STATIC_IO_INTERFACE_PTR => {},
-        };
-    }
-    pub fn USE_CACHED(comptime self: IoSource) bool {
-        return self == .CACHED_IO_INTERFACE;
-    }
-    pub fn USE_STATIC(comptime self: IoSource) bool {
-        return self == .STATIC_IO_INTERFACE_PTR;
-    }
-    pub fn USE_PASSED(comptime self: IoSource) bool {
-        return self == .PASSED_IO_INTERFACE;
-    }
-};
+//     pub fn STATIC_TYPE(comptime self: IoSource) type {
+//         return switch (comptime self) {
+//             .NO_IO_USE => void,
+//             .PASSED_IO_INTERFACE => void,
+//             .CACHED_IO_INTERFACE => void,
+//             .STATIC_IO_INTERFACE_PTR => *const Io,
+//         };
+//     }
+//     pub fn STATIC_TYPE_INIT(comptime self: IoSource) self.STATIC_TYPE() {
+//         return switch (comptime self) {
+//             .NO_IO_USE => {},
+//             .PASSED_IO_INTERFACE => {},
+//             .CACHED_IO_INTERFACE => {},
+//             .STATIC_IO_INTERFACE_PTR => |PTR| PTR,
+//         };
+//     }
+//     pub fn CACHED_TYPE(comptime self: IoSource) type {
+//         return switch (comptime self) {
+//             .NO_IO_USE => void,
+//             .PASSED_IO_INTERFACE => void,
+//             .CACHED_IO_INTERFACE => Io,
+//             .STATIC_IO_INTERFACE_PTR => void,
+//         };
+//     }
+//     pub fn CACHED_TYPE_INIT(comptime self: IoSource) self.CACHED_TYPE() {
+//         return switch (comptime self) {
+//             .NO_IO_USE => {},
+//             .PASSED_IO_INTERFACE => {},
+//             .CACHED_IO_INTERFACE => Dummy.io_undefined,
+//             .STATIC_IO_INTERFACE_PTR => {},
+//         };
+//     }
+//     pub fn INIT_TYPE(comptime self: IoSource) type {
+//         return switch (comptime self) {
+//             .NO_IO_USE => void,
+//             .PASSED_IO_INTERFACE => Io,
+//             .CACHED_IO_INTERFACE => Io,
+//             .STATIC_IO_INTERFACE_PTR => void,
+//         };
+//     }
+//     pub fn INIT_TYPE_NIL(comptime self: IoSource) self.INIT_TYPE() {
+//         return switch (comptime self) {
+//             .NO_IO_USE => {},
+//             .PASSED_IO_INTERFACE => Dummy.io_undefined,
+//             .CACHED_IO_INTERFACE => Dummy.io_undefined,
+//             .STATIC_IO_INTERFACE_PTR => {},
+//         };
+//     }
+//     pub fn PASSED_TYPE(comptime self: IoSource) type {
+//         return switch (comptime self) {
+//             .NO_IO_USE => void,
+//             .PASSED_IO_INTERFACE => Io,
+//             .CACHED_IO_INTERFACE => void,
+//             .STATIC_IO_INTERFACE_PTR => void,
+//         };
+//     }
+//     pub fn PASSED_TYPE_NIL(comptime self: IoSource) self.PASSED_TYPE() {
+//         return switch (comptime self) {
+//             .NO_IO_USE => {},
+//             .PASSED_IO_INTERFACE => Dummy.io_undefined,
+//             .CACHED_IO_INTERFACE => {},
+//             .STATIC_IO_INTERFACE_PTR => {},
+//         };
+//     }
+//     pub fn USE_CACHED(comptime self: IoSource) bool {
+//         return self == .CACHED_IO_INTERFACE;
+//     }
+//     pub fn USE_STATIC(comptime self: IoSource) bool {
+//         return self == .STATIC_IO_INTERFACE_PTR;
+//     }
+//     pub fn USE_PASSED(comptime self: IoSource) bool {
+//         return self == .PASSED_IO_INTERFACE;
+//     }
+// };
 
-pub fn IoAdapter(comptime SOURCE: IoSource) type {
-    return struct {
-        const Self = @This();
+// pub fn IoAdapter(comptime SOURCE: IoSource) type {
+//     return struct {
+//         const Self = @This();
 
-        const STATIC: SOURCE.STATIC_TYPE() = SOURCE.STATIC_TYPE_INIT();
-        cached: SOURCE.CACHED_TYPE() = SOURCE.CACHED_TYPE_INIT(),
+//         const STATIC: SOURCE.STATIC_TYPE() = SOURCE.STATIC_TYPE_INIT();
+//         cached: SOURCE.CACHED_TYPE() = SOURCE.CACHED_TYPE_INIT(),
 
-        pub const StaticIo = SOURCE.STATIC_TYPE();
-        pub const CachedIo = SOURCE.CACHED_TYPE();
-        pub const PassedIo = SOURCE.PASSED_TYPE();
-        pub const InitIo = SOURCE.INIT_TYPE();
+//         pub const StaticIo = SOURCE.STATIC_TYPE();
+//         pub const CachedIo = SOURCE.CACHED_TYPE();
+//         pub const PassedIo = SOURCE.PASSED_TYPE();
+//         pub const InitIo = SOURCE.INIT_TYPE();
 
-        pub inline fn io_adapter(cached: CachedIo) Self {
-            return Self{ .cached = cached };
-        }
+//         pub inline fn io_adapter(cached: CachedIo) Self {
+//             return Self{ .cached = cached };
+//         }
 
-        pub inline fn io(self: Self, passed: PassedIo) Io {
-            return switch (comptime SOURCE) {
-                .NO_IO_USE => Dummy.io_undefined,
-                .CACHED_IO_INTERFACE => self.cached,
-                .PASSED_IO_INTERFACE => passed,
-                .STATIC_IO_INTERFACE_PTR => STATIC.*,
-            };
-        }
+//         pub inline fn io(self: Self, passed: PassedIo) Io {
+//             return switch (comptime SOURCE) {
+//                 .NO_IO_USE => Dummy.io_undefined,
+//                 .CACHED_IO_INTERFACE => self.cached,
+//                 .PASSED_IO_INTERFACE => passed,
+//                 .STATIC_IO_INTERFACE_PTR => STATIC.*,
+//             };
+//         }
 
-        pub inline fn init_to_cached(init: InitIo) CachedIo {
-            switch (comptime SOURCE) {
-                .CACHED_IO_INTERFACE => return init,
-                else => return {},
-            }
-        }
-        pub inline fn init_to_passed(init: InitIo) PassedIo {
-            switch (comptime SOURCE) {
-                .PASSED_IO_INTERFACE => return init,
-                else => return {},
-            }
-        }
+//         pub inline fn init_to_cached(init: InitIo) CachedIo {
+//             switch (comptime SOURCE) {
+//                 .CACHED_IO_INTERFACE => return init,
+//                 else => return {},
+//             }
+//         }
+//         pub inline fn init_to_passed(init: InitIo) PassedIo {
+//             switch (comptime SOURCE) {
+//                 .PASSED_IO_INTERFACE => return init,
+//                 else => return {},
+//             }
+//         }
 
-        pub inline fn io_adapter_from_init(init: InitIo) Self {
-            Self{ .cached = init_to_cached(init) };
-        }
+//         pub inline fn io_adapter_from_init(init: InitIo) Self {
+//             Self{ .cached = init_to_cached(init) };
+//         }
 
-        pub inline fn io_adapter_and_passed_from_init(init: InitIo) struct { Self, PassedIo } {
-            return .{
-                Self{ .cached = init_to_cached(init) },
-                init_to_passed(init),
-            };
-        }
+//         pub inline fn io_adapter_and_passed_from_init(init: InitIo) struct { Self, PassedIo } {
+//             return .{
+//                 Self{ .cached = init_to_cached(init) },
+//                 init_to_passed(init),
+//             };
+//         }
 
-        pub inline fn io_from_init(init: InitIo) Io {
-            const self, const passed = io_adapter_and_passed_from_init(init);
-            return self.io(passed);
-        }
-    };
-}
+//         pub inline fn io_from_init(init: InitIo) Io {
+//             const self, const passed = io_adapter_and_passed_from_init(init);
+//             return self.io(passed);
+//         }
+//     };
+// }
 
-pub fn IoAdapterNoIo() type {
-    return IoAdapter(.no_io());
-}
-pub fn IoAdapterCached() type {
-    return IoAdapter(.cached_io_interface());
-}
-pub fn IoAdapterPassed() type {
-    return IoAdapter(.passed_io_interface());
-}
-pub fn IoAdapterStaticPtr(comptime ptr: *const Io) type {
-    return IoAdapter(.static_io_interface_ptr(ptr));
-}
+// pub fn IoAdapterNoIo() type {
+//     return IoAdapter(.no_io());
+// }
+// pub fn IoAdapterCached() type {
+//     return IoAdapter(.cached_io_interface());
+// }
+// pub fn IoAdapterPassed() type {
+//     return IoAdapter(.passed_io_interface());
+// }
+// pub fn IoAdapterStaticPtr(comptime ptr: *const Io) type {
+//     return IoAdapter(.static_io_interface_ptr(ptr));
+// }
 
-pub inline fn io_adapter_no_io() IoAdapterNoIo() {
-    return IoAdapterNoIo(){};
-}
+// pub inline fn io_adapter_no_io() IoAdapterNoIo() {
+//     return IoAdapterNoIo(){};
+// }
 
-pub inline fn io_adapter_cached(cached: Io) IoAdapterCached() {
-    return IoAdapterCached().io_adapter(cached);
-}
+// pub inline fn io_adapter_cached(cached: Io) IoAdapterCached() {
+//     return IoAdapterCached().io_adapter(cached);
+// }
 
-pub inline fn io_adapter_passed() IoAdapterPassed() {
-    return IoAdapterPassed().io_adapter({});
-}
+// pub inline fn io_adapter_passed() IoAdapterPassed() {
+//     return IoAdapterPassed().io_adapter({});
+// }
 
-pub inline fn io_adapter_static_ptr(comptime ptr: *const Io) IoAdapterStaticPtr(ptr) {
-    return IoAdapterStaticPtr(ptr).io_adapter({});
-}
+// pub inline fn io_adapter_static_ptr(comptime ptr: *const Io) IoAdapterStaticPtr(ptr) {
+//     return IoAdapterStaticPtr(ptr).io_adapter({});
+// }
+
+// pub const IoProvider = fn () Io;

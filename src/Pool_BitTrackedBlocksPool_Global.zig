@@ -1082,10 +1082,10 @@ pub fn GlobalMultiTypeBitTrackedPool(comptime GDEF: GlobalDef) type {
         }
         const global = if (USE_THREADLOCAL) struct {
             threadlocal var alloc: Allocator = Root.Allocator.Dummy.allocator_panic_free_noop;
-            threadlocal var io: Io = Root.DummyIo.io_undefined;
+            threadlocal var io: Io = Root.Io.Dummy.io_undefined;
         } else struct {
             var alloc: Allocator = Root.Allocator.Dummy.allocator_panic_free_noop;
-            var io: Io = Root.DummyIo.io_undefined;
+            var io: Io = Root.Io.Dummy.io_undefined;
         };
 
         const NONE_IO = POOL_LOCK_MODE.io_type() == void and BLOCK_LOCK_MODE.io_type() == void and ELEM_LOCK_MODE.io_type() == void;
