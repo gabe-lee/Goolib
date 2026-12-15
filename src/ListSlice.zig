@@ -514,8 +514,9 @@ pub fn ListSlice(comptime DEF: ListDef) type {
 
         pub const IMPL = INTERNAL.GLSInternal(LIST_DEF, _NUM_FIELDS, _E_INT, _FIELD_ENUM, _ORDERED_FIELD_NAMES, _ORDERED_FIELD_TYPES, _ORDERED_FIELD_OFFSETS);
         const HAS_ROOT_OFFSET = IMPL.HAS_ROOT_OFFSET;
-        const IS_REFERENCE = IMPL.IS_REFERENCE;
-        const IS_ALLOCATED = IMPL.IS_ALLOCATED;
+        pub const IS_REFERENCE = IMPL.IS_REFERENCE;
+        pub const IS_MUTABLE = IMPL.OWNERSHIP != .REFERENCED_IMMUTABLE;
+        pub const IS_ALLOCATED = IMPL.IS_ALLOCATED;
         const IS_GAP_BUFFER = IMPL.IS_GAP;
         pub const FieldType = IMPL.FieldType;
         pub const FilterFnRT = IMPL.FilterFnRT;
@@ -835,8 +836,16 @@ pub fn ListSlice(comptime DEF: ListDef) type {
         pub inline fn zig_slice(self: ListSelf, start: IDX, end_exclusive: IDX) []ELEM {
             return IMPL.zig_slice(self, start, end_exclusive);
         }
+        /// Allows slicing all the way up to the data capacity
+        pub inline fn zig_slice_within_cap(self: ListSelf, start: IDX, end_exclusive: IDX) []ELEM {
+            return IMPL.zig_slice_within_cap(self, start, end_exclusive, false);
+        }
         pub inline fn zig_slice_const(self: ListSelf, start: IDX, end_exclusive: IDX) []const ELEM {
             return IMPL.zig_slice_const(self, start, end_exclusive);
+        }
+        /// Allows slicing all the way up to the data capacity
+        pub inline fn zig_slice_within_cap_const(self: ListSelf, start: IDX, end_exclusive: IDX) []const ELEM {
+            return IMPL.zig_slice_within_cap(self, start, end_exclusive, true);
         }
         pub inline fn zig_slice_from_start(self: ListSelf, end_exclusive: IDX) []ELEM {
             return IMPL.zig_slice_from_start(self, end_exclusive);
@@ -885,8 +894,19 @@ pub fn ListSlice(comptime DEF: ListDef) type {
         pub inline fn zig_split_slices_in_order_entire(self: ListSelf) [2][]ELEM {
             return IMPL.zig_split_slices_in_order_entire(self);
         }
+
         pub inline fn zig_split_slices_in_order_entire_const(self: ListSelf) [2][]const ELEM {
             return IMPL.zig_split_slices_in_order_entire_const(self);
+        }
+        /// Returns up to two contiguous slices that, in order, represent
+        /// `[len, cap)` (the unused data between len and cap).
+        pub inline fn zig_split_slices_in_order_unused(self: ListSelf) [2][]ELEM {
+            return IMPL.zig_split_slices_in_order_unused(self, false);
+        }
+        /// Returns up to two contiguous slices that, in order, represent
+        /// `[len, cap)` (the unused data between len and cap).
+        pub inline fn zig_split_slices_in_order_unused_const(self: ListSelf) [2][]const ELEM {
+            return IMPL.zig_split_slices_in_order_unused(self, true);
         }
         //****************
         // SLICE MOVEMENT

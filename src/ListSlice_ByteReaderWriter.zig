@@ -77,7 +77,6 @@ const DeleteMode = GLS.DeleteMode;
 const DeleteReturnMode = GLS.DeleteReturnMode;
 const FilterMode = GLS.FilterMode;
 const TrackMaxStackMode = GLS.TrackMaxStackMode;
-const Order = GLS.Order;
 const TraverserError = GLS.TraverserError;
 const FindOneMode = GLS.FindOneMode;
 
@@ -85,7 +84,7 @@ pub const ByteReaderWriterMode = enum {
     /// Read data range `[0..list.get_len()]`, and stop when the end is reached
     READER_FIXED,
     /// Read data, but when the end is reached, attempt to fill the list
-    /// with more data from th source stream `std.Io.Reader`
+    /// with more data from the source stream `std.Io.Reader`
     READER_WITH_SOURCE_STREAM,
     /// Write data in the range `[0..list.get_cap()]`, disallow writing beyond cap.
     /// This will grow the list data len for writes beyond `list.get_len()`
@@ -104,11 +103,19 @@ pub const ByteReaderWriterMode = enum {
     /// a source stream `std.Io.Reader` like `.READER_WITH_SOURCE_STREAM` mode, if you want to manually write
     /// AND have a source stream, you must manually write in the source stream data.
     READER_WRITER_WITH_GROW_ALLOCATOR,
+
+    pub fn to_fixed(comptime self: ByteReaderWriterMode) ByteReaderWriterMode {
+        return switch (comptime self) {
+            .READER_WITH_SOURCE_STREAM => .READER_FIXED,
+            .READER_WRITER_WITH_GROW_ALLOCATOR => .READER_WRITER_FIXED,
+            .WRITER_WITH_GROW_ALLOCATOR => .WRITER_FIXED,
+            else => self,
+        };
+    }
 };
 
 pub const ErrKind = enum {
     NONE,
-    OUT_OF_DATA,
     UNEXPECTED_BYTES,
     INVALID_BOOL,
     INVALID_ENUM_TAG,
@@ -120,26 +127,27 @@ pub const ErrKind = enum {
     REFILL_FAILED,
     IO_FAILED,
     BUFFER_FULL, // useful if the same Diag is reused for writers
+    //
+    OUT_OF_DATA,
+    STREAM_READ_ERROR,
+    READ_BEYOND_WRITE_POS,
+    SEEK_BEFORE_DATA_START,
+    SEEK_BEYOND_DATA_END,
 };
 
 pub const Op = enum {
     NONE,
-    TAKE,
-    VIEW,
-    READ,
-    READ_EXACT,
-    PEEK,
-    SKIP,
-    EXPECT,
-    ALIGN,
-    READ_INT,
-    READ_STRUCT,
-    READ_ENUM,
-    READ_LEB128,
-    SCOPE_BEGIN,
-    SCOPE_END,
-    REFILL,
-    SEEK,
+    READ_N,
+    READ_UP_TO_N,
+    PEEK_N,
+    PEEK_UP_TO_N,
+    SKIP_READ_N,
+    SKIP_READ_UP_TO_N,
+    SKIP_READ_TO_ALIGN,
+    SUB_READ_N,
+    SUB_READ_UP_TO_N,
+    SUB_READ_WRITE_N_FROM_READ_POS,
+    SUB_READ_WRITE_UP_TO_N_FROM_READ_POS,
 };
 
 pub const ReaderWriterDef = struct {
@@ -162,19 +170,54 @@ pub const ReaderWriterDef = struct {
     READS_REMOVE_BYTES_FROM_START_OF_LIST: bool = false,
     /// Override the index type from the ListSlice with a different index type for the ByteReaderWriter
     INDEX_TYPE_OVERRIDE: ?type = null,
+
+    pub fn to_sub_reader(comptime self: ReaderWriterDef) ReaderWriterDef {
+        return ReaderWriterDef{
+            .MODE = .READER_FIXED,
+            .ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR = false,
+            .GROWTH_CHUNK_SIZE = 0,
+            .ERROR_INFO_SAVED_BYTES = self.ERROR_INFO_SAVED_BYTES,
+            .READS_REMOVE_BYTES_FROM_START_OF_LIST = false,
+            .INDEX_TYPE_OVERRIDE = self.INDEX_TYPE_OVERRIDE,
+        };
+    }
+
+    pub fn to_sub_writer(comptime self: ReaderWriterDef) ReaderWriterDef {
+        return ReaderWriterDef{
+            .MODE = .WRITER_FIXED,
+            .ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR = false,
+            .GROWTH_CHUNK_SIZE = 0,
+            .ERROR_INFO_SAVED_BYTES = self.ERROR_INFO_SAVED_BYTES,
+            .READS_REMOVE_BYTES_FROM_START_OF_LIST = false,
+            .INDEX_TYPE_OVERRIDE = self.INDEX_TYPE_OVERRIDE,
+        };
+    }
+
+    pub fn to_sub_reader_writer(comptime self: ReaderWriterDef) ReaderWriterDef {
+        return ReaderWriterDef{
+            .MODE = .READER_WRITER_FIXED,
+            .ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR = self.ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR,
+            .GROWTH_CHUNK_SIZE = 0,
+            .ERROR_INFO_SAVED_BYTES = self.ERROR_INFO_SAVED_BYTES,
+            .READS_REMOVE_BYTES_FROM_START_OF_LIST = false,
+            .INDEX_TYPE_OVERRIDE = self.INDEX_TYPE_OVERRIDE,
+        };
+    }
 };
 
 pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWriterDef) type {
     ct_assert_with_reason(LIST_DEF.ELEM == u8, @src(), "ByteReaderWriter is not compatible with any element type that is not `u8`, got `{s}`", .{@typeName(LIST_DEF.ELEM)});
-    ct_assert_with_reason(LIST_DEF.OWNERSHIP == .OWNED_ALLOCATED or (RW_DEF.MODE != .READER_WITH_SOURCE_STREAM and RW_DEF.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and RW_DEF.MODE != .WRITER_WITH_GROW_ALLOCATOR), @src(), "cannot use a mode that grows the backing list when the backing list is not `.OWNED_ALLOCATED`, got `{s}`", .{@tagName(LIST_DEF.OWNERSHIP)});
+    ct_assert_with_reason(LIST_DEF.OWNERSHIP == .OWNED_ALLOCATED or (RW_DEF.MODE != .READER_WITH_SOURCE_STREAM and RW_DEF.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and RW_DEF.MODE != .WRITER_WITH_GROW_ALLOCATOR), @src(), "cannot use a mode that grows the backing list when the backing list is not `.OWNED_ALLOCATED`, got mode `{s}` with ownership `{s}`", .{ @tagName(RW_DEF.MODE), @tagName(LIST_DEF.OWNERSHIP) });
+    ct_assert_with_reason((RW_DEF.MODE != .READER_WRITER_FIXED and RW_DEF.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and RW_DEF.MODE != .WRITER_FIXED and RW_DEF.MODE != .WRITER_WITH_GROW_ALLOCATOR) or (LIST_DEF.OWNERSHIP != .REFERENCED_IMMUTABLE), @src(), "cannot use a mode that writes to the list when the backing list is `.REFERENCED_IMMUTABLE`, got mode `{s}`", .{@tagName(RW_DEF.MODE)});
     if (comptime RW_DEF.INDEX_TYPE_OVERRIDE) |IDX_OVER| ct_assert_with_reason(Type.type_is_unsigned_int(IDX_OVER), @src(), "override index type MUST be an unsigned integer type, got type `{s}`", .{@typeName(IDX_OVER)});
     return struct {
         const Self = @This();
         const List = ListSlice(LIST_DEF);
         const LIDX = LIST_DEF.IDX;
         const IDX = if (RW_DEF.INDEX_TYPE_OVERRIDE) |IDX_OVR| IDX_OVR else LIST_DEF.IDX;
+        const SIDX = @Int(.signed, @bitSizeOf(IDX));
         const GROWTH = RW_DEF.GROWTH_CHUNK_SIZE;
-        const FORCE_READ_BEFORE_WRITE = RW_DEF.ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR;
+        const FORCE_READ_BEFORE_WRITE = READ and WRITE and RW_DEF.ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR;
         const READS_REMOVE_BYTES = RW_DEF.READS_REMOVE_BYTES_FROM_START_OF_LIST;
         const ERR_SAVED_BYTES = RW_DEF.ERROR_INFO_SAVED_BYTES;
         const READ = switch (RW_DEF.MODE) {
@@ -196,20 +239,40 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         const PassedAlloc = if (CAN_GROW) List.Alloc.PassedAlloc else void;
         const PASSED_ALLOC_NIL: PassedAlloc = if (CAN_GROW) List.Alloc.NilPassedAlloc else {};
 
+        /// The backing data itself. This may be the original data or a sub-slice of the original data.
         list: *List,
         /// Absolute position that the local read/write position are offset from.
         /// Propagated to child reader/writers. Acts as an absolute marker into the
         /// original data, regardless of streaming, read-discard mode, or sub-readers/sub-writers
         /// over slices of the original data.
         absolute_base_pos: IDX = 0,
+        /// Local read position relative to the List/Slice index 0 (this may not be relative to the
+        /// actual start of the original data if using mode `.READS_REMOVE_BYTES_FROM_START_OF_LIST` or if
+        /// this reader is a sub-reader of another)
         local_read_pos: if (READ) IDX else void = if (READ) 0 else {},
+        /// Local write position relative to the List/Slice index 0 (this may not be relative to the
+        /// actual start of the original data if using mode `.READS_REMOVE_BYTES_FROM_START_OF_LIST` or if
+        /// this writer is a sub-writer of another)
         local_write_pos: if (WRITE) IDX else void = if (WRITE) 0 else {},
+        /// The 'passed allocator' type needed by the ListSlice, if any. It is cached here for ergonomics,
+        /// the user must be aware of what methods may grow the list and allocate.
         passed_alloc: PassedAlloc = PASSED_ALLOC_NIL,
         /// If in `.READER_WITH_SOURCE_STREAM` mode, this is the source std.Io.Reader
         /// that will be drawn from to fill the list with more data if there is not enough to read from.
         source_stream: SourceStream = SOURCE_STREAM_NIL,
-        endian: Endian = .little,
+        /// The endianness the read data from the source in.
+        read_endian: Endian = .little,
+        /// The endianness to write data to the dest in.
+        write_endian: Endian = .little,
+        /// Info about any error that occured during the previous operation. It gets reset at the
+        /// beginning of each new operation, but is safe to copy.
         err_info: ?ErrorInfo = null,
+
+        const SubReaderList = List.SliceConst;
+        const SubWriterList = List.Slice;
+        const SubReader = if (READ) ByteReaderWriter(SubReaderList, RW_DEF.to_sub_reader()) else void;
+        const SubWriter = if (WRITE) ByteReaderWriter(SubWriterList, RW_DEF.to_sub_writer()) else void;
+        const SubReaderWriter = if (READ and WRITE) ByteReaderWriter(SubWriterList, RW_DEF.to_sub_reader_writer()) else void;
 
         pub const ErrorInfo = struct {
             /// absolute byte offset the error occured at
@@ -222,7 +285,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             op: Op = .NONE,
 
             /// Bytes the operation needed in order to succeed
-            expected_len: IDX = 0,
+            required_len: IDX = 0,
 
             /// Bytes actually available at the failure point
             available_len: IDX = 0,
@@ -231,13 +294,10 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             expected_bytes: []const u8 = "",
 
             /// Inline copy of the bytes actually found.
-            got_bytes: SavedBytes = .{},
+            found_bytes: SavedBytes = .{},
 
-            /// Raw scalar value for value reads/writes
-            got_value: u64 = 0,
-
-            /// Underlying error, if any
-            cause: ?anyerror = null,
+            /// Underlying error
+            err: anyerror = null,
 
             pub const SavedBytes = struct {
                 bytes: [ERR_SAVED_BYTES]u8 = @splat(0),
@@ -247,11 +307,17 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     return self.bytes[0..self.len];
                 }
 
-                pub fn from(src: []const u8) SavedBytes {
+                pub fn from(src: [2][]const u8) SavedBytes {
                     var out: SavedBytes = .{};
-                    const n = @min(src.len, ERR_SAVED_BYTES);
-                    @memcpy(out.bytes[0..n], src[0..n]);
-                    out.len = @intCast(n);
+                    const n1: usize = @min(src[0].len, ERR_SAVED_BYTES);
+                    @memcpy(out.bytes[0..n1], src[0][0..n1]);
+                    out.len = @intCast(n1);
+                    if (comptime SECOND_SLICE) {
+                        const lim2: usize = ERR_SAVED_BYTES - n1;
+                        const n2: usize = @min(src[1].len, lim2);
+                        @memcpy(out.bytes[n1 .. n1 + n2], src[1][0..n2]);
+                        out.len += @intCast(n2);
+                    }
                     return out;
                 }
             };
@@ -262,14 +328,32 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             absolute_base_position: IDX = 0,
         };
 
-        fn assert_read(comptime src: SourceLoc) void {
+        inline fn clear_err(self: *Self) void {
+            self.err_info = null;
+        }
+
+        inline fn assert_read(comptime src: SourceLoc) void {
             ct_assert_with_reason(READ, src, "not in a read mode", .{});
         }
-        fn assert_write(comptime src: SourceLoc) void {
+        inline fn assert_write(comptime src: SourceLoc) void {
             ct_assert_with_reason(WRITE, src, "not in a write mode", .{});
         }
-        fn assert_can_grow(comptime src: SourceLoc) void {
+        inline fn assert_can_grow(comptime src: SourceLoc) void {
             ct_assert_with_reason(CAN_GROW, src, "not in a growble mode", .{});
+        }
+        inline fn assert_no_read_remove(comptime src: SourceLoc) void {
+            ct_assert_with_reason(!READ or !READS_REMOVE_BYTES, src, "not available when read operations remove bytes from the beginning of the list", .{});
+        }
+        inline fn assert_stream_in(comptime src: SourceLoc) void {
+            ct_assert_with_reason(HAS_SOURCE_STREAM, src, "only available in `.READER_WITH_SOURCE_STREAM` mode when a std.Io.Reader source is given to stream additional data in as needed", .{});
+        }
+
+        inline fn abs_read(self: Self) IDX {
+            return self.absolute_base_pos + self.local_read_pos;
+        }
+
+        inline fn abs_write(self: Self) IDX {
+            return self.absolute_base_pos + self.local_write_pos;
         }
 
         pub fn init(list: *List, passed_alloc: PassedAlloc, source_stream: SourceStream, extra: InitExtraOpts) Self {
@@ -282,64 +366,357 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             };
         }
 
-        fn make_error(self: *Self, op: Op, kind: ErrKind, external_err: ?anyerror) void {
-            // TODO
+        inline fn make_error(self: *Self, offset: IDX, op: Op, kind: ErrKind, avalable_len: IDX, required_len: IDX, expected_bytes: ?[]const u8, found_bytes: [2][]const u8, err: anyerror, comptime PAYLOAD: type) anyerror!PAYLOAD {
+            if (self.err_info == null) {
+                self.err_info = ErrorInfo{
+                    .err = err,
+                    .err_kind = kind,
+                    .op = op,
+                    .offset = offset,
+                    .available_len = avalable_len,
+                    .required_len = required_len,
+                    .expected_bytes = if (expected_bytes) |exp| exp else &.{},
+                    .found_bytes = .from(found_bytes),
+                };
+                return err;
+            }
         }
 
-        fn fill_from_stream(self: *Self, min_bytes: IDX, comptime REQUIRE_MIN: bool) anyerror!void {
-            // TODO
+        const ErrorAndCount = struct {
+            err: ?anyerror = null,
+            count: IDX = 0,
+
+            pub fn new_err(e: anyerror) ErrorAndCount {
+                return ErrorAndCount{ .err = e };
+            }
+            pub fn new_err_count(e: anyerror, cnt: IDX) ErrorAndCount {
+                return ErrorAndCount{ .err = e, .count = cnt };
+            }
+            pub fn new_count(cnt: IDX) ErrorAndCount {
+                return ErrorAndCount{ .count = cnt };
+            }
+
+            pub fn has_err(self: ErrorAndCount) bool {
+                return self.err != null;
+            }
+        };
+
+        fn fill_from_stream(self: *Self, want_bytes: IDX) ErrorAndCount {
+            if (self.list.get_unused_space() < num_cast(want_bytes, LIDX)) {
+                const grow = want_bytes + RW_DEF.GROWTH_CHUNK_SIZE;
+                self.list.grow(self.list.get_len() + grow, .GROW_EXACT_NEEDED, self.passed_alloc);
+            }
+            const unused_slices = self.list.zig_split_slices_in_order_unused();
+            const need_read_1 = @min(num_cast(unused_slices[0].len, IDX), want_bytes);
+            const need_read_2 = want_bytes - need_read_1;
+            const got_read_1 = @as(*std.Io.Reader, self.source_stream).readSliceShort(unused_slices[0][0..need_read_1]) catch |e| return .new_err(e);
+            self.list.incr_len_unchecked(@intCast(got_read_1));
+            const got_read_2 = if (got_read_1 == need_read_1 and need_read_2 > 0) (@as(*std.Io.Reader, self.source_stream).readSliceShort(unused_slices[1][0..need_read_2]) catch |e| return .new_err_count(e, got_read_1)) else 0;
+            self.list.incr_len_unchecked(@intCast(got_read_2));
+            const got_read = num_cast(got_read_1 + got_read_2, IDX);
+            return .new_count(got_read);
         }
 
         inline fn available_to_read_without_stream_in(self: *const Self) IDX {
             return num_cast(self.list.get_len() - num_cast(self.local_read_pos, LIDX), IDX);
         }
 
-        inline fn read_n_to_dest(self: *Self, start: IDX, n: IDX, dest: [*]u8) void {
-            return self.read_to_dest(start, start + n, dest);
-        }
-
-        fn read_to_dest(self: *Self, start: IDX, end_excl: IDX, dest: [*]u8) void {
-            const read_start = num_cast(self.local_read_pos, LIDX);
-            const read_end = read_start + num_cast(bytes, LIDX);
-            const slices = self.list.zig_split_slices_in_order_const(read_start, read_end);
-            @memcpy(dest[0..slices[0].len], slices[0]);
+        fn copy_to_dest(noalias src_1: [*]const u8, len_1: usize, noalias src_2: [*]const u8, len_2: usize, noalias dst: [*]u8) void {
+            @memcpy(dst[0..len_1], src_1[0..len_1]);
             if (comptime SECOND_SLICE) {
-                if (slices[1].len > 0) {
-                    @memcpy(dest[slices[0].len..(slices[0].len + slices[1].len)], slices[1]);
+                if (len_2 > 0) {
+                    @memcpy(dst[len_1..(len_1 + len_2)], src_2[0..len_2]);
                 }
             }
+        }
+
+        inline fn read_to_dest(self: *Self, count: IDX, dest: [*]u8) void {
+            const slices = self.get_read_slices(count);
+            copy_to_dest(slices[0].ptr, slices[0].len, slices[1].ptr, slices[1].len, dest);
+        }
+
+        fn read_to_type(self: *Self, comptime T: type, dest: *T) void {
+            const read_start = num_cast(self.local_read_pos, LIDX);
+            if (comptime SECOND_SLICE) {
+                const read_end = read_start + @sizeOf(T);
+                const slices = self.list.zig_split_slices_in_order_const(read_start, read_end);
+                const dest_bytes: [*]u8 = @ptrCast(@alignCast(dest));
+                copy_to_dest(slices[0].ptr, slices[0].len, slices[1].ptr, slices[1].len, dest_bytes);
+            } else {
+                const src_byte_ptr: *const u8 = self.list.get_ptr_const(read_start);
+                const src: *align(1) const T = @ptrCast(@alignCast(src_byte_ptr));
+                dest.* = src.*;
+            }
+        }
+
+        inline fn get_read_slices(self: *const Self, count: IDX) [2][]const u8 {
+            const read_start = num_cast(self.local_read_pos, LIDX);
+            const read_end = read_start + num_cast(count, LIDX);
+            return self.list.zig_split_slices_in_order_const(read_start, read_end);
         }
 
         inline fn advance_read_pos(self: *Self, count: IDX) void {
             if (comptime READS_REMOVE_BYTES) {
                 self.list.delete_range(0, num_cast(count, LIDX));
                 self.absolute_base_pos += count;
+                self.local_write_pos -= count;
+                self.local_read_pos = 0;
             } else {
                 self.local_read_pos += count;
             }
         }
 
-        pub fn read_n(self: *Self, bytes: IDX, dest: [*]u8) anyerror!void {
-            assert_read(@src());
+        fn read_op_internal(self: *Self, byte_count: IDX, dest: [*]u8, comptime OP: Op, comptime USAGE: Copy, comptime EXACT: Exact, comptime ADVANCE: Advance) anyerror!(if (USAGE == .SUB_READ_BYTES) struct { SubReader, IDX } else if (USAGE == .SUB_READ_WRITE_BYTES) struct { SubReaderWriter, IDX } else IDX) {
+            const OUT = anyerror!(if (USAGE == .SUB_READ_BYTES) struct { SubReader, IDX } else IDX);
+            self.err_info = null;
             const available_now = self.available_to_read_without_stream_in();
-            if (available_now < bytes) {
+            if (available_now < byte_count) {
                 if (comptime HAS_SOURCE_STREAM) {
-                    const extra_needed = bytes - available_now;
-                    self.fill_from_stream(extra_needed, true) catch |e| {
-                        self.make_error(.READ_EXACT, .OUT_OF_DATA, e);
-                        return e;
-                    };
-                } else {
-                    self.make_error(.READ_EXACT, .OUT_OF_DATA, null);
-                    return error.BYTE_READER_OUT_OF_DATA;
+                    const extra_needed = byte_count - available_now;
+                    // Even if mode is .SKIP_BYTES, we still need to put the real bytes from the stream
+                    // into the backing list so they exist if we ever seek backward to check them
+                    const fill_result = self.fill_from_stream(extra_needed, true);
+                    if (fill_result.err) |e| {
+                        return self.make_error(self.abs_read(), OP, .STREAM_READ_ERROR, available_now, byte_count, null, self.get_read_slices(available_now), e, OUT);
+                    }
+                    if (comptime EXACT == .EXACT_BYTES_REQUIRED) {
+                        if (fill_result.count < extra_needed) {
+                            return self.make_error(self.abs_read(), OP, .OUT_OF_DATA, available_now + fill_result.count, byte_count, null, self.get_read_slices(available_now + fill_result.count), Error.BYTE_READER_OUT_OF_DATA, OUT);
+                        }
+                    }
+                } else if (comptime EXACT == .EXACT_BYTES_REQUIRED) {
+                    return self.make_error(self.abs_read(), OP, .OUT_OF_DATA, available_now, byte_count, null, self.get_read_slices(available_now), Error.BYTE_READER_OUT_OF_DATA, OUT);
                 }
             }
             if (comptime FORCE_READ_BEFORE_WRITE) {
-                // CHECKPOINT
-                // TODO Check if read would exceed write pos.
+                if (self.local_read_pos + byte_count > self.local_write_pos) {
+                    return self.make_error(self.abs_read(), OP, .READ_BEYOND_WRITE_POS, self.local_write_pos - self.local_read_pos, byte_count, null, self.get_read_slices(self.local_write_pos - self.local_read_pos), Error.BYTE_READER_READ_BEYOND_WRITE_POS, IDX);
+                }
             }
-            self.read_n_to_dest(self.local_read_pos, bytes, dest);
-            self.advance_read_pos(bytes);
+            const read_count = if (comptime EXACT == .EXACT_BYTES_REQUIRED) byte_count else @min(self.available_to_read_without_stream_in(), byte_count);
+            if (comptime USAGE == .COPY_BYTES) {
+                self.read_n_to_dest(self.local_read_pos, read_count, dest);
+            } else if (comptime USAGE == .SUB_READ_BYTES) {
+                const sub = SubReader{
+                    .list = self.list.slice_const(@intCast(self.local_read_pos), num_cast(self.local_read_pos, LIDX) + num_cast(read_count, LIDX)),
+                    .absolute_base_pos = self.absolute_base_pos + self.local_read_pos,
+                    .read_endian = self.read_endian,
+                };
+                self.advance_read_pos(read_count);
+                return .{ sub, read_count };
+            } else if (comptime USAGE == .SUB_READ_WRITE_BYTES) {
+                const sub = SubReaderWriter{
+                    .list = self.list.slice(@intCast(self.local_read_pos), num_cast(self.local_read_pos, LIDX) + num_cast(read_count, LIDX)),
+                    .absolute_base_pos = self.absolute_base_pos + self.local_read_pos,
+                    .read_endian = self.read_endian,
+                    .write_endian = self.write_endian,
+                };
+                self.advance_read_pos(read_count);
+                return .{ sub, read_count };
+            }
+            if (comptime ADVANCE == .ADVANCE_READ_POS) {
+                self.advance_read_pos(read_count);
+            }
+            return read_count;
+        }
+
+        /// Seeks the read position to the specified offset from the designated origin. Direction can be
+        /// positive or negative.
+        pub inline fn seek_read(self: *Self, comptime ORIGIN: SeekOrigin, offset: SIDX) anyerror!void {
+            assert_read(@src());
+            if (offset < 0) {
+                const abs_off = @as(IDX, @intCast(@abs(offset)));
+                const BK_ORIGIN = switch (comptime ORIGIN) {
+                    .FROM_END_OF_DATA => SeekOriginBkwd.FROM_END_OF_DATA,
+                    .FROM_READ_POS => SeekOriginBkwd.FROM_READ_POS,
+                    .FROM_WRITE_POS => SeekOriginBkwd.FROM_WRITE_POS,
+                    .FROM_START_OF_DATA => return self.make_error(self.abs_read(), .SEEK_READ, .SEEK_BEFORE_DATA_START, 0, abs_off, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, void),
+                };
+                return self.seek_read_backward(BK_ORIGIN, abs_off);
+            } else {
+                const off = @as(IDX, @intCast(offset));
+                const FW_ORIGIN = switch (comptime ORIGIN) {
+                    .FROM_START_OF_DATA => SeekOriginReadFwd.FROM_START_OF_DATA,
+                    .FROM_READ_POS => SeekOriginReadFwd.FROM_READ_POS,
+                    .FROM_WRITE_POS => SeekOriginReadFwd.FROM_WRITE_POS,
+                    .FROM_END_OF_DATA => SeekOriginReadFwd.FROM_END_OF_DATA_STREAM_IN,
+                };
+                return self.seek_read_forward(FW_ORIGIN, off);
+            }
+        }
+        /// Seeks the read position to the specified offset forward from the designated origin.
+        pub inline fn seek_read_forward(self: *Self, comptime ORIGIN: SeekOriginReadFwd, offset: IDX) anyerror!void {
+            assert_read(@src());
+            const list_len: IDX = @intCast(self.list.get_len());
+            const start = switch (comptime ORIGIN) {
+                .FROM_START_OF_DATA => 0,
+                .FROM_READ_POS => self.local_read_pos,
+                .FROM_WRITE_POS => self.local_write_pos,
+                .FROM_END_OF_DATA_STREAM_IN => list_len,
+            };
+            const target = start + offset;
+            if (comptime FORCE_READ_BEFORE_WRITE) {
+                if (target > self.local_write_pos) {
+                    return self.make_error(self.abs_read(), .SEEK_READ_FORWARD, .READ_BEYOND_WRITE_POS, target - self.local_read_pos, self.local_write_pos - self.local_read_pos, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEYOND_WRITE_POS, void);
+                }
+            }
+            if (target > list_len) {
+                const extra_needed = target - list_len;
+                if (comptime HAS_SOURCE_STREAM) {
+                    const result = self.fill_from_stream(extra_needed);
+                    if (result.err) |e| {
+                        return self.make_error(self.abs_read(), .SEEK_READ_FORWARD, .STREAM_READ_ERROR, target - self.local_read_pos, list_len - self.local_read_pos, null, .{ &.{}, &.{} }, e, void);
+                    }
+                    if (result.count < extra_needed) {
+                        return self.make_error(self.abs_read(), .SEEK_READ_FORWARD, .OUT_OF_DATA, target - self.local_read_pos, (list_len + result.count) - self.local_read_pos, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, void);
+                    }
+                } else {
+                    return self.make_error(self.abs_read(), .SEEK_READ_FORWARD, .OUT_OF_DATA, target - self.local_read_pos, list_len - self.local_read_pos, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, void);
+                }
+            }
+            if (comptime READS_REMOVE_BYTES) {
+                const delta_to_target = target - self.local_read_pos;
+                self.advance_read_pos(delta_to_target);
+            } else {
+                self.local_read_pos = target;
+            }
+        }
+        /// Seeks the read position to the specified offset backward from the designated origin.
+        pub inline fn seek_read_backward(self: *Self, comptime ORIGIN: SeekOriginBkwd, offset: IDX) anyerror!void {
+            assert_read(@src());
+            // TODO
+        }
+        /// Reads exactly `count` bytes from the data into the destination, and advances the
+        /// read position. Never performs partial reads. Endianness is ignored.
+        pub inline fn read_n(self: *Self, count: IDX, dest: [*]u8) anyerror!void {
+            assert_read(@src());
+            _ = try self.read_op_internal(count, dest, .READ_N, .COPY_BYTES, .EXACT_BYTES_REQUIRED, .ADVANCE_READ_POS);
+        }
+        /// Reads up to `count` bytes from the data into the destination, and advances the
+        /// read position. Partial reads are possible, and returns the number of bytes read. Endianness is ignored.
+        pub inline fn read_up_to_n(self: *Self, count: IDX, dest: [*]u8) anyerror!IDX {
+            assert_read(@src());
+            return self.read_op_internal(count, dest, .READ_UP_TO_N, .COPY_BYTES, .UP_TO_N_BYTES, .ADVANCE_READ_POS);
+        }
+        /// Reads exactly `count` bytes from the data into the destination, without advancing
+        /// the read position. Never performs partial reads. Endianness is ignored.
+        pub inline fn peek_n(self: *Self, count: IDX, dest: [*]u8) anyerror!void {
+            assert_read(@src());
+            _ = try self.read_op_internal(count, dest, .PEEK_N, .COPY_BYTES, .EXACT_BYTES_REQUIRED, .KEEP_SAME_READ_POS);
+        }
+        /// Reads up to `count` bytes from the data into the destination, without advancing
+        /// the read position. Partial reads are possible, and returns the number of bytes read. Endianness is ignored.
+        pub inline fn peek_up_to_n(self: *Self, count: IDX, dest: [*]u8) anyerror!IDX {
+            assert_read(@src());
+            return self.read_op_internal(count, dest, .PEEK_UP_TO_N, .COPY_BYTES, .UP_TO_N_BYTES, .KEEP_SAME_READ_POS);
+        }
+        /// Skips exactly `count` bytes to read in the data, and advances the
+        /// read position. Never performs partial skips.
+        pub inline fn skip_read_n(self: *Self, count: IDX) anyerror!void {
+            assert_read(@src());
+            _ = try self.read_op_internal(count, undefined, .SKIP_READ_N, .SKIP_BYTES, .EXACT_BYTES_REQUIRED, .KEEP_SAME_READ_POS);
+        }
+        /// Reads up to `count` bytes to read in the data, and advances the
+        /// read position. Partial skips are possible, and returns the number of bytes skipped.
+        pub inline fn skip_read_up_to_n(self: *Self, count: IDX) anyerror!IDX {
+            assert_read(@src());
+            return self.read_op_internal(count, undefined, .SKIP_READ_UP_TO_N, .SKIP_BYTES, .UP_TO_N_BYTES, .KEEP_SAME_READ_POS);
+        }
+        /// Starts a sub-reader that can read exactly `count` bytes from a sub-slice of the data, and advances the
+        /// read position. Never makes partial sub-readers.
+        pub inline fn sub_read_n(self: *Self, count: IDX) anyerror!SubReader {
+            assert_read(@src());
+            assert_no_read_remove(@src());
+            const sub: SubReader, _ = try self.read_op_internal(count, undefined, .SUB_READ_N, .SUB_READ_BYTES, .EXACT_BYTES_REQUIRED, .ADVANCE_READ_POS);
+            return sub;
+        }
+        /// Starts a sub-reader that can read up to `count` bytes from a sub-slice of the data, and advances the
+        /// read position. Partial sub-readers are possible, and returns the number of bytes the sub-reader can read.
+        pub inline fn sub_read_up_to_n(self: *Self, count: IDX) anyerror!struct { SubReader, IDX } {
+            assert_read(@src());
+            assert_no_read_remove(@src());
+            return self.read_op_internal(count, undefined, .SUB_READ_UP_TO_N, .SUB_READ_BYTES, .UP_TO_N_BYTES, .ADVANCE_READ_POS);
+        }
+        /// Starts a sub-reader-writer that can read/write exactly `count` bytes from a sub-slice of the data, starting from the current read position,
+        /// and advances the read position. Never makes partial sub-reader-writers. Write position and read position both
+        /// initialize at the start of the slice.
+        pub inline fn sub_read_write_n_from_read_pos(self: *Self, count: IDX) anyerror!SubReaderWriter {
+            assert_read(@src());
+            assert_write(@src());
+            assert_no_read_remove(@src());
+            const sub: SubReaderWriter, _ = try self.read_op_internal(count, undefined, .SUB_READ_WRITE_N_FROM_READ_POS, .SUB_READ_WRITE_BYTES, .EXACT_BYTES_REQUIRED, .ADVANCE_READ_POS);
+            return sub;
+        }
+        /// Starts a sub-reader-writer that can read/write up to `count` bytes from a sub-slice of the data, starting from the current read position,
+        /// and advances the read position. Partial sub-readers are possible, and returns the number of bytes the sub-reader-writer can access. Write position and read position both
+        /// initialize at the start of the slice.
+        pub inline fn sub_read_write_up_to_n_from_read_pos(self: *Self, count: IDX) anyerror!struct { SubReaderWriter, IDX } {
+            assert_read(@src());
+            assert_write(@src());
+            assert_no_read_remove(@src());
+            return self.read_op_internal(count, undefined, .SUB_READ_WRITE_UP_TO_N_FROM_READ_POS, .SUB_READ_WRITE_BYTES, .UP_TO_N_BYTES, .ADVANCE_READ_POS);
         }
     };
 }
+
+pub const Error = error{
+    BYTE_READER_OUT_OF_DATA,
+    BYTE_READER_READ_BEYOND_WRITE_POS,
+    BYTE_READER_SEEK_READ_BEFORE_DATA_START,
+    BYTE_READER_SEEK_READ_BEYOND_DATA_END,
+    BYTE_READER_SEEK_READ_BEYOND_WRITE_POS,
+    BYTE_READER_SEEK_WRITE_BEFORE_DATA_START,
+    BYTE_READER_SEEK_WRITE_BEYOND_DATA_END,
+    BYTE_READER_SEEK_WRITE_BEFORE_READ_POS,
+};
+
+const Order = enum {
+    REVERSE,
+    SAME_ORDER,
+};
+
+const SIMD_SIZE = if (std.simd.suggestVectorLength(u8)) |LEN| LEN else 0;
+const USE_SIMD = SIMD_SIZE >= 4;
+
+const Advance = enum {
+    ADVANCE_READ_POS,
+    KEEP_SAME_READ_POS,
+};
+
+const Exact = enum {
+    EXACT_BYTES_REQUIRED,
+    UP_TO_N_BYTES,
+};
+
+const Copy = enum {
+    COPY_BYTES,
+    SKIP_BYTES,
+    SUB_READ_BYTES,
+    SUB_READ_WRITE_BYTES,
+};
+
+pub const SeekOrigin = enum(u8) {
+    FROM_READ_POS = 0,
+    FROM_WRITE_POS = 1,
+    FROM_START_OF_DATA = 2,
+    FROM_END_OF_DATA = 3,
+};
+
+pub const SeekOriginReadFwd = enum(u8) {
+    FROM_READ_POS = 0,
+    FROM_WRITE_POS = 1,
+    FROM_START_OF_DATA = 2,
+    FROM_END_OF_DATA_STREAM_IN = 3,
+};
+pub const SeekOriginWriteFwd = enum(u8) {
+    FROM_READ_POS = 0,
+    FROM_WRITE_POS = 1,
+    FROM_START_OF_DATA = 2,
+    FROM_END_OF_DATA_GROW = 3,
+};
+pub const SeekOriginBkwd = enum(u8) {
+    FROM_READ_POS = 0,
+    FROM_WRITE_POS = 1,
+    // From start not allowed
+    FROM_END_OF_DATA = 3,
+};

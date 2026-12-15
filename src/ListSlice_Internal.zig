@@ -426,20 +426,16 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         }
         fn assert_valid_range(self: List, start: IDX, end_exclusive: IDX, comptime src: ?std.lang.SourceLocation) void {
             assert_with_reason(start <= end_exclusive, src, "start index is after end index exclusive ({d} > {d})", .{ start, end_exclusive });
-            assert_with_reason(end_exclusive <= get_len(
-                self,
-            ), src, "end_exclusive index is after data len ({d} > {d})", .{ end_exclusive, get_len(
-                self,
-            ) });
+            assert_with_reason(end_exclusive <= get_len(self), src, "end_exclusive index is after data len ({d} > {d})", .{ end_exclusive, get_len(self) });
+        }
+        fn assert_valid_range_under_cap(self: List, start: IDX, end_exclusive: IDX, comptime src: ?std.lang.SourceLocation) void {
+            assert_with_reason(start <= end_exclusive, src, "start index is after end index exclusive ({d} > {d})", .{ start, end_exclusive });
+            assert_with_reason(end_exclusive <= get_cap(self), src, "end_exclusive index is after data cap ({d} > {d})", .{ end_exclusive, get_cap(self) });
         }
         fn assert_valid_range_3(self: List, start: IDX, middle: IDX, end_exclusive: IDX, comptime src: ?std.lang.SourceLocation) void {
             assert_with_reason(start <= middle, src, "start index is after middle index ({d} > {d})", .{ start, middle });
             assert_with_reason(middle <= end_exclusive, src, "middle index is after end_exclusive index ({d} > {d})", .{ middle, end_exclusive });
-            assert_with_reason(end_exclusive <= get_len(
-                self,
-            ), src, "end_exclusive index is after data len ({d} > {d})", .{ end_exclusive, get_len(
-                self,
-            ) });
+            assert_with_reason(end_exclusive <= get_len(self), src, "end_exclusive index is after data len ({d} > {d})", .{ end_exclusive, get_len(self) });
         }
         fn assert_valid_idx_or_len(self: List, idx: IDX, comptime src: ?std.lang.SourceLocation) void {
             assert_with_reason(idx <= self.data_len, src, "index `{d}` is out of bounds (len = {d})", .{ idx, self.data_len });
@@ -2738,6 +2734,24 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                 .RING_BUFFER, .GAP_BUFFER => unreachable,
             }
         }
+        pub fn zig_slice_within_cap(self: List, start: IDX, end_exclusive: IDX, comptime CONST: bool) if (CONST) []const ELEM else []ELEM {
+            assert_valid_range_under_cap(self, start, end_exclusive, @src());
+            if (comptime !CONST) assert_mutable(@src());
+            assert_not_packed_bits(@src(), "zig_slice_within_cap");
+            assert_not_ring_buffer(@src(), "zig_slice_within_cap");
+            assert_whole_struct_for_zig_slice(@src());
+            if (self.root_cap == 0) return &.{};
+            switch (comptime INDEX_LAYOUT) {
+                .SERIAL_INDEXES => {
+                    if (comptime CONST) {
+                        return @as([*]const ELEM, @ptrCast(get_ptr_const_true_idx(self, true_idx(self, 0))))[start..end_exclusive];
+                    } else {
+                        return @as([*]ELEM, @ptrCast(get_ptr_true_idx(self, true_idx(self, 0))))[start..end_exclusive];
+                    }
+                },
+                .RING_BUFFER, .GAP_BUFFER => unreachable,
+            }
+        }
         pub fn zig_slice_from_start(self: List, end_exclusive: IDX) []ELEM {
             return self.zig_slice(0, end_exclusive);
         }
@@ -2816,6 +2830,35 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
                     if (gend <= gs) return .{ root[gstart..gend], &.{} };
                     if (gstart >= gs) return .{ root[gstart + gl .. gend + gl], &.{} };
                     return .{ root[gstart..gs], root[ge .. gend + gl] };
+                },
+            }
+        }
+        pub fn zig_split_slices_in_order_unused(self: List, comptime CONST: bool) if (CONST) [2][]const ELEM else [2][]ELEM {
+            assert_mutable(@src());
+            assert_not_packed_bits(@src(), "zig_split_slices_in_order_unused");
+            assert_whole_struct_for_zig_slice(@src());
+            const _cap = get_cap(self);
+            const _len = get_len(self);
+            if (_len == _cap or self.root_cap == 0) return .{ &.{}, &.{} };
+            switch (comptime INDEX_LAYOUT) {
+                .SERIAL_INDEXES => return .{ self.zig_slice_within_cap(_len, _cap), &.{} },
+                .RING_BUFFER => {
+                    const root = hydrate(self.root_ptr);
+                    const phys_start = true_idx(self, _len).idx;
+                    const count = _cap - _len;
+                    const first_len = @min(count, self.root_cap - phys_start);
+                    const second_len = count - first_len;
+                    return .{
+                        root[phys_start .. phys_start + first_len],
+                        root[0..second_len],
+                    };
+                },
+                .GAP_BUFFER => {
+                    const root = hydrate(self.root_ptr);
+                    const gap_start: IDX = self.root_offset;
+                    const gap_len_: IDX = get_gap_len(self);
+                    const gap_end: IDX = gap_start + gap_len_;
+                    return .{ root[gap_start..gap_end], &.{} };
                 },
             }
         }
