@@ -520,9 +520,23 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             return read_count;
         }
 
+        /// Seeks the read position to the specified absolute position relative to the very start of the original data.
+        pub inline fn seek_read_absolute(self: *Self, absolute_position: IDX, comptime CLAMP: SeekClamp) anyerror!void {
+            assert_read(@src());
+            if (self.absolute_base_pos > absolute_position) {
+                if (CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) {
+                    self.local_read_pos = 0;
+                    return;
+                }
+                return self.make_error(self.abs_read(), .SEEK_READ_ABSOLUTE, .SEEK_BEFORE_DATA_START, self.local_read_pos, self.local_read_pos + (self.absolute_base_pos - absolute_position), null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, void);
+            }
+            const offset = absolute_position - self.absolute_base_pos;
+            return self.seek_read_forward(.FROM_START_OF_DATA, offset);
+        }
+
         /// Seeks the read position to the specified offset from the designated origin. Direction can be
         /// positive or negative.
-        pub inline fn seek_read(self: *Self, comptime ORIGIN: SeekOrigin, offset: SIDX) anyerror!void {
+        pub inline fn seek_read(self: *Self, comptime ORIGIN: SeekOrigin, offset: SIDX, comptime CLAMP: SeekClamp) anyerror!void {
             assert_read(@src());
             if (offset < 0) {
                 const abs_off = @as(IDX, @intCast(@abs(offset)));
@@ -530,7 +544,13 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     .FROM_END_OF_DATA => SeekOriginBkwd.FROM_END_OF_DATA,
                     .FROM_READ_POS => SeekOriginBkwd.FROM_READ_POS,
                     .FROM_WRITE_POS => SeekOriginBkwd.FROM_WRITE_POS,
-                    .FROM_START_OF_DATA => return self.make_error(self.abs_read(), .SEEK_READ, .SEEK_BEFORE_DATA_START, 0, abs_off, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, void),
+                    .FROM_START_OF_DATA => {
+                        if (CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) {
+                            self.local_read_pos = 0;
+                            return;
+                        }
+                        return self.make_error(self.abs_read(), .SEEK_READ, .SEEK_BEFORE_DATA_START, 0, abs_off, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, void);
+                    },
                 };
                 return self.seek_read_backward(BK_ORIGIN, abs_off);
             } else {
@@ -545,33 +565,45 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             }
         }
         /// Seeks the read position to the specified offset forward from the designated origin.
-        pub inline fn seek_read_forward(self: *Self, comptime ORIGIN: SeekOriginReadFwd, offset: IDX) anyerror!void {
+        pub inline fn seek_read_forward(self: *Self, comptime ORIGIN: SeekOriginReadFwd, offset: IDX, comptime CLAMP: SeekClamp) anyerror!void {
             assert_read(@src());
             const list_len: IDX = @intCast(self.list.get_len());
-            const start = switch (comptime ORIGIN) {
+            const origin = switch (comptime ORIGIN) {
                 .FROM_START_OF_DATA => 0,
                 .FROM_READ_POS => self.local_read_pos,
                 .FROM_WRITE_POS => self.local_write_pos,
                 .FROM_END_OF_DATA_STREAM_IN => list_len,
             };
-            const target = start + offset;
+            var target = origin + offset;
             if (comptime FORCE_READ_BEFORE_WRITE) {
                 if (target > self.local_write_pos) {
+                    if (CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) {
+                        self.local_read_pos = self.local_write_pos;
+                        return;
+                    }
                     return self.make_error(self.abs_read(), .SEEK_READ_FORWARD, .READ_BEYOND_WRITE_POS, target - self.local_read_pos, self.local_write_pos - self.local_read_pos, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEYOND_WRITE_POS, void);
                 }
             }
             if (target > list_len) {
-                const extra_needed = target - list_len;
                 if (comptime HAS_SOURCE_STREAM) {
+                    const extra_needed = target - list_len;
                     const result = self.fill_from_stream(extra_needed);
                     if (result.err) |e| {
                         return self.make_error(self.abs_read(), .SEEK_READ_FORWARD, .STREAM_READ_ERROR, target - self.local_read_pos, list_len - self.local_read_pos, null, .{ &.{}, &.{} }, e, void);
                     }
                     if (result.count < extra_needed) {
-                        return self.make_error(self.abs_read(), .SEEK_READ_FORWARD, .OUT_OF_DATA, target - self.local_read_pos, (list_len + result.count) - self.local_read_pos, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, void);
+                        if (CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) {
+                            target = list_len + result.count;
+                        } else {
+                            return self.make_error(self.abs_read(), .SEEK_READ_FORWARD, .SEEK_BEYOND_DATA_END, target - self.local_read_pos, (list_len + result.count) - self.local_read_pos, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, void);
+                        }
                     }
                 } else {
-                    return self.make_error(self.abs_read(), .SEEK_READ_FORWARD, .OUT_OF_DATA, target - self.local_read_pos, list_len - self.local_read_pos, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, void);
+                    if (CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) {
+                        target = list_len;
+                    } else {
+                        return self.make_error(self.abs_read(), .SEEK_READ_FORWARD, .SEEK_BEYOND_DATA_END, target - self.local_read_pos, list_len - self.local_read_pos, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, void);
+                    }
                 }
             }
             if (comptime READS_REMOVE_BYTES) {
@@ -582,7 +614,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             }
         }
         /// Seeks the read position to the specified offset backward from the designated origin.
-        pub inline fn seek_read_backward(self: *Self, comptime ORIGIN: SeekOriginBkwd, offset: IDX) anyerror!void {
+        pub inline fn seek_read_backward(self: *Self, comptime ORIGIN: SeekOriginBkwd, offset: IDX, comptime CLAMP: SeekClamp) anyerror!void {
             assert_read(@src());
             // TODO
         }
@@ -719,4 +751,9 @@ pub const SeekOriginBkwd = enum(u8) {
     FROM_WRITE_POS = 1,
     // From start not allowed
     FROM_END_OF_DATA = 3,
+};
+
+pub const SeekClamp = enum {
+    CLAMP_SEEK_WITHIN_LIMITS,
+    RETURN_ERROR_IF_SEEK_BEYOND_LIMITS,
 };
