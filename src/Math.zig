@@ -2030,12 +2030,35 @@ pub const PowerOf2 = enum(u8) {
 /// to zig-zag values
 pub fn zig_zag_encode(value: anytype) UnsignedIntegerWithSameSize(@TypeOf(value)) {
     const T = @TypeOf(value);
-    const INT = SignedIntegerWithSameSize(T);
+    const SINT = SignedIntegerWithSameSize(T);
     const UINT = UnsignedIntegerWithSameSize(T);
     const SHIFT: math.Log2Int(UINT) = @intCast(@typeInfo(UINT).int.bits - 1);
-    var int: INT = @bitCast(value);
+    var int: SINT = @bitCast(value);
     int = (int >> SHIFT) ^ (int << 1);
     return @bitCast(int);
+}
+
+/// signed integer to small unsigned integers
+/// for various data-compression techniques. Examples:
+///   - 0 => 0
+///   - -1 => 1
+///   - 1 => 2
+///   - -2 => 3
+///   - 2 => 4
+///
+/// This is typically intended for signed integer inputs, but any value type is
+/// allowed in case there is a use case where the possible bit patterns map well
+/// to zig-zag values
+pub inline fn zig_zag_encode_vec(comptime T: type, comptime N: usize, vals: @Vector(N, T)) @Vector(N, UnsignedIntegerWithSameSize(T)) {
+    const SINT = SignedIntegerWithSameSize(T);
+    const UINT = UnsignedIntegerWithSameSize(T);
+    const SHIFT: math.Log2Int(UINT) = @intCast(@typeInfo(UINT).int.bits - 1);
+    const SVEC = @Vector(N, SINT);
+    const SHIFT_VEC: @Vector(N, math.Log2Int(UINT)) = @splat(SHIFT);
+    const VEC_1: @Vector(N, math.Log2Int(UINT)) = @splat(1);
+    var vec: SVEC = @bitCast(vals);
+    vec = (vec >> SHIFT_VEC) ^ (vec << VEC_1);
+    return @bitCast(vec);
 }
 
 /// This decoding method un-maps small unsigned integers to a bit pattern that
@@ -2051,9 +2074,29 @@ pub fn zig_zag_encode(value: anytype) UnsignedIntegerWithSameSize(@TypeOf(value)
 /// allowed in case there is a use case where the possible bit patterns map well
 /// to zig-zag values
 pub fn zig_zag_decode(comptime OUT: type, zig_zag: UnsignedIntegerWithSameSize(OUT)) OUT {
-    const INT = SignedIntegerWithSameSize(OUT);
-    const UINT = UnsignedIntegerWithSameSize(OUT);
-    const uint: UINT = @bitCast(zig_zag);
-    const int: INT = (bitcast(uint >> 1, INT)) ^ (-bitcast(uint & 1, INT));
+    const SINT = SignedIntegerWithSameSize(OUT);
+    const int: SINT = (bitcast(zig_zag >> 1, SINT)) ^ (-bitcast(zig_zag & 1, SINT));
     return @bitCast(int);
+}
+
+/// This decoding method un-maps small unsigned integers to a bit pattern that
+/// corresponds to a small signed integer,
+/// for various data-compression techniques. Examples:
+///   - 0 => 0
+///   - 1 => -1
+///   - 2 => 1
+///   - 3 => -2
+///   - 4 => 2
+///
+/// This is typically intended for signed integer outputs, but any value type is
+/// allowed in case there is a use case where the possible bit patterns map well
+/// to zig-zag values
+pub fn zig_zag_decode_vec(comptime T: type, comptime N: usize, zig_zag_vec: @Vector(N, UnsignedIntegerWithSameSize(T))) @Vector(N, T) {
+    const SINT = SignedIntegerWithSameSize(T);
+    const UINT = UnsignedIntegerWithSameSize(T);
+    const SVEC = @Vector(N, SINT);
+    const VEC_1_SHIFT: @Vector(N, math.Log2Int(UINT)) = @splat(1);
+    const VEC_1_MASK: @Vector(N, UINT) = @splat(1);
+    const vec: SVEC = (bitcast(zig_zag_vec >> VEC_1_SHIFT, SVEC)) ^ (-bitcast(zig_zag_vec & VEC_1_MASK, SVEC));
+    return @bitCast(vec);
 }
