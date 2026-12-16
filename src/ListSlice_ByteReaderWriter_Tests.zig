@@ -81,7 +81,7 @@ test "ByteReaderWriter -> read, peek, skip, and bounds" {
     try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "read_n error preserves pos", .{});
     try Test.expect_true_src(rw.err_info != null, @src(), "read_n error recorded", .{});
     try Test.expect_equal_src(rw.err_info.?.op, Op.READ_N, @src(), "read_n error op", .{});
-    try Test.expect_equal_src(rw.err_info.?.err_kind, BRW.ErrKind.OUT_OF_DATA, @src(), "read_n error kind", .{});
+    try Test.expect_equal_src(rw.err_info.?.err_kind, BRW.ErrKind.OUT_OF_DATA_TO_READ, @src(), "read_n error kind", .{});
 
     try Test.expect_specific_err_union_src(rw.skip_read_n(1), Error.BYTE_READER_OUT_OF_DATA, @src(), "skip_read_n out of data", .{});
     try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "skip_read_n error preserves pos", .{});

@@ -1,1 +1,1 @@
-zig build check -Dinclude-sdl -Dinclude-harfbuzz -Dinclude-freetype -Dinclude-libpng -Dinclude-zlib -Dinclude-ezi-code -Dinclude-box2d
+zig build check_ast -Dinclude-sdl -Dinclude-harfbuzz -Dinclude-freetype -Dinclude-libpng -Dinclude-zlib -Dinclude-ezi-code -Dinclude-box2d
