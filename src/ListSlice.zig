@@ -60,9 +60,11 @@ const real_cast = Cast.real_cast;
 const kind_info = KindInfo.get_kind_info;
 
 const INTERNAL = @import("./ListSlice_Internal.zig");
+pub const ByteReaderWriter = @import("./ListSlice_ByteReaderWriter.zig");
 comptime {
     if (build.is_test) {
         _ = @import("./ListSlice_Tests.zig");
+        _ = @import("./ListSlice_ByteReaderWriter.zig");
     }
 }
 

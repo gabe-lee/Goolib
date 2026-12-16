@@ -51,6 +51,12 @@ const AllocAdapter = Root.Allocator.AllocatorAdapter;
 const Endian = std.lang.Endian;
 const SourceLoc = std.lang.SourceLocation;
 
+comptime {
+    if (build.is_test) {
+        _ = @import("./ListSlice_ByteReaderWriter_Tests.zig");
+    }
+}
+
 const assert_with_reason = Assert.assert_with_reason;
 const assert_with_reason_debug_only = Assert.assert_with_reason_debug_only;
 const assert_unreachable = Assert.assert_unreachable;
@@ -134,21 +140,36 @@ pub const ErrKind = enum {
     SEEK_BEFORE_DATA_START,
     SEEK_BEYOND_DATA_END,
     VARINT_TOO_LARGE,
+    REVERSE_ENDIAN_UNSUPPORTED_TYPE,
 };
 
 pub const Op = enum {
     NONE,
+    SEEK_READ_ABSOLUTE,
+    SEEK_READ,
+    SEEK_READ_FORWARD,
+    SEEK_READ_BACKWARD,
     READ_N,
+    READ_TYPE,
+    READ_TYPE_VARINT,
     READ_UP_TO_N,
     PEEK_N,
+    PEEK_TYPE,
+    PEEK_TYPE_VARINT,
     PEEK_UP_TO_N,
     SKIP_READ_N,
     SKIP_READ_UP_TO_N,
     SKIP_READ_TO_ALIGN,
+    SKIP_READ_TYPE,
+    SKIP_READ_TYPE_VARINT,
     SUB_READ_N,
     SUB_READ_UP_TO_N,
+    SUB_READ_TYPE,
+    SUB_READ_TYPE_VARINT,
     SUB_READ_WRITE_N_FROM_READ_POS,
     SUB_READ_WRITE_UP_TO_N_FROM_READ_POS,
+    SUB_READ_WRITE_TYPE,
+    SUB_READ_WRITE_TYPE_VARINT,
 };
 
 pub const ReaderWriterDef = struct {
@@ -241,7 +262,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         const PASSED_ALLOC_NIL: PassedAlloc = if (CAN_GROW) List.Alloc.NilPassedAlloc else {};
 
         /// The backing data itself. This may be the original data or a sub-slice of the original data.
-        list: *List,
+        list: if (List.IS_REFERENCE) List else *List,
         /// Absolute position that the local read/write position are offset from.
         /// Propagated to child reader/writers. Acts as an absolute marker into the
         /// original data, regardless of streaming, read-discard mode, or sub-readers/sub-writers
@@ -269,11 +290,11 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// beginning of each new operation, but is safe to copy.
         err_info: ?ErrorInfo = null,
 
-        const SubReaderList = List.SliceConst;
-        const SubWriterList = List.Slice;
-        const SubReader = if (READ) ByteReaderWriter(SubReaderList, RW_DEF.to_sub_reader()) else void;
-        const SubWriter = if (WRITE) ByteReaderWriter(SubWriterList, RW_DEF.to_sub_writer()) else void;
-        const SubReaderWriter = if (READ and WRITE) ByteReaderWriter(SubWriterList, RW_DEF.to_sub_reader_writer()) else void;
+        const SubReaderListDef = List.SliceConst.LIST_DEF;
+        const SubWriterListDef = List.Slice.LIST_DEF;
+        const SubReader = if (READ) ByteReaderWriter(SubReaderListDef, RW_DEF.to_sub_reader()) else void;
+        const SubWriter = if (WRITE) ByteReaderWriter(SubWriterListDef, RW_DEF.to_sub_writer()) else void;
+        const SubReaderWriter = if (READ and WRITE) ByteReaderWriter(SubWriterListDef, RW_DEF.to_sub_reader_writer()) else void;
 
         pub const ErrorInfo = struct {
             /// absolute byte offset the error occured at
@@ -298,7 +319,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             found_bytes: SavedBytes = .{},
 
             /// Underlying error
-            err: anyerror = null,
+            err: ?anyerror = null,
 
             pub const SavedBytes = struct {
                 bytes: [ERR_SAVED_BYTES]u8 = @splat(0),
@@ -359,11 +380,12 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
 
         pub fn init(list: *List, passed_alloc: PassedAlloc, source_stream: SourceStream, extra: InitExtraOpts) Self {
             return Self{
-                .list = list,
+                .list = if (comptime List.IS_REFERENCE) list.* else list,
                 .passed_alloc = passed_alloc,
                 .source_stream = source_stream,
                 .absolute_base_pos = extra.absolute_base_position,
-                .endian = extra.endian,
+                .read_endian = extra.endian,
+                .write_endian = extra.endian,
             };
         }
 
@@ -379,8 +401,8 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     .expected_bytes = if (expected_bytes) |exp| exp else &.{},
                     .found_bytes = .from(found_bytes),
                 };
-                return err;
             }
+            return err;
         }
 
         const ErrorAndCount = struct {
@@ -412,7 +434,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             const need_read_2 = want_bytes - need_read_1;
             const got_read_1 = @as(*std.Io.Reader, self.source_stream).readSliceShort(unused_slices[0][0..need_read_1]) catch |e| return .new_err(e);
             self.list.incr_len_unchecked(@intCast(got_read_1));
-            const got_read_2 = if (got_read_1 == need_read_1 and need_read_2 > 0) (@as(*std.Io.Reader, self.source_stream).readSliceShort(unused_slices[1][0..need_read_2]) catch |e| return .new_err_count(e, got_read_1)) else 0;
+            const got_read_2 = if (got_read_1 == need_read_1 and need_read_2 > 0) (@as(*std.Io.Reader, self.source_stream).readSliceShort(unused_slices[1][0..need_read_2]) catch |e| return .new_err_count(e, @intCast(got_read_1))) else 0;
             self.list.incr_len_unchecked(@intCast(got_read_2));
             const got_read = num_cast(got_read_1 + got_read_2, IDX);
             return .new_count(got_read);
@@ -432,27 +454,31 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         }
 
         fn read_typed_op_internal(self: *Self, comptime T: type, dest: *T, comptime MODE: ReadTypedMode, comptime OP: Op, comptime USAGE: ReadUsage, comptime ADVANCE: Advance, comptime ORDER: Order) anyerror!(if (USAGE == .SUB_READ_BYTES) struct { SubReader, IDX } else if (USAGE == .SUB_READ_WRITE_BYTES) struct { SubReaderWriter, IDX } else IDX) {
-            const OUT = anyerror!(if (USAGE == .SUB_READ_BYTES) struct { SubReader, IDX } else if (USAGE == .SUB_READ_WRITE_BYTES) struct { SubReaderWriter, IDX } else IDX);
+            const RET = if (USAGE == .SUB_READ_BYTES) struct { SubReader, IDX } else if (USAGE == .SUB_READ_WRITE_BYTES) struct { SubReaderWriter, IDX } else IDX;
             self.err_info = null;
             const available_now = self.available_to_read_without_stream_in();
-            var src: [*]const u8 = undefined;
-            var total_byte_count = @sizeOf(T);
-            const AS_UINT: TypedAsUintInfo = comptime if (MODE == .STATIC_LEN) .{} else typed_as_uint_info(T);
+            var total_byte_count: IDX = @intCast(@sizeOf(T));
+            const AS_UINT: TypedAsUintInfo = comptime typed_as_uint_info(T);
+            if (comptime MODE == .STATIC_LEN and USAGE == .COPY_BYTES and ORDER == .REVERSE and !AS_UINT.CAN_TREAT_AS_UINT) {
+                return self.make_error(self.abs_read(), OP, .REVERSE_ENDIAN_UNSUPPORTED_TYPE, 0, total_byte_count, null, .{ &.{}, &.{} }, Error.BYTE_READER_REVERSE_ENDIAN_UNSUPPORTED_TYPE, RET);
+            }
             if (comptime MODE == .STATIC_LEN) {
                 if (available_now < total_byte_count) {
                     if (comptime HAS_SOURCE_STREAM) {
                         const extra_needed = total_byte_count - available_now;
                         // Even if mode is .SKIP_BYTES, we still need to put the real bytes from the stream
                         // into the backing list so they exist if we ever seek backward to check them
-                        const fill_result = self.fill_from_stream(extra_needed, true);
+                        const fill_result = self.fill_from_stream(extra_needed);
                         if (fill_result.err) |e| {
-                            return self.make_error(self.abs_read(), OP, .STREAM_READ_ERROR, available_now, total_byte_count, null, self.get_read_slices(available_now), e, OUT);
+                            const filled = available_now + fill_result.count;
+                            return self.make_error(self.abs_read(), OP, .STREAM_READ_ERROR, filled, total_byte_count, null, self.get_read_slices(filled), e, RET);
                         }
                         if (fill_result.count < extra_needed) {
-                            return self.make_error(self.abs_read(), OP, .OUT_OF_DATA, available_now + fill_result.count, total_byte_count, null, self.get_read_slices(available_now + fill_result.count), Error.BYTE_READER_OUT_OF_DATA, OUT);
+                            const filled = available_now + fill_result.count;
+                            return self.make_error(self.abs_read(), OP, .OUT_OF_DATA, filled, total_byte_count, null, self.get_read_slices(filled), Error.BYTE_READER_OUT_OF_DATA, RET);
                         }
                     } else {
-                        return self.make_error(self.abs_read(), OP, .OUT_OF_DATA, available_now, total_byte_count, null, self.get_read_slices(available_now), Error.BYTE_READER_OUT_OF_DATA, OUT);
+                        return self.make_error(self.abs_read(), OP, .OUT_OF_DATA, available_now, total_byte_count, null, self.get_read_slices(available_now), Error.BYTE_READER_OUT_OF_DATA, RET);
                     }
                 }
             } else { // VARINTs
@@ -461,68 +487,66 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 // simultaneously to minimize cache misses, but we will only finalize the write
                 // if no error occurs.
                 ct_assert_with_reason(AS_UINT.CAN_TREAT_AS_UINT, @src(), "cannot read a VarInt encoding into type `{s}` because it can't be converted to an unigned integer, or array of unsigned integers", .{@typeName(T)});
-                src = self.list.get_many_item_ptr_const(self.local_read_pos);
                 total_byte_count = 0;
-                var elem_count: usize = 0;
-                var i: usize = 0;
                 var available_remaining = available_now;
                 const INT = @Int(.unsigned, AS_UINT.UINT_SIZE_BITS);
-                var dest_ints: if (USAGE == .COPY_BYTES) [*]INT else void = if (USAGE == .COPY_BYTES) @ptrCast(@alignCast(dest)) else {};
-                while (elem_count < AS_UINT.UINT_ELEM_COUNT) {
-                    var need_more_bytes_for_varint = true;
-                    var found_bit_count_for_elem: usize = 0;
-                    var raw: if (USAGE == .COPY_BYTES) INT else void = if (USAGE == .COPY_BYTES) 0 else {};
-                    while (need_more_bytes_for_varint) {
+                const MAX_VARINT_BYTES: usize = (AS_UINT.UINT_SIZE_BITS + 6) / 7;
+                var dest_ints: if (USAGE == .COPY_BYTES) [*]align(1) INT else void = if (comptime USAGE == .COPY_BYTES) @ptrCast(dest) else {};
+                var elem_count: usize = 0;
+                while (elem_count < AS_UINT.UINT_ELEM_COUNT) : (elem_count += 1) {
+                    var raw: if (USAGE == .COPY_BYTES) INT else void = if (comptime USAGE == .COPY_BYTES) 0 else {};
+                    var bytes_for_elem: usize = 0;
+                    while (true) {
                         if (available_remaining < 1) {
                             if (comptime HAS_SOURCE_STREAM) {
-                                const fill_result = self.fill_from_stream(1, true);
+                                const fill_result = self.fill_from_stream(1);
                                 if (fill_result.err) |e| {
-                                    return self.make_error(self.abs_read(), OP, .STREAM_READ_ERROR, available_now, 1, null, self.get_read_slices(available_now), e, OUT);
+                                    return self.make_error(self.abs_read() + total_byte_count, OP, .STREAM_READ_ERROR, available_now, total_byte_count + 1, null, self.get_read_slices(total_byte_count), e, RET);
                                 }
                                 if (fill_result.count < 1) {
-                                    return self.make_error(self.abs_read(), OP, .OUT_OF_DATA, total_byte_count, total_byte_count + 1, null, self.get_read_slices(total_byte_count), Error.BYTE_READER_OUT_OF_DATA, OUT);
+                                    return self.make_error(self.abs_read() + total_byte_count, OP, .OUT_OF_DATA, total_byte_count, total_byte_count + 1, null, self.get_read_slices(total_byte_count), Error.BYTE_READER_OUT_OF_DATA, RET);
                                 }
                                 available_remaining += fill_result.count;
                             } else {
-                                return self.make_error(self.abs_read(), OP, .OUT_OF_DATA, total_byte_count, total_byte_count + 1, null, self.get_read_slices(total_byte_count), Error.BYTE_READER_OUT_OF_DATA, OUT);
+                                return self.make_error(self.abs_read() + total_byte_count, OP, .OUT_OF_DATA, total_byte_count, total_byte_count + 1, null, self.get_read_slices(total_byte_count), Error.BYTE_READER_OUT_OF_DATA, RET);
                             }
                         }
-                        const byte = src[0];
-                        need_more_bytes_for_varint = byte & VARINT_CONTINUE == VARINT_CONTINUE;
+                        const byte: u8 = self.list.get_many_item_ptr_const(self.local_read_pos + total_byte_count)[0];
                         if (comptime USAGE == .COPY_BYTES) {
-                            const data = byte & VARINT_DATA;
-                            raw <<= 7;
-                            raw |= @as(INT, @intCast(data));
-                            src += 1;
+                            const data: INT = @intCast(byte & VARINT_DATA);
+                            const max_val: INT = comptime math.maxInt(INT);
+                            const max_high: INT = max_val >> 7;
+                            const max_low: INT = max_val & 0x7f;
+                            if (raw > max_high or (raw == max_high and data > max_low)) {
+                                return self.make_error(self.abs_read() + total_byte_count, OP, .VARINT_TOO_LARGE, available_now, total_byte_count, null, .{ &.{}, &.{} }, Error.BYTE_READER_VARINT_TOO_LARGE_FOR_TARGET_TYPE, RET);
+                            }
+                            raw = (raw << 7) | data;
                         }
-                        i += 1;
                         total_byte_count += 1;
-                        found_bit_count_for_elem += 7;
                         available_remaining -= 1;
-                    }
-                    if (found_bit_count_for_elem > AS_UINT.UINT_SIZE_BITS) {
-                        return self.make_error(self.abs_read() + total_byte_count, OP, .VARINT_TOO_LARGE, available_now, total_byte_count, null, .{ &.{}, &.{} }, Error.BYTE_READER_VARINT_TOO_LARGE_FOR_TARGET_TYPE, OUT);
+                        bytes_for_elem += 1;
+                        if ((byte & VARINT_CONTINUE) != VARINT_CONTINUE) break;
+                        if (bytes_for_elem >= MAX_VARINT_BYTES) {
+                            return self.make_error(self.abs_read() + total_byte_count, OP, .VARINT_TOO_LARGE, available_now, total_byte_count, null, .{ &.{}, &.{} }, Error.BYTE_READER_VARINT_TOO_LARGE_FOR_TARGET_TYPE, RET);
+                        }
                     }
                     if (comptime USAGE == .COPY_BYTES) {
-                        if (MODE == .VARINT_ZIGZAG) {
+                        if (comptime MODE == .VARINT_ZIGZAG) {
                             raw = Math.zig_zag_decode(INT, raw);
                         }
                         dest_ints[0] = raw;
                         dest_ints += 1;
                     }
-                    elem_count += 1;
                 }
             }
             if (comptime FORCE_READ_BEFORE_WRITE) {
                 if (self.local_read_pos + total_byte_count > self.local_write_pos) {
-                    return self.make_error(self.abs_read(), OP, .READ_BEYOND_WRITE_POS, self.local_write_pos - self.local_read_pos, total_byte_count, null, self.get_read_slices(self.local_write_pos - self.local_read_pos), Error.BYTE_READER_READ_BEYOND_WRITE_POS, OUT);
+                    return self.make_error(self.abs_read(), OP, .READ_BEYOND_WRITE_POS, self.local_write_pos - self.local_read_pos, total_byte_count, null, self.get_read_slices(self.local_write_pos - self.local_read_pos), Error.BYTE_READER_READ_BEYOND_WRITE_POS, RET);
                 }
             }
             if (comptime USAGE == .COPY_BYTES) {
                 switch (comptime MODE) {
-                    .STATIC_LEN => {
-                        self.read_to_type(T, dest, ORDER);
-                    },
+                    .STATIC_LEN => try self.read_to_type(T, dest, OP, ORDER),
                     .VARINT, .VARINT_ZIGZAG => {
                         // We already copied simultaneously with size check
                     },
@@ -551,21 +575,40 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             return total_byte_count;
         }
 
-        fn read_to_type(self: *Self, comptime T: type, dest: *T, comptime ORDER: Order) void {
-            if (comptime ORDER == .SAME_ORDER) self.read_to_dest(@sizeOf(T), @ptrCast(@alignCast(dest)));
+        fn read_to_type(self: *Self, comptime T: type, dest: *T, comptime OP: Op, comptime ORDER: Order) anyerror!void {
+            const total_bytes: IDX = @intCast(@sizeOf(T));
+            if (comptime ORDER == .SAME_ORDER) {
+                self.read_to_dest(total_bytes, @ptrCast(dest), .SAME_ORDER);
+                return;
+            }
+            const AS_UINT: TypedAsUintInfo = comptime typed_as_uint_info(T);
+            if (comptime !AS_UINT.CAN_TREAT_AS_UINT) {
+                return self.make_error(self.abs_read(), OP, .REVERSE_ENDIAN_UNSUPPORTED_TYPE, 0, total_bytes, null, .{ &.{}, &.{} }, Error.BYTE_READER_REVERSE_ENDIAN_UNSUPPORTED_TYPE, void);
+            }
+            const INT = @Int(.unsigned, AS_UINT.UINT_SIZE_BITS);
+            const VEC = @Vector(AS_UINT.UINT_ELEM_COUNT, INT);
             const read_start = num_cast(self.local_read_pos, LIDX);
-            const AS_UINT = typed_as_uint_info(T);
-            if (comptime SECOND_SLICE or !AS_UINT.CAN_TREAT_AS_UINT) {
-                const read_end = read_start + @sizeOf(T);
-                const slices = self.list.zig_split_slices_in_order_const(read_start, read_end);
-                const dest_bytes: [*]u8 = @ptrCast(@alignCast(dest));
-                copy_to_dest(slices[0].ptr, slices[0].len, slices[1].ptr, slices[1].len, dest_bytes, ORDER);
-            } else {
-                const INT = @Int(.unsigned, AS_UINT.UINT_SIZE_BITS);
-                const VEC = @Vector(AS_UINT.UINT_ELEM_COUNT, INT);
+            if (comptime !SECOND_SLICE) {
                 const dest_vec: *align(@alignOf(T)) VEC = @ptrCast(@alignCast(dest));
                 const src_vec: *align(1) const VEC = @ptrCast(@alignCast(self.list.get_many_item_ptr_const(read_start)));
                 dest_vec.* = @byteSwap(src_vec.*);
+            } else {
+                const slices = self.list.zig_split_slices_in_order_const(read_start, read_start + @as(LIDX, @intCast(@sizeOf(T))));
+                if (slices[1].len == 0) {
+                    const dest_vec: *align(@alignOf(T)) VEC = @ptrCast(@alignCast(dest));
+                    const src_vec: *align(1) const VEC = @ptrCast(@alignCast(self.list.get_many_item_ptr_const(read_start)));
+                    dest_vec.* = @byteSwap(src_vec.*);
+                } else {
+                    const dest_bytes: [*]u8 = @ptrCast(dest);
+                    const elem_bytes: usize = AS_UINT.UINT_SIZE_BYTES;
+                    var elem_idx: usize = 0;
+                    while (elem_idx < AS_UINT.UINT_ELEM_COUNT) : (elem_idx += 1) {
+                        const byte_off = elem_idx * elem_bytes;
+                        const elem_start: LIDX = read_start + @as(LIDX, @intCast(byte_off));
+                        const elem_slices = self.list.zig_split_slices_in_order_const(elem_start, elem_start + @as(LIDX, @intCast(elem_bytes)));
+                        copy_to_dest(elem_slices[0].ptr, elem_slices[0].len, elem_slices[1].ptr, elem_slices[1].len, dest_bytes + byte_off, .REVERSE);
+                    }
+                }
             }
         }
 
@@ -579,7 +622,13 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             if (comptime READS_REMOVE_BYTES) {
                 self.list.delete_range(0, num_cast(count, LIDX));
                 self.absolute_base_pos += count;
-                self.local_write_pos -= count;
+                if (comptime WRITE) {
+                    if (self.local_write_pos >= count) {
+                        self.local_write_pos -= count;
+                    } else {
+                        self.local_write_pos = 0;
+                    }
+                }
                 self.local_read_pos = 0;
             } else {
                 self.local_read_pos += count;
@@ -587,7 +636,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         }
 
         fn read_op_internal(self: *Self, byte_count: IDX, dest: [*]u8, comptime OP: Op, comptime USAGE: ReadUsage, comptime EXACT: Exact, comptime ADVANCE: Advance) anyerror!(if (USAGE == .SUB_READ_BYTES) struct { SubReader, IDX } else if (USAGE == .SUB_READ_WRITE_BYTES) struct { SubReaderWriter, IDX } else IDX) {
-            const OUT = anyerror!(if (USAGE == .SUB_READ_BYTES) struct { SubReader, IDX } else if (USAGE == .SUB_READ_WRITE_BYTES) struct { SubReaderWriter, IDX } else IDX);
+            const RET = if (USAGE == .SUB_READ_BYTES) struct { SubReader, IDX } else if (USAGE == .SUB_READ_WRITE_BYTES) struct { SubReaderWriter, IDX } else IDX;
             self.err_info = null;
             const available_now = self.available_to_read_without_stream_in();
             if (available_now < byte_count) {
@@ -595,27 +644,29 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     const extra_needed = byte_count - available_now;
                     // Even if mode is .SKIP_BYTES, we still need to put the real bytes from the stream
                     // into the backing list so they exist if we ever seek backward to check them
-                    const fill_result = self.fill_from_stream(extra_needed, true);
+                    const fill_result = self.fill_from_stream(extra_needed);
                     if (fill_result.err) |e| {
-                        return self.make_error(self.abs_read(), OP, .STREAM_READ_ERROR, available_now, byte_count, null, self.get_read_slices(available_now), e, OUT);
+                        const filled = available_now + fill_result.count;
+                        return self.make_error(self.abs_read(), OP, .STREAM_READ_ERROR, filled, byte_count, null, self.get_read_slices(filled), e, RET);
                     }
                     if (comptime EXACT == .EXACT_BYTES_REQUIRED) {
                         if (fill_result.count < extra_needed) {
-                            return self.make_error(self.abs_read(), OP, .OUT_OF_DATA, available_now + fill_result.count, byte_count, null, self.get_read_slices(available_now + fill_result.count), Error.BYTE_READER_OUT_OF_DATA, OUT);
+                            const filled = available_now + fill_result.count;
+                            return self.make_error(self.abs_read(), OP, .OUT_OF_DATA, filled, byte_count, null, self.get_read_slices(filled), Error.BYTE_READER_OUT_OF_DATA, RET);
                         }
                     }
                 } else if (comptime EXACT == .EXACT_BYTES_REQUIRED) {
-                    return self.make_error(self.abs_read(), OP, .OUT_OF_DATA, available_now, byte_count, null, self.get_read_slices(available_now), Error.BYTE_READER_OUT_OF_DATA, OUT);
+                    return self.make_error(self.abs_read(), OP, .OUT_OF_DATA, available_now, byte_count, null, self.get_read_slices(available_now), Error.BYTE_READER_OUT_OF_DATA, RET);
                 }
             }
             if (comptime FORCE_READ_BEFORE_WRITE) {
                 if (self.local_read_pos + byte_count > self.local_write_pos) {
-                    return self.make_error(self.abs_read(), OP, .READ_BEYOND_WRITE_POS, self.local_write_pos - self.local_read_pos, byte_count, null, self.get_read_slices(self.local_write_pos - self.local_read_pos), Error.BYTE_READER_READ_BEYOND_WRITE_POS, IDX);
+                    return self.make_error(self.abs_read(), OP, .READ_BEYOND_WRITE_POS, self.local_write_pos - self.local_read_pos, byte_count, null, self.get_read_slices(self.local_write_pos - self.local_read_pos), Error.BYTE_READER_READ_BEYOND_WRITE_POS, RET);
                 }
             }
             const read_count = if (comptime EXACT == .EXACT_BYTES_REQUIRED) byte_count else @min(self.available_to_read_without_stream_in(), byte_count);
             if (comptime USAGE == .COPY_BYTES) {
-                self.read_to_dest(self.local_read_pos, read_count, dest, .SAME_ORDER);
+                self.read_to_dest(read_count, dest, .SAME_ORDER);
             } else if (comptime USAGE == .SUB_READ_BYTES) {
                 const sub = SubReader{
                     .list = self.list.slice_const(@intCast(self.local_read_pos), num_cast(self.local_read_pos, LIDX) + num_cast(read_count, LIDX)),
@@ -645,15 +696,16 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// origin wasn't the read position and/or the seek was clamped
         pub inline fn seek_read_absolute(self: *Self, absolute_position: IDX, comptime CLAMP: SeekClamp) anyerror!SIDX {
             assert_read(@src());
+            self.err_info = null;
             const safe_abs_position = if (self.absolute_base_pos > absolute_position) blk: {
                 if (comptime CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) {
                     break :blk self.absolute_base_pos;
                 } else {
-                    return self.make_error(self.abs_read(), .SEEK_READ_ABSOLUTE, .SEEK_BEFORE_DATA_START, self.local_read_pos, self.local_read_pos + (self.absolute_base_pos - absolute_position), null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, void);
+                    return self.make_error(self.abs_read(), .SEEK_READ_ABSOLUTE, .SEEK_BEFORE_DATA_START, self.local_read_pos, self.local_read_pos + (self.absolute_base_pos - absolute_position), null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, SIDX);
                 }
             } else absolute_position;
             const offset = safe_abs_position - self.absolute_base_pos;
-            return self.seek_read_forward(.FROM_START_OF_DATA, offset);
+            return self.seek_read_forward_internal(.SEEK_READ_ABSOLUTE, .FROM_START_OF_DATA, offset, CLAMP);
         }
 
         /// Seeks the read position to the specified offset from the designated origin. Direction can be
@@ -663,10 +715,10 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             assert_read(@src());
             if (offset < 0) {
                 const abs_off = @as(IDX, @intCast(@abs(offset)));
-                return self.seek_read_backward(ORIGIN, abs_off, CLAMP);
+                return self.seek_read_backward_internal(.SEEK_READ, ORIGIN, abs_off, CLAMP);
             } else {
                 const off = @as(IDX, @intCast(offset));
-                return self.seek_read_forward(ORIGIN, off, CLAMP);
+                return self.seek_read_forward_internal(.SEEK_READ, ORIGIN, off, CLAMP);
             }
         }
 
@@ -675,6 +727,11 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// origin wasn't the read position and/or the seek was clamped
         pub fn seek_read_forward(self: *Self, comptime ORIGIN: SeekOrigin, offset: IDX, comptime CLAMP: SeekClamp) anyerror!SIDX {
             assert_read(@src());
+            return self.seek_read_forward_internal(.SEEK_READ_FORWARD, ORIGIN, offset, CLAMP);
+        }
+
+        fn seek_read_forward_internal(self: *Self, comptime OP: Op, comptime ORIGIN: SeekOrigin, offset: IDX, comptime CLAMP: SeekClamp) anyerror!SIDX {
+            self.err_info = null;
             const list_len: IDX = @intCast(self.list.get_len());
             const origin = switch (comptime ORIGIN) {
                 .FROM_START_OF_DATA => 0,
@@ -690,7 +747,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     if (comptime CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) {
                         target = self.local_write_pos;
                     } else {
-                        return self.make_error(self.abs_read(), .SEEK_READ_FORWARD, .READ_BEYOND_WRITE_POS, target - self.local_read_pos, self.local_write_pos - self.local_read_pos, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEYOND_WRITE_POS, SIDX);
+                        return self.make_error(self.abs_read(), OP, .READ_BEYOND_WRITE_POS, target - self.local_read_pos, self.local_write_pos - self.local_read_pos, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEYOND_WRITE_POS, SIDX);
                     }
                 }
             } else if (target > list_len) {
@@ -698,20 +755,20 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     const extra_needed = target - list_len;
                     const result = self.fill_from_stream(extra_needed);
                     if (result.err) |e| {
-                        return self.make_error(self.abs_read(), .SEEK_READ_FORWARD, .STREAM_READ_ERROR, target - self.local_read_pos, list_len - self.local_read_pos, null, .{ &.{}, &.{} }, e, SIDX);
+                        return self.make_error(self.abs_read(), OP, .STREAM_READ_ERROR, target - self.local_read_pos, list_len - self.local_read_pos, null, .{ &.{}, &.{} }, e, SIDX);
                     }
                     if (result.count < extra_needed) {
                         if (comptime CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) {
                             target = list_len + result.count;
                         } else {
-                            return self.make_error(self.abs_read(), .SEEK_READ_FORWARD, .SEEK_BEYOND_DATA_END, target - self.local_read_pos, (list_len + result.count) - self.local_read_pos, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, SIDX);
+                            return self.make_error(self.abs_read(), OP, .SEEK_BEYOND_DATA_END, target - self.local_read_pos, (list_len + result.count) - self.local_read_pos, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, SIDX);
                         }
                     }
                 } else {
                     if (comptime CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) {
                         target = list_len;
                     } else {
-                        return self.make_error(self.abs_read(), .SEEK_READ_FORWARD, .SEEK_BEYOND_DATA_END, target - self.local_read_pos, list_len - self.local_read_pos, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, SIDX);
+                        return self.make_error(self.abs_read(), OP, .SEEK_BEYOND_DATA_END, target - self.local_read_pos, list_len - self.local_read_pos, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, SIDX);
                     }
                 }
             }
@@ -730,6 +787,11 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// origin wasn't the read position and/or the seek was clamped
         pub inline fn seek_read_backward(self: *Self, comptime ORIGIN: SeekOrigin, offset: IDX, comptime CLAMP: SeekClamp) anyerror!SIDX {
             assert_read(@src());
+            return self.seek_read_backward_internal(.SEEK_READ_BACKWARD, ORIGIN, offset, CLAMP);
+        }
+
+        fn seek_read_backward_internal(self: *Self, comptime OP: Op, comptime ORIGIN: SeekOrigin, offset: IDX, comptime CLAMP: SeekClamp) anyerror!SIDX {
+            self.err_info = null;
             const list_len: IDX = @intCast(self.list.get_len());
             const origin = switch (comptime ORIGIN) {
                 .FROM_START_OF_DATA => 0,
@@ -741,7 +803,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 if (comptime CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) {
                     break :blk origin;
                 } else {
-                    return self.make_error(self.abs_read(), .SEEK_READ_BACKWARD, .SEEK_BEFORE_DATA_START, self.local_read_pos, self.local_read_pos + (offset - origin), null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, SIDX);
+                    return self.make_error(self.abs_read(), OP, .SEEK_BEFORE_DATA_START, self.local_read_pos, self.local_read_pos + (offset - origin), null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, SIDX);
                 }
             } else offset;
             const signed_old_read_pos = num_cast(self.local_read_pos, SIDX);
@@ -752,7 +814,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     if (comptime CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) {
                         target = self.local_write_pos;
                     } else {
-                        return self.make_error(self.abs_read(), .SEEK_READ_FORWARD, .READ_BEYOND_WRITE_POS, target - self.local_read_pos, self.local_write_pos - self.local_read_pos, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEYOND_WRITE_POS, SIDX);
+                        return self.make_error(self.abs_read(), OP, .READ_BEYOND_WRITE_POS, target - self.local_read_pos, self.local_write_pos - self.local_read_pos, null, .{ &.{}, &.{} }, Error.BYTE_READER_SEEK_READ_BEYOND_WRITE_POS, SIDX);
                     }
                 }
             }
@@ -814,7 +876,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// (or values with bit patterns that match small signed integers) in a more memory efficient way.
         pub inline fn peek_type_varint(self: *Self, comptime T: type, comptime MODE: ReadVarintMode, dest: *T) anyerror!IDX {
             assert_read(@src());
-            self.read_typed_op_internal(T, dest, MODE.to_typed_mode(), .PEEK_TYPE_VARINT, .COPY_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER);
+            return self.read_typed_op_internal(T, dest, MODE.to_typed_mode(), .PEEK_TYPE_VARINT, .COPY_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER);
         }
         /// Reads up to `count` bytes from the data into the destination, without advancing
         /// the read position. Partial reads are possible, and returns the number of bytes read. Endianness is ignored.
@@ -826,13 +888,13 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// read position. Never performs partial skips.
         pub inline fn skip_read_n(self: *Self, count: IDX) anyerror!void {
             assert_read(@src());
-            _ = try self.read_op_internal(count, undefined, .SKIP_READ_N, .SKIP_BYTES, .EXACT_BYTES_REQUIRED, .KEEP_SAME_READ_POS);
+            _ = try self.read_op_internal(count, undefined, .SKIP_READ_N, .SKIP_BYTES, .EXACT_BYTES_REQUIRED, .ADVANCE_READ_POS);
         }
         /// Reads up to `count` bytes to read in the data, and advances the
         /// read position. Partial skips are possible, and returns the number of bytes skipped.
         pub inline fn skip_read_up_to_n(self: *Self, count: IDX) anyerror!IDX {
             assert_read(@src());
-            return self.read_op_internal(count, undefined, .SKIP_READ_UP_TO_N, .SKIP_BYTES, .UP_TO_N_BYTES, .KEEP_SAME_READ_POS);
+            return self.read_op_internal(count, undefined, .SKIP_READ_UP_TO_N, .SKIP_BYTES, .UP_TO_N_BYTES, .ADVANCE_READ_POS);
         }
         /// Skips exactly `@sizeOf(T)` bytes in the data, and advances the
         /// read position. Never advances the read position if an error occurs.
@@ -864,15 +926,17 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         }
         /// Starts a sub-reader that can read exactly `@sizeOf(T)` bytes in the data, and advances the
         /// read position. Never makes partial sub-readers.
-        pub inline fn sub_read_type(self: *Self, comptime T: type) anyerror!void {
+        pub inline fn sub_read_type(self: *Self, comptime T: type) anyerror!SubReader {
             assert_read(@src());
-            _ = try self.read_typed_op_internal(T, undefined, .STATIC_LEN, .SUB_READ_TYPE, .SUB_READ_BYTES, .ADVANCE_READ_POS, .SAME_ORDER);
+            assert_no_read_remove(@src());
+            const sub: SubReader, _ = try self.read_typed_op_internal(T, undefined, .STATIC_LEN, .SUB_READ_TYPE, .SUB_READ_BYTES, .ADVANCE_READ_POS, .SAME_ORDER);
+            return sub;
         }
         /// Starts a sub-reader that can read as many bytes in the data as needed for varint encoding, and advances the
         /// read position by that amount. Never makes partial sub-readers.
-        /// Returns the number of bytes the sub-reader can read.
-        pub inline fn sub_read_type_varint(self: *Self, comptime T: type) anyerror!IDX {
+        pub inline fn sub_read_type_varint(self: *Self, comptime T: type) anyerror!struct { SubReader, IDX } {
             assert_read(@src());
+            assert_no_read_remove(@src());
             return self.read_typed_op_internal(T, undefined, .VARINT, .SUB_READ_TYPE_VARINT, .SUB_READ_BYTES, .ADVANCE_READ_POS, .SAME_ORDER);
         }
         /// Starts a sub-reader-writer that can read/write exactly `count` bytes from a sub-slice of the data, starting from the current read position,
@@ -900,7 +964,8 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             assert_read(@src());
             assert_write(@src());
             assert_no_read_remove(@src());
-            _ = try self.read_typed_op_internal(T, undefined, .STATIC_LEN, .SUB_READ_WRITE_TYPE, .SUB_READ_WRITE_BYTES, .ADVANCE_READ_POS, .SAME_ORDER);
+            const sub: SubReaderWriter, _ = try self.read_typed_op_internal(T, undefined, .STATIC_LEN, .SUB_READ_WRITE_TYPE, .SUB_READ_WRITE_BYTES, .ADVANCE_READ_POS, .SAME_ORDER);
+            return sub;
         }
         /// Starts a sub-reader-writer that can read as many bytes in the data as needed for varint encoding, starting from the current read position, and advances the
         /// read position by that amount. Never makes partial sub-readers.
@@ -924,6 +989,7 @@ pub const Error = error{
     BYTE_READER_SEEK_WRITE_BEYOND_DATA_END,
     BYTE_READER_SEEK_WRITE_BEFORE_READ_POS,
     BYTE_READER_VARINT_TOO_LARGE_FOR_TARGET_TYPE,
+    BYTE_READER_REVERSE_ENDIAN_UNSUPPORTED_TYPE,
 };
 
 const Order = Utils.Mem.MemCopySpecialRev;
@@ -983,73 +1049,60 @@ const TypedAsUintInfo = struct {
 };
 
 pub fn typed_as_uint_info(comptime T: type) TypedAsUintInfo {
-    comptime var can_be_uint: bool = false;
-    comptime var uint_size_bits: u16 = 8;
-    comptime var uint_size_bytes: usize = 1;
-    comptime var uint_elem_count: usize = 1;
-    comptime {
-        with_type_info: switch (@typeInfo(T)) {
-            .int => {
-                can_be_uint = true;
-                uint_size_bytes = @sizeOf(T);
-                uint_size_bits = @sizeOf(T) * 8;
-            },
-            .float => {
-                can_be_uint = true;
-                uint_size_bytes = @sizeOf(T);
-                uint_size_bits = @sizeOf(T) * 8;
-            },
-            .bool => {
-                can_be_uint = true;
-                uint_size_bytes = 1;
-                uint_size_bits = 8;
-            },
-            .@"enum" => {
-                can_be_uint = true;
-                uint_size_bytes = @sizeOf(T);
-                uint_size_bits = @sizeOf(T) * 8;
-            },
-            .@"struct" => |STRUCT| {
-                if (STRUCT.layout == .@"packed") {
-                    can_be_uint = true;
-                    uint_size_bytes = @sizeOf(STRUCT.backing_integer.?);
-                    uint_size_bits = @sizeOf(STRUCT.backing_integer.?) * 8;
-                }
-            },
-            .@"union" => |UNION| {
-                if (UNION.layout == .@"packed") {
-                    can_be_uint = true;
-                    uint_size_bytes = @sizeOf(UNION.backing_integer.?);
-                    uint_size_bits = @sizeOf(UNION.backing_integer.?) * 8;
-                }
-            },
-            .pointer => |PTR| {
-                can_be_uint = true;
-                if (PTR.size == .slice) {
-                    uint_elem_count *= 2;
-                    uint_size_bytes = @sizeOf(usize);
-                    uint_size_bits = @sizeOf(usize) * 8;
-                } else {
-                    uint_size_bytes = @sizeOf(usize);
-                    uint_size_bits = @sizeOf(usize) * 8;
-                }
-            },
-            .array => |ARR| {
-                uint_elem_count *= ARR.len;
-                continue :with_type_info @typeInfo(ARR.child);
-            },
-            .vector => |VEC| {
-                uint_elem_count *= VEC.len;
-                continue :with_type_info @typeInfo(VEC.child);
-            },
-            else => {},
-        }
-    }
-    return TypedAsUintInfo{
-        .CAN_TREAT_AS_UINT = can_be_uint,
-        .UINT_SIZE_BITS = uint_size_bits,
-        .UINT_ELEM_COUNT = uint_elem_count,
-        .UINT_SIZE_BYTES = uint_size_bytes,
+    return switch (@typeInfo(T)) {
+        .array => |ARR| blk: {
+            var info = typed_as_uint_info(ARR.child);
+            info.UINT_ELEM_COUNT *= ARR.len;
+            break :blk info;
+        },
+        .vector => |VEC| blk: {
+            var info = typed_as_uint_info(VEC.child);
+            info.UINT_ELEM_COUNT *= VEC.len;
+            break :blk info;
+        },
+        else => typed_as_uint_info_leaf(T),
+    };
+}
+
+fn typed_as_uint_info_leaf(comptime T: type) TypedAsUintInfo {
+    return switch (@typeInfo(T)) {
+        .int, .float => .{
+            .CAN_TREAT_AS_UINT = true,
+            .UINT_SIZE_BITS = @intCast(@sizeOf(T) * 8),
+            .UINT_SIZE_BYTES = @sizeOf(T),
+            .UINT_ELEM_COUNT = 1,
+        },
+        .bool => .{
+            .CAN_TREAT_AS_UINT = true,
+            .UINT_SIZE_BITS = 8,
+            .UINT_SIZE_BYTES = 1,
+            .UINT_ELEM_COUNT = 1,
+        },
+        .@"enum" => .{
+            .CAN_TREAT_AS_UINT = true,
+            .UINT_SIZE_BITS = @intCast(@sizeOf(T) * 8),
+            .UINT_SIZE_BYTES = @sizeOf(T),
+            .UINT_ELEM_COUNT = 1,
+        },
+        .@"struct" => |STRUCT| if (STRUCT.layout == .@"packed") .{
+            .CAN_TREAT_AS_UINT = true,
+            .UINT_SIZE_BITS = @intCast(@sizeOf(STRUCT.backing_integer.?) * 8),
+            .UINT_SIZE_BYTES = @sizeOf(STRUCT.backing_integer.?),
+            .UINT_ELEM_COUNT = 1,
+        } else .{},
+        .@"union" => |UNION| if (UNION.layout == .@"packed") .{
+            .CAN_TREAT_AS_UINT = true,
+            .UINT_SIZE_BITS = @intCast(@sizeOf(UNION.backing_integer.?) * 8),
+            .UINT_SIZE_BYTES = @sizeOf(UNION.backing_integer.?),
+            .UINT_ELEM_COUNT = 1,
+        } else .{},
+        .pointer => |PTR| .{
+            .CAN_TREAT_AS_UINT = true,
+            .UINT_SIZE_BITS = @intCast(@sizeOf(usize) * 8),
+            .UINT_SIZE_BYTES = @sizeOf(usize),
+            .UINT_ELEM_COUNT = if (PTR.size == .slice) 2 else 1,
+        },
+        else => .{},
     };
 }
 
