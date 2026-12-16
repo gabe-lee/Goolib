@@ -373,6 +373,9 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         inline fn assert_stream_in(comptime src: SourceLoc) void {
             ct_assert_with_reason(HAS_SOURCE_STREAM, src, "only available in `.READER_WITH_SOURCE_STREAM` mode when a std.Io.Reader source is given to stream additional data in as needed", .{});
         }
+        inline fn assert_no_second_slice(comptime src: SourceLoc) void {
+            ct_assert_with_reason(!SECOND_SLICE, src, "not available when the underlying List cannot return a single contiguous slice of any arbitrary byte range, and must return 1-2 logical slices of bytes (.RING_BUFFER or .GAP_BUFFER)", .{});
+        }
 
         inline fn abs_read(self: Self) IDX {
             return self.absolute_base_pos + self.local_read_pos;
