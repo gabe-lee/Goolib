@@ -283,3 +283,296 @@ pub fn shallow_equals(a: anytype, b: anytype) bool {
         else => return Math.upgrade_equal_to(a, b),
     }
 }
+
+const MEM_COPY_INFO = struct {
+    const SIMD_SIZE_U8 = if (std.simd.suggestVectorLength(u8)) |LEN| LEN else 0;
+    const USE_SIMD_U8 = SIMD_SIZE_U8 >= 16 and std.math.isPowerOfTwo(SIMD_SIZE_U8);
+    const SimdVecU8 = if (USE_SIMD_U8) @Vector(SIMD_SIZE_U8, u8) else void;
+    const SIMD_COUNT_SHIFT_U8: comptime_int = if (USE_SIMD_U8) @ctz(SIMD_SIZE_U8) else 0;
+    const SIMD_SUB_COUNT_MASK_U8: comptime_int = if (USE_SIMD_U8) SIMD_SIZE_U8 - 1 else 0;
+    const SimdRev = if (USE_SIMD_U8) @Vector(SIMD_SIZE_U8, i32) else void;
+    const SIMD_REV_MASK_U8: SimdRev = if (USE_SIMD_U8) make: {
+        var arr: [SIMD_SIZE_U8]i32 align(@alignOf(SimdRev)) = undefined;
+        var i: usize = 0;
+        var n: i32 = SIMD_SIZE_U8;
+        while (i < SIMD_SIZE_U8) {
+            n -= 1;
+            arr[i] = n;
+            i += 1;
+        }
+        break :make @as(SimdRev, @bitCast(arr));
+    } else {};
+};
+
+pub fn memcopy_reverse(
+    noalias src: [*]const u8,
+    noalias dst: [*]u8,
+    len: usize,
+) void {
+    const USE_SIMD_U8 = MEM_COPY_INFO.USE_SIMD_U8;
+    const SIMD_SIZE_U8 = MEM_COPY_INFO.SIMD_SIZE_U8;
+    const SIMD_COUNT_SHIFT_U8 = MEM_COPY_INFO.SIMD_COUNT_SHIFT_U8;
+    const SIMD_SUB_COUNT_MASK_U8 = MEM_COPY_INFO.SIMD_SUB_COUNT_MASK_U8;
+    const SimdVecU8 = MEM_COPY_INFO.SimdVecU8;
+    const SIMD_REV_MASK_U8 = MEM_COPY_INFO.SIMD_REV_MASK_U8;
+    var remaining = len;
+    var src_ = src;
+    var dst_ = dst + len;
+    // SIMD path
+    if (comptime (USE_SIMD_U8)) {
+        const vec_len = len >> SIMD_COUNT_SHIFT_U8;
+        const vec_scalar_len = len & ~SIMD_SUB_COUNT_MASK_U8;
+        const v: usize = 0;
+        while (v < vec_len) {
+            dst_ -= SIMD_SIZE_U8;
+            const dst_vec: *align(1) SimdVecU8 = @ptrCast(@alignCast(dst_));
+            const src_vec: *align(1) const SimdVecU8 = @ptrCast(@alignCast(src_));
+            dst_vec.* = @shuffle(u8, src_vec.*, undefined, SIMD_REV_MASK_U8);
+            src_ += SIMD_SIZE_U8;
+        }
+        remaining -= vec_scalar_len;
+    }
+    // Byte swap path
+    while (remaining >= 8) {
+        dst_ -= 8;
+        const dst_u64: *align(1) u64 = @ptrCast(dst_);
+        const src_u64: *align(1) const u64 = @ptrCast(src_);
+        dst_u64.* = @byteSwap(src_u64.*);
+        src_ += 8;
+        remaining -= 8;
+    }
+    while (remaining >= 4) {
+        dst_ -= 4;
+        const dst_u32: *align(1) u32 = @ptrCast(dst_);
+        const src_u32: *align(1) const u32 = @ptrCast(src_);
+        dst_u32.* = @byteSwap(src_u32.*);
+        src_ += 4;
+        remaining -= 4;
+    }
+    // Singles path
+    while (remaining > 0) {
+        dst_ -= 1;
+        dst_[0] = src_[0];
+        src_ += 1;
+        remaining -= 1;
+    }
+}
+
+pub inline fn memcopy_reverse_2_src_1_dst(
+    noalias src_1: [*]const u8,
+    len_1: usize,
+    noalias src_2: [*]const u8,
+    len_2: usize,
+    noalias dst: [*]u8,
+) void {
+    const dst_1 = dst; // has len_2
+    const dst_2 = dst + len_2; // has len_1
+    memcopy_reverse(src_1, dst_2, len_1);
+    memcopy_reverse(src_2, dst_1, len_2);
+}
+
+pub inline fn memcopy_reverse_1_src_2_dst(
+    noalias src: [*]const u8,
+    noalias dst_1: [*]u8,
+    len_1: usize,
+    noalias dst_2: [*]u8,
+    len_2: usize,
+) void {
+    const src_1 = src; // has len_2
+    const src_2 = src + len_2; // has len_1
+    memcopy_reverse(src_1, dst_2, len_2);
+    memcopy_reverse(src_2, dst_1, len_1);
+}
+
+/// Caller must ensure the total lengths of sources and dests are exactly equal
+pub inline fn memcopy_reverse_2_src_2_dst(
+    noalias src_1: [*]const u8,
+    src_len_1: usize,
+    noalias src_2: [*]const u8,
+    src_len_2: usize,
+    noalias dst_1: [*]u8,
+    dst_len_1: usize,
+    noalias dst_2: [*]u8,
+    dst_len_2: usize,
+) void {
+    const total = src_len_1 + src_len_2;
+    assert_with_reason(dst_len_1 + dst_len_2 == total, @src(), "the total length of the sources ({d}) does not equal the total length of the destinations ({d})", .{ total, dst_len_1 + dst_len_2 });
+    if (src_len_1 == dst_len_2) {
+        memcopy_reverse(src_1, dst_2, src_len_1);
+        memcopy_reverse(src_2, dst_1, src_len_2);
+    } else {
+        var srcs: [4][*]const u8 = undefined;
+        var dsts: [4][*]u8 = undefined;
+        var lens: [4]usize = undefined;
+        var steps: usize = 0;
+        var rem: usize = total;
+        var s = src_1;
+        var sl = src_len_1;
+        var d = dst_2 + dst_len_2;
+        var dl = dst_len_2;
+        while (rem > 0) {
+            const next_len = @min(sl, dl);
+            d -= next_len;
+            dl -= next_len;
+            srcs[steps] = s;
+            dsts[steps] = d;
+            lens[steps] = next_len;
+            s += next_len;
+            sl -= next_len;
+            if (sl == 0) {
+                s = src_2;
+                sl = src_len_2;
+            } else if (dl == 0) {
+                d = dst_1 + dst_len_1;
+                dl = dst_len_1;
+            }
+            steps += 1;
+            rem -= next_len;
+        }
+        memcopy_reverse(srcs[0], dsts[0], lens[0]);
+        memcopy_reverse(srcs[1], dsts[1], lens[1]);
+        if (steps > 2) {
+            memcopy_reverse(srcs[2], dsts[2], lens[2]);
+        }
+        if (steps > 3) {
+            memcopy_reverse(srcs[3], dsts[3], lens[3]);
+        }
+    }
+}
+
+pub inline fn memcopy_2_src_1_dst(
+    noalias src_1: [*]const u8,
+    len_1: usize,
+    noalias src_2: [*]const u8,
+    len_2: usize,
+    noalias dst: [*]u8,
+) void {
+    @memcpy(dst[0..len_1], src_1);
+    @memcpy(dst[len_1..(len_1 + len_2)], src_2);
+}
+
+pub inline fn memcopy_1_src_2_dst(
+    noalias src: [*]const u8,
+    noalias dst_1: [*]u8,
+    len_1: usize,
+    noalias dst_2: [*]u8,
+    len_2: usize,
+) void {
+    @memcpy(dst_1, src[0..len_1]);
+    @memcpy(dst_2, src[len_1..(len_1 + len_2)]);
+}
+
+/// Caller must ensure the total lengths of sources and dests are exactly equal
+pub inline fn memcopy_2_src_2_dst(
+    noalias src_1: [*]const u8,
+    src_len_1: usize,
+    noalias src_2: [*]const u8,
+    src_len_2: usize,
+    noalias dst_1: [*]u8,
+    dst_len_1: usize,
+    noalias dst_2: [*]u8,
+    dst_len_2: usize,
+) void {
+    const total = src_len_1 + src_len_2;
+    assert_with_reason(dst_len_1 + dst_len_2 == total, @src(), "the total length of the sources ({d}) does not equal the total length of the destinations ({d})", .{ total, dst_len_1 + dst_len_2 });
+    if (src_len_1 == dst_len_1) {
+        @memcpy(dst_1, src_1[src_len_1]);
+        @memcpy(dst_2, src_2[src_len_2]);
+    } else {
+        var srcs: [4][*]const u8 = undefined;
+        var dsts: [4][*]u8 = undefined;
+        var lens: [4]usize = undefined;
+        var steps: usize = 0;
+        var rem: usize = total;
+        var s = src_1;
+        var sl = src_len_1;
+        var d = dst_1;
+        var dl = dst_len_1;
+        while (rem > 0) {
+            const next_len = @min(sl, dl);
+            srcs[steps] = s;
+            dsts[steps] = d;
+            lens[steps] = next_len;
+            d += next_len;
+            dl -= next_len;
+            s += next_len;
+            sl -= next_len;
+            if (sl == 0) {
+                s = src_2;
+                sl = src_len_2;
+            } else if (dl == 0) {
+                d = dst_2;
+                dl = dst_len_2;
+            }
+            steps += 1;
+            rem -= next_len;
+        }
+        @memcpy(dsts[0], srcs[0][0..lens[0]]);
+        @memcpy(dsts[1], srcs[1][0..lens[1]]);
+        if (steps > 2) {
+            @memcpy(dsts[2], srcs[2][0..lens[2]]);
+        }
+        if (steps > 3) {
+            @memcpy(dsts[3], srcs[3][0..lens[3]]);
+        }
+    }
+}
+
+const MemCopySpecialSrc = enum(u8) {
+    _1_SOURCE,
+    _2_SOURCES,
+
+    pub fn is_two(comptime self: MemCopySpecialSrc) bool {
+        return self == ._2_SOURCES;
+    }
+};
+const MemCopySpecialDst = enum(u8) {
+    _1_DEST,
+    _2_DESTS,
+
+    pub fn is_two(comptime self: MemCopySpecialDst) bool {
+        return self == ._2_DESTS;
+    }
+};
+
+const MemCopySpecialRev = enum {
+    SAME_ORDER,
+    REVERSE,
+};
+
+pub inline fn memcopy_special(
+    comptime NUM_SRCS: MemCopySpecialSrc,
+    noalias src_1: [*]const u8,
+    src_1_len: usize,
+    noalias src_2: if (NUM_SRCS.is_two()) [*]const u8 else void,
+    src_2_len: if (NUM_SRCS.is_two()) usize else void,
+    comptime NUM_DSTS: MemCopySpecialDst,
+    noalias dst_1: [*]u8,
+    dst_1_len: usize,
+    noalias dst_2: if (NUM_DSTS.is_two()) [*]u8 else void,
+    dst_2_len: if (NUM_DSTS.is_two()) usize else void,
+    comptime REV: MemCopySpecialRev,
+) void {
+    switch (comptime REV) {
+        .SAME_ORDER => switch (comptime NUM_SRCS) {
+            ._1_SOURCE => switch (comptime NUM_DSTS) {
+                ._1_DEST => @memcpy(dst_1[0..dst_1_len], src_1[0..src_1_len]),
+                ._2_DESTS => memcopy_1_src_2_dst(src_1, dst_1, dst_1_len, dst_2, dst_2_len),
+            },
+            ._2_SOURCES => switch (comptime NUM_DSTS) {
+                ._1_DEST => memcopy_2_src_1_dst(src_1, src_1_len, src_2, src_2_len, dst_1),
+                ._2_DESTS => memcopy_2_src_2_dst(src_1, src_1_len, src_2, src_2_len, dst_1, dst_1_len, dst_2, dst_2_len),
+            },
+        },
+        .REVERSE => switch (comptime NUM_SRCS) {
+            ._1_SOURCE => switch (comptime NUM_DSTS) {
+                ._1_DEST => memcopy_reverse(src_1, dst_1, src_1_len),
+                ._2_DESTS => memcopy_reverse_1_src_2_dst(src_1, dst_1, dst_1_len, dst_2, dst_2_len),
+            },
+            ._2_SOURCES => switch (comptime NUM_DSTS) {
+                ._1_DEST => memcopy_reverse_2_src_1_dst(src_1, src_1_len, src_2, src_2_len, dst_1),
+                ._2_DESTS => memcopy_reverse_2_src_2_dst(src_1, src_1_len, src_2, src_2_len, dst_1, dst_1_len, dst_2, dst_2_len),
+            },
+        },
+    }
+}
