@@ -141,32 +141,58 @@ pub const Op = enum(u8) {
     SEEK_READ_FORWARD,
     SEEK_READ_BACKWARD,
     READ_N,
+    READ_N_TYPES,
     READ_TYPE,
     READ_UP_TO_N_TYPES,
+    READ_N_TYPES_VARINT,
     READ_TYPE_VARINT,
     READ_UP_TO_N_TYPES_VARINT,
     READ_UP_TO_N,
     PEEK_N,
+    PEEK_N_TYPES,
     PEEK_TYPE,
+    PEEK_N_TYPES_VARINT,
     PEEK_TYPE_VARINT,
     PEEK_UP_TO_N,
+    PEEK_UP_TO_N_TYPES,
+    PEEK_UP_TO_N_TYPES_VARINT,
     SKIP_READ_N,
+    SKIP_READ_N_TYPES,
     SKIP_READ_UP_TO_N,
+    SKIP_READ_N_TYPES_VARINT,
+    SKIP_READ_UP_TO_N_TYPES,
+    SKIP_READ_UP_TO_N_TYPES_VARINT,
     SKIP_READ_TO_ALIGN,
     SKIP_READ_TYPE,
     SKIP_READ_TYPE_VARINT,
     SUB_READ_N,
+    SUB_READ_N_TYPES,
     SUB_READ_UP_TO_N,
+    SUB_READ_N_TYPES_VARINT,
+    SUB_READ_UP_TO_N_TYPES,
+    SUB_READ_UP_TO_N_TYPES_VARINT,
     SUB_READ_TYPE,
     SUB_READ_TYPE_VARINT,
     SUB_READ_WRITE_N_FROM_READ_POS,
+    SUB_READ_WRITE_N_TYPES_FROM_READ_POS,
     SUB_READ_WRITE_UP_TO_N_FROM_READ_POS,
+    SUB_READ_WRITE_N_TYPES_VARINT_FROM_READ_POS,
+    SUB_READ_WRITE_UP_TO_N_TYPES_FROM_READ_POS,
+    SUB_READ_WRITE_UP_TO_N_TYPES_VARINT_FROM_READ_POS,
     SUB_READ_WRITE_TYPE,
     SUB_READ_WRITE_TYPE_VARINT,
     VIEW_READ_N,
+    VIEW_READ_N_TYPES,
+    VIEW_READ_N_TYPES_VARINT,
     VIEW_READ_UP_TO_N,
+    VIEW_READ_UP_TO_N_TYPES,
+    VIEW_READ_UP_TO_N_TYPES_VARINT,
     VIEW_ADVANCE_READ_N,
+    VIEW_ADVANCE_READ_N_TYPES,
+    VIEW_ADVANCE_READ_N_TYPES_VARINT,
     VIEW_ADVANCE_READ_UP_TO_N,
+    VIEW_ADVANCE_READ_UP_TO_N_TYPES,
+    VIEW_ADVANCE_READ_UP_TO_N_TYPES_VARINT,
 };
 
 pub const ReaderWriterDef = struct {
@@ -401,8 +427,6 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .passed_alloc = passed_alloc,
                 .source_stream = source_stream,
                 .absolute_base_pos = extra.absolute_base_position,
-                .read_endian = extra.endian,
-                .write_endian = extra.endian,
             };
         }
 
@@ -435,6 +459,11 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
 
         pub const ByteView = if (List.IS_MUTABLE) (if (SECOND_SLICE) [2][]u8 else []u8) else (if (SECOND_SLICE) [2][]const u8 else []const u8);
         pub const ByteViewConst = if (SECOND_SLICE) [2][]const u8 else []const u8;
+        /// A view of elements of type `T` directly over the byte buffer. The elements are only
+        /// guaranteed to be aligned to 1 byte, not to `@alignOf(T)`.
+        pub fn ElemView(comptime T: type) type {
+            return if (List.IS_MUTABLE) []align(1) T else []align(1) const T;
+        }
 
         const ErrorAndCount = struct {
             err: ?anyerror = null,
@@ -479,9 +508,12 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             Utils.Mem.memcopy_special(if (SECOND_SLICE) ._2_SOURCES else ._1_SOURCE, src_1, len_1, if (SECOND_SLICE) src_2 else {}, if (SECOND_SLICE) len_2 else {}, ._1_DEST, dst, len_1 + (if (SECOND_SLICE) len_2 else 0), {}, {}, ORDER);
         }
 
-        inline fn read_to_dest(self: *Self, count: IDX, dest: [*]u8, comptime ORDER: Order) void {
-            const slices = self.get_read_slices(count);
+        inline fn read_to_dest_at(self: *Self, read_pos: IDX, count: IDX, dest: [*]u8, comptime ORDER: Order) void {
+            const slices = self.get_read_slices_from(read_pos, count);
             copy_to_dest(slices[0].ptr, slices[0].len, slices[1].ptr, slices[1].len, dest, ORDER);
+        }
+        inline fn read_to_dest(self: *Self, count: IDX, dest: [*]u8, comptime ORDER: Order) void {
+            self.read_to_dest_at(self.local_read_pos, count, dest, ORDER);
         }
 
         inline fn get_read_byte_view(self: *const Self, bytes: IDX) ByteView {
@@ -497,6 +529,20 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 } else {
                     return self.list.zig_slice_const(@intCast(self.local_read_pos), @intCast(self.local_read_pos + bytes));
                 }
+            }
+        }
+        inline fn get_read_elem_view(self: *const Self, comptime T: type, byte_count: IDX, elem_count: usize) ElemView(T) {
+            assert_no_second_slice(@src());
+            const read_start = num_cast(self.local_read_pos, LIDX);
+            const read_end = read_start + num_cast(byte_count, LIDX);
+            if (comptime List.IS_MUTABLE) {
+                const byte_slice = self.list.zig_slice(read_start, read_end);
+                const elem_ptr: [*]align(1) T = @ptrCast(byte_slice.ptr);
+                return elem_ptr[0..elem_count];
+            } else {
+                const byte_slice = self.list.zig_slice_const(read_start, read_end);
+                const elem_ptr: [*]align(1) const T = @ptrCast(byte_slice.ptr);
+                return elem_ptr[0..elem_count];
             }
         }
         inline fn get_write_byte_view(self: *const Self, bytes: IDX) ByteView {
@@ -516,13 +562,20 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         }
 
         fn read_typed_op_internal(self: *Self, comptime T: type, dest: *T, comptime MODE: ReadTypedMode, comptime OP: Op, comptime USAGE: ReadUsage, comptime ADVANCE: Advance, comptime ORDER: Order) anyerror!(if (USAGE == .SUB_READ_BYTES) struct { SubReader, IDX } else if (USAGE == .SUB_READ_WRITE_BYTES) struct { SubReaderWriter, IDX } else IDX) {
+            return self.read_typed_op_at(0, T, dest, MODE, OP, USAGE, ADVANCE, ORDER);
+        }
+
+        fn read_typed_op_at(self: *Self, offset: IDX, comptime T: type, dest: *T, comptime MODE: ReadTypedMode, comptime OP: Op, comptime USAGE: ReadUsage, comptime ADVANCE: Advance, comptime ORDER: Order) anyerror!(if (USAGE == .SUB_READ_BYTES) struct { SubReader, IDX } else if (USAGE == .SUB_READ_WRITE_BYTES) struct { SubReaderWriter, IDX } else IDX) {
             const RET = if (USAGE == .SUB_READ_BYTES) struct { SubReader, IDX } else if (USAGE == .SUB_READ_WRITE_BYTES) struct { SubReaderWriter, IDX } else IDX;
             self.err_info = null;
-            const available_now = self.available_to_read_without_stream_in();
+            const read_pos = self.local_read_pos + offset;
+            const abs_pos = self.absolute_base_pos + read_pos;
+            const total_available = self.available_to_read_without_stream_in();
+            const available_now: IDX = if (offset <= total_available) total_available - offset else 0;
             var total_byte_count: IDX = @intCast(@sizeOf(T));
             const AS_UINT: TypedAsUintInfo = comptime typed_as_uint_info(T);
             if (comptime MODE == .STATIC_LEN and USAGE == .COPY_BYTES and ORDER == .REVERSE and !AS_UINT.CAN_TREAT_AS_UINT) {
-                return self.make_error(self.abs_read(), OP, .REVERSE_ENDIAN_UNSUPPORTED_TYPE, 0, total_byte_count, null, .{ &.{}, &.{} }, Error.BYTE_READER_REVERSE_ENDIAN_UNSUPPORTED_TYPE, RET);
+                return self.make_error(abs_pos, OP, .REVERSE_ENDIAN_UNSUPPORTED_TYPE, 0, total_byte_count, null, .{ &.{}, &.{} }, Error.BYTE_READER_REVERSE_ENDIAN_UNSUPPORTED_TYPE, RET);
             }
             if (comptime MODE == .STATIC_LEN) {
                 if (available_now < total_byte_count) {
@@ -533,14 +586,14 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         const fill_result = self.fill_from_stream(extra_needed);
                         if (fill_result.err) |e| {
                             const filled = available_now + fill_result.count;
-                            return self.make_error(self.abs_read(), OP, .STREAM_READ_ERROR, filled, total_byte_count, null, self.get_read_slices(filled), e, RET);
+                            return self.make_error(abs_pos, OP, .STREAM_READ_ERROR, filled, total_byte_count, null, self.get_read_slices_from(read_pos, filled), e, RET);
                         }
                         if (fill_result.count < extra_needed) {
                             const filled = available_now + fill_result.count;
-                            return self.make_error(self.abs_read(), OP, .OUT_OF_DATA_TO_READ, filled, total_byte_count, null, self.get_read_slices(filled), Error.BYTE_READER_OUT_OF_DATA, RET);
+                            return self.make_error(abs_pos, OP, .OUT_OF_DATA_TO_READ, filled, total_byte_count, null, self.get_read_slices_from(read_pos, filled), Error.BYTE_READER_OUT_OF_DATA, RET);
                         }
                     } else {
-                        return self.make_error(self.abs_read(), OP, .OUT_OF_DATA_TO_READ, available_now, total_byte_count, null, self.get_read_slices(available_now), Error.BYTE_READER_OUT_OF_DATA, RET);
+                        return self.make_error(abs_pos, OP, .OUT_OF_DATA_TO_READ, available_now, total_byte_count, null, self.get_read_slices_from(read_pos, available_now), Error.BYTE_READER_OUT_OF_DATA, RET);
                     }
                 }
             } else { // VARINTs
@@ -556,100 +609,96 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 var dest_ints: if (USAGE == .COPY_BYTES) [*]align(1) INT else void = if (comptime USAGE == .COPY_BYTES) @ptrCast(dest) else {};
                 var elem_count: usize = 0;
                 while (elem_count < AS_UINT.UINT_ELEM_COUNT) : (elem_count += 1) {
-                    var raw: if (USAGE == .COPY_BYTES) INT else void = if (comptime USAGE == .COPY_BYTES) 0 else {};
+                    var raw: INT = 0;
                     var bytes_for_elem: usize = 0;
                     while (true) {
                         if (available_remaining < 1) {
                             if (comptime HAS_SOURCE_STREAM) {
                                 const fill_result = self.fill_from_stream(1);
                                 if (fill_result.err) |e| {
-                                    return self.make_error(self.abs_read() + total_byte_count, OP, .STREAM_READ_ERROR, available_now, total_byte_count + 1, null, self.get_read_slices(total_byte_count), e, RET);
+                                    return self.make_error(abs_pos + total_byte_count, OP, .STREAM_READ_ERROR, available_now + total_byte_count, total_byte_count + 1, null, self.get_read_slices_from(read_pos, total_byte_count), e, RET);
                                 }
                                 if (fill_result.count < 1) {
-                                    return self.make_error(self.abs_read() + total_byte_count, OP, .OUT_OF_DATA_TO_READ, total_byte_count, total_byte_count + 1, null, self.get_read_slices(total_byte_count), Error.BYTE_READER_OUT_OF_DATA, RET);
+                                    return self.make_error(abs_pos + total_byte_count, OP, .OUT_OF_DATA_TO_READ, total_byte_count, total_byte_count + 1, null, self.get_read_slices_from(read_pos, total_byte_count), Error.BYTE_READER_OUT_OF_DATA, RET);
                                 }
                                 available_remaining += fill_result.count;
                             } else {
-                                return self.make_error(self.abs_read() + total_byte_count, OP, .OUT_OF_DATA_TO_READ, total_byte_count, total_byte_count + 1, null, self.get_read_slices(total_byte_count), Error.BYTE_READER_OUT_OF_DATA, RET);
+                                return self.make_error(abs_pos + total_byte_count, OP, .OUT_OF_DATA_TO_READ, total_byte_count, total_byte_count + 1, null, self.get_read_slices_from(read_pos, total_byte_count), Error.BYTE_READER_OUT_OF_DATA, RET);
                             }
                         }
-                        const byte: u8 = self.list.get_many_item_ptr_const(self.local_read_pos + total_byte_count)[0];
-                        if (comptime USAGE == .COPY_BYTES) {
-                            const data: INT = @intCast(byte & VARINT_DATA);
-                            const max_val: INT = comptime math.maxInt(INT);
-                            const max_high: INT = max_val >> 7;
-                            const max_low: INT = max_val & 0x7f;
-                            if (raw > max_high or (raw == max_high and data > max_low)) {
-                                return self.make_error(self.abs_read() + total_byte_count, OP, .VARINT_TOO_LARGE, available_now, total_byte_count, null, .{ &.{}, &.{} }, Error.BYTE_READER_VARINT_TOO_LARGE_FOR_TARGET_TYPE, RET);
-                            }
-                            raw = (raw << 7) | data;
+                        const byte: u8 = self.list.get_many_item_ptr_const(num_cast(read_pos + total_byte_count, LIDX))[0];
+                        const data: INT = @intCast(byte & VARINT_DATA);
+                        const max_val: INT = comptime math.maxInt(INT);
+                        const max_high: INT = max_val >> 7;
+                        const max_low: INT = max_val & 0x7f;
+                        if (raw > max_high or (raw == max_high and data > max_low)) {
+                            return self.make_error(abs_pos + total_byte_count, OP, .VARINT_TOO_LARGE, available_now, total_byte_count, null, .{ &.{}, &.{} }, Error.BYTE_READER_VARINT_TOO_LARGE_FOR_TARGET_TYPE, RET);
                         }
+                        raw = (raw << 7) | data;
                         total_byte_count += 1;
                         available_remaining -= 1;
                         bytes_for_elem += 1;
                         if ((byte & VARINT_CONTINUE) != VARINT_CONTINUE) break;
                         if (bytes_for_elem >= MAX_VARINT_BYTES) {
-                            return self.make_error(self.abs_read() + total_byte_count, OP, .VARINT_TOO_LARGE, available_now, total_byte_count, null, .{ &.{}, &.{} }, Error.BYTE_READER_VARINT_TOO_LARGE_FOR_TARGET_TYPE, RET);
+                            return self.make_error(abs_pos + total_byte_count, OP, .VARINT_TOO_LARGE, available_now, total_byte_count, null, .{ &.{}, &.{} }, Error.BYTE_READER_VARINT_TOO_LARGE_FOR_TARGET_TYPE, RET);
                         }
                     }
+                    if (comptime MODE == .VARINT_ZIGZAG) {
+                        raw = Math.zig_zag_decode(INT, raw);
+                    }
                     if (comptime USAGE == .COPY_BYTES) {
-                        if (comptime MODE == .VARINT_ZIGZAG) {
-                            raw = Math.zig_zag_decode(INT, raw);
-                        }
                         dest_ints[0] = raw;
                         dest_ints += 1;
                     }
                 }
             }
             if (comptime FORCE_READ_BEFORE_WRITE) {
-                if (self.local_read_pos + total_byte_count > self.local_write_pos) {
-                    return self.make_error(self.abs_read(), OP, .READ_BEYOND_WRITE_POS, self.local_write_pos - self.local_read_pos, total_byte_count, null, self.get_read_slices(self.local_write_pos - self.local_read_pos), Error.BYTE_READER_READ_BEYOND_WRITE_POS, RET);
+                if (read_pos + total_byte_count > self.local_write_pos) {
+                    const available_under_write: IDX = if (self.local_write_pos > read_pos) self.local_write_pos - read_pos else 0;
+                    return self.make_error(abs_pos, OP, .READ_BEYOND_WRITE_POS, available_under_write, total_byte_count, null, self.get_read_slices_from(read_pos, available_under_write), Error.BYTE_READER_READ_BEYOND_WRITE_POS, RET);
                 }
             }
             if (comptime USAGE == .COPY_BYTES) {
                 switch (comptime MODE) {
-                    .STATIC_LEN => try self.read_to_type(T, dest, OP, ORDER),
+                    .STATIC_LEN => try self.read_to_type(T, dest, read_pos, OP, ORDER),
                     .VARINT, .VARINT_ZIGZAG => {
                         // We already copied simultaneously with size check
                     },
                 }
             } else if (comptime USAGE == .SUB_READ_BYTES) {
                 const sub = SubReader{
-                    .list = self.list.slice_const(@intCast(self.local_read_pos), num_cast(self.local_read_pos, LIDX) + num_cast(total_byte_count, LIDX)),
-                    .absolute_base_pos = self.absolute_base_pos + self.local_read_pos,
-                    .read_endian = self.read_endian,
+                    .list = self.list.slice_const(@intCast(read_pos), num_cast(read_pos, LIDX) + num_cast(total_byte_count, LIDX)),
+                    .absolute_base_pos = abs_pos,
                 };
-                self.advance_read_pos(total_byte_count);
+                self.advance_read_pos(offset + total_byte_count);
                 return .{ sub, total_byte_count };
             } else if (comptime USAGE == .SUB_READ_WRITE_BYTES) {
                 const sub = SubReaderWriter{
-                    .list = self.list.slice(@intCast(self.local_read_pos), num_cast(self.local_read_pos, LIDX) + num_cast(total_byte_count, LIDX)),
-                    .absolute_base_pos = self.absolute_base_pos + self.local_read_pos,
-                    .read_endian = self.read_endian,
-                    .write_endian = self.write_endian,
+                    .list = self.list.slice(@intCast(read_pos), num_cast(read_pos, LIDX) + num_cast(total_byte_count, LIDX)),
+                    .absolute_base_pos = abs_pos,
                 };
-                self.advance_read_pos(total_byte_count);
+                self.advance_read_pos(offset + total_byte_count);
                 return .{ sub, total_byte_count };
             }
             if (comptime ADVANCE == .ADVANCE_READ_POS) {
-                self.advance_read_pos(total_byte_count);
+                self.advance_read_pos(offset + total_byte_count);
             }
             return total_byte_count;
         }
 
-        fn read_to_type(self: *Self, comptime T: type, dest: *T, comptime OP: Op, comptime ORDER: Order) anyerror!void {
+        fn read_to_type(self: *Self, comptime T: type, dest: *T, read_pos: IDX, comptime OP: Op, comptime ORDER: Order) anyerror!void {
             const total_bytes: IDX = @intCast(@sizeOf(T));
             if (comptime ORDER == .SAME_ORDER) {
-                self.read_to_dest(total_bytes, @ptrCast(dest), .SAME_ORDER);
+                self.read_to_dest_at(read_pos, total_bytes, @ptrCast(dest), .SAME_ORDER);
                 return;
             }
             const AS_UINT: TypedAsUintInfo = comptime typed_as_uint_info(T);
             if (comptime !AS_UINT.CAN_TREAT_AS_UINT) {
-                return self.make_error(self.abs_read(), OP, .REVERSE_ENDIAN_UNSUPPORTED_TYPE, 0, total_bytes, null, .{ &.{}, &.{} }, Error.BYTE_READER_REVERSE_ENDIAN_UNSUPPORTED_TYPE, void);
+                return self.make_error(self.absolute_base_pos + read_pos, OP, .REVERSE_ENDIAN_UNSUPPORTED_TYPE, 0, total_bytes, null, .{ &.{}, &.{} }, Error.BYTE_READER_REVERSE_ENDIAN_UNSUPPORTED_TYPE, void);
             }
             const INT = @Int(.unsigned, AS_UINT.UINT_SIZE_BITS);
             const VEC = @Vector(AS_UINT.UINT_ELEM_COUNT, INT);
-            const read_start = num_cast(self.local_read_pos, LIDX);
+            const read_start = num_cast(read_pos, LIDX);
             if (comptime !SECOND_SLICE) {
                 const dest_vec: *align(@alignOf(T)) VEC = @ptrCast(@alignCast(dest));
                 const src_vec: *align(1) const VEC = @ptrCast(@alignCast(self.list.get_many_item_ptr_const(read_start)));
@@ -674,10 +723,14 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             }
         }
 
-        inline fn get_read_slices(self: *const Self, count: IDX) [2][]const u8 {
-            const read_start = num_cast(self.local_read_pos, LIDX);
+        inline fn get_read_slices_from(self: *const Self, read_pos: IDX, count: IDX) [2][]const u8 {
+            const read_start = num_cast(read_pos, LIDX);
             const read_end = read_start + num_cast(count, LIDX);
             return self.list.zig_split_slices_in_order_const(read_start, read_end);
+        }
+
+        inline fn get_read_slices(self: *const Self, count: IDX) [2][]const u8 {
+            return self.get_read_slices_from(self.local_read_pos, count);
         }
 
         inline fn advance_read_pos(self: *Self, count: IDX) void {
@@ -733,7 +786,6 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 const sub = SubReader{
                     .list = self.list.slice_const(@intCast(self.local_read_pos), num_cast(self.local_read_pos, LIDX) + num_cast(read_count, LIDX)),
                     .absolute_base_pos = self.absolute_base_pos + self.local_read_pos,
-                    .read_endian = self.read_endian,
                 };
                 self.advance_read_pos(read_count);
                 return .{ sub, read_count };
@@ -741,8 +793,6 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 const sub = SubReaderWriter{
                     .list = self.list.slice(@intCast(self.local_read_pos), num_cast(self.local_read_pos, LIDX) + num_cast(read_count, LIDX)),
                     .absolute_base_pos = self.absolute_base_pos + self.local_read_pos,
-                    .read_endian = self.read_endian,
-                    .write_endian = self.write_endian,
                 };
                 self.advance_read_pos(read_count);
                 return .{ sub, read_count };
@@ -909,21 +959,44 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             _ = try self.read_typed_op_internal(T, dest, .STATIC_LEN, .READ_TYPE, .COPY_BYTES, .ADVANCE_READ_POS, DATA_ENDIAN.order_to_native());
         }
         /// Reads up to `count * @sizeOf(T)` bytes from the data into the destination, and advances the
-        /// read position. Never performs partial reads of individual elements, but may stop and fail before `count` elements
-        /// are read. Reverses the byte order for native endian if needed. Returns the number of elements read. Errors cache the number of elements read
-        /// in `err_info`
+        /// read position. Never performs partial reads of individual elements, but may stop before `count` elements
+        /// are read if there is not enough data. Reverses the byte order for native endian if needed.
+        /// Returns the number of elements read. Errors cache the number of elements read in `err_info`.
         pub inline fn read_up_to_n_types(self: *Self, comptime T: type, comptime DATA_ENDIAN: EndianAlias, count: usize, dest: [*]T) anyerror!IDX {
             assert_read(@src());
             var d = dest;
+            var bytes: IDX = 0;
             for (0..count) |i| {
-                _ = self.read_typed_op_internal(T, @ptrCast(d), .STATIC_LEN, .READ_UP_TO_N_TYPES, .COPY_BYTES, .ADVANCE_READ_POS, DATA_ENDIAN.order_to_native()) catch |e| {
-                    self.err_info.?.elements_read = @intCast(i -| 1);
-                    self.err_info.?.bytes_read = self.err_info.?.elements_read * @sizeOf(T);
+                const b = self.read_typed_op_internal(T, @ptrCast(d), .STATIC_LEN, .READ_UP_TO_N_TYPES, .COPY_BYTES, .ADVANCE_READ_POS, DATA_ENDIAN.order_to_native()) catch |e| {
+                    if (e == Error.BYTE_READER_OUT_OF_DATA) {
+                        self.err_info = null;
+                        return @intCast(i);
+                    }
+                    if (self.err_info) |*info| {
+                        info.elements_read = @intCast(i);
+                        info.bytes_read = bytes;
+                    }
                     return e;
                 };
+                bytes += b;
                 d += 1;
             }
-            return count;
+            return @intCast(count);
+        }
+        /// Reads exactly `count * @sizeOf(T)` bytes from the data into the destination, and advances the
+        /// read position. Never performs partial reads of individual elements. Reverses the byte order for
+        /// native endian if needed. Returns the number of elements read. Does not advance the read position on error.
+        pub inline fn read_n_types(self: *Self, comptime T: type, comptime DATA_ENDIAN: EndianAlias, count: usize, dest: [*]T) anyerror!IDX {
+            assert_read(@src());
+            var d = dest;
+            var bytes: IDX = 0;
+            for (0..count) |_| {
+                const b = try self.read_typed_op_at(bytes, T, @ptrCast(d), .STATIC_LEN, .READ_N_TYPES, .COPY_BYTES, .KEEP_SAME_READ_POS, DATA_ENDIAN.order_to_native());
+                bytes += b;
+                d += 1;
+            }
+            self.advance_read_pos(bytes);
+            return @intCast(count);
         }
         /// Reads as many bytes from the data into the destination as needed for varint encoding, and advances the
         /// read position by that amount. Never advances the read position if an error occurs, but it CAN fill in partial values to the destination.
@@ -934,16 +1007,22 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         }
         /// Reads as many bytes from the data into the destination as needed for varint encoding of `count` elements of type `T`, and advances the
         /// read position by that amount. Only advances the read position by whole elements that did not error, but it CAN fill in partial values to the destination.
-        /// Returns the number of elements and bytes read. May fail an return fewer than `count` elements. Errors cache the number of elements/bytes read
-        /// in `err_info`
+        /// Returns the number of elements and bytes read. May stop before `count` elements are read if there is not enough data.
+        /// Errors cache the number of elements/bytes read in `err_info`.
         pub inline fn read_up_to_n_types_varint(self: *Self, comptime T: type, comptime MODE: ReadVarintMode, count: usize, dest: [*]T) anyerror!BytesElements {
             assert_read(@src());
             var d = dest;
             var bytes: IDX = 0;
             for (0..count) |i| {
-                const b: IDX = self.read_typed_op_internal(T, dest, MODE.to_typed_mode(), .READ_TYPE_VARINT, .COPY_BYTES, .ADVANCE_READ_POS, .SAME_ORDER) catch |e| {
-                    self.err_info.?.elements_read = @intCast(i -| 1);
-                    self.err_info.?.bytes_read = bytes;
+                const b = self.read_typed_op_internal(T, @ptrCast(d), MODE.to_typed_mode(), .READ_UP_TO_N_TYPES_VARINT, .COPY_BYTES, .ADVANCE_READ_POS, .SAME_ORDER) catch |e| {
+                    if (e == Error.BYTE_READER_OUT_OF_DATA) {
+                        self.err_info = null;
+                        return BytesElements{ .bytes = bytes, .elems = @intCast(i) };
+                    }
+                    if (self.err_info) |*info| {
+                        info.elements_read = @intCast(i);
+                        info.bytes_read = bytes;
+                    }
                     return e;
                 };
                 bytes += b;
@@ -951,7 +1030,25 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             }
             return BytesElements{
                 .bytes = bytes,
-                .elems = count,
+                .elems = @intCast(count),
+            };
+        }
+        /// Reads exactly `count` varint-encoded elements of type `T` from the data into the destination, and
+        /// advances the read position by that amount. Never performs partial reads of individual elements and
+        /// does not advance the read position on error. Returns the number of elements and bytes read.
+        pub inline fn read_n_types_varint(self: *Self, comptime T: type, comptime MODE: ReadVarintMode, count: usize, dest: [*]T) anyerror!BytesElements {
+            assert_read(@src());
+            var d = dest;
+            var bytes: IDX = 0;
+            for (0..count) |_| {
+                const b = try self.read_typed_op_at(bytes, T, @ptrCast(d), MODE.to_typed_mode(), .READ_N_TYPES_VARINT, .COPY_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER);
+                bytes += b;
+                d += 1;
+            }
+            self.advance_read_pos(bytes);
+            return BytesElements{
+                .bytes = bytes,
+                .elems = @intCast(count),
             };
         }
         /// Reads exactly `count` bytes from the data into the destination, without advancing
@@ -979,6 +1076,90 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             assert_read(@src());
             return self.read_op_internal(count, dest, .PEEK_UP_TO_N, .COPY_BYTES, .UP_TO_N_BYTES, .KEEP_SAME_READ_POS);
         }
+        /// Reads exactly `count * @sizeOf(T)` bytes from the data into the destination, without advancing
+        /// the read position. Never performs partial reads of individual elements. Reverses the byte order
+        /// for native endian if needed. Returns the number of elements read.
+        pub inline fn peek_n_types(self: *Self, comptime T: type, comptime DATA_ENDIAN: EndianAlias, count: usize, dest: [*]T) anyerror!IDX {
+            assert_read(@src());
+            var d = dest;
+            var bytes: IDX = 0;
+            for (0..count) |_| {
+                const b = try self.read_typed_op_at(bytes, T, @ptrCast(d), .STATIC_LEN, .PEEK_N_TYPES, .COPY_BYTES, .KEEP_SAME_READ_POS, DATA_ENDIAN.order_to_native());
+                bytes += b;
+                d += 1;
+            }
+            return @intCast(count);
+        }
+        /// Reads exactly `count` varint-encoded elements of type `T` from the data into the destination,
+        /// without advancing the read position. Never performs partial reads of individual elements.
+        /// Returns the number of elements and bytes read.
+        pub inline fn peek_n_types_varint(self: *Self, comptime T: type, comptime MODE: ReadVarintMode, count: usize, dest: [*]T) anyerror!BytesElements {
+            assert_read(@src());
+            var d = dest;
+            var bytes: IDX = 0;
+            for (0..count) |_| {
+                const b = try self.read_typed_op_at(bytes, T, @ptrCast(d), MODE.to_typed_mode(), .PEEK_N_TYPES_VARINT, .COPY_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER);
+                bytes += b;
+                d += 1;
+            }
+            return BytesElements{
+                .bytes = bytes,
+                .elems = @intCast(count),
+            };
+        }
+        /// Reads up to `count * @sizeOf(T)` bytes from the data into the destination, without advancing
+        /// the read position. Never performs partial reads of individual elements, and stops before `count`
+        /// elements are read if there is not enough data. Reverses the byte order for native endian if needed.
+        /// Returns the number of elements read.
+        pub inline fn peek_up_to_n_types(self: *Self, comptime T: type, comptime DATA_ENDIAN: EndianAlias, count: usize, dest: [*]T) anyerror!IDX {
+            assert_read(@src());
+            var d = dest;
+            var bytes: IDX = 0;
+            for (0..count) |i| {
+                const b = self.read_typed_op_at(bytes, T, @ptrCast(d), .STATIC_LEN, .PEEK_UP_TO_N_TYPES, .COPY_BYTES, .KEEP_SAME_READ_POS, DATA_ENDIAN.order_to_native()) catch |e| {
+                    if (e == Error.BYTE_READER_OUT_OF_DATA) {
+                        self.err_info = null;
+                        return @intCast(i);
+                    }
+                    if (self.err_info) |*info| {
+                        info.elements_read = @intCast(i);
+                        info.bytes_read = bytes;
+                    }
+                    return e;
+                };
+                bytes += b;
+                d += 1;
+            }
+            return @intCast(count);
+        }
+        /// Reads as many bytes from the data into the destination as needed for varint encoding of up to `count`
+        /// elements of type `T`, without advancing the read position. Never performs partial reads of individual
+        /// elements, and stops before `count` elements are read if there is not enough data.
+        /// Returns the number of elements and bytes read.
+        pub inline fn peek_up_to_n_types_varint(self: *Self, comptime T: type, comptime MODE: ReadVarintMode, count: usize, dest: [*]T) anyerror!BytesElements {
+            assert_read(@src());
+            var d = dest;
+            var bytes: IDX = 0;
+            for (0..count) |i| {
+                const b = self.read_typed_op_at(bytes, T, @ptrCast(d), MODE.to_typed_mode(), .PEEK_UP_TO_N_TYPES_VARINT, .COPY_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER) catch |e| {
+                    if (e == Error.BYTE_READER_OUT_OF_DATA) {
+                        self.err_info = null;
+                        return BytesElements{ .bytes = bytes, .elems = @intCast(i) };
+                    }
+                    if (self.err_info) |*info| {
+                        info.elements_read = @intCast(i);
+                        info.bytes_read = bytes;
+                    }
+                    return e;
+                };
+                bytes += b;
+                d += 1;
+            }
+            return BytesElements{
+                .bytes = bytes,
+                .elems = @intCast(count),
+            };
+        }
         /// Skips exactly `count` bytes to read in the data, and advances the
         /// read position. Never performs partial skips.
         pub inline fn skip_read_n(self: *Self, count: IDX) anyerror!void {
@@ -1003,6 +1184,83 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         pub inline fn skip_read_type_varint(self: *Self, comptime T: type) anyerror!IDX {
             assert_read(@src());
             return self.read_typed_op_internal(T, undefined, .VARINT, .SKIP_READ_TYPE_VARINT, .SKIP_BYTES, .ADVANCE_READ_POS, .SAME_ORDER);
+        }
+        /// Skips up to `count * @sizeOf(T)` bytes in the data, and advances the read position by that amount.
+        /// Never performs partial skips of individual elements, and stops before `count` elements are skipped
+        /// if there is not enough data. Returns the number of elements skipped.
+        pub inline fn skip_read_up_to_n_types(self: *Self, comptime T: type, count: usize) anyerror!IDX {
+            assert_read(@src());
+            var bytes: IDX = 0;
+            for (0..count) |i| {
+                const b = self.read_typed_op_internal(T, undefined, .STATIC_LEN, .SKIP_READ_UP_TO_N_TYPES, .SKIP_BYTES, .ADVANCE_READ_POS, .SAME_ORDER) catch |e| {
+                    if (e == Error.BYTE_READER_OUT_OF_DATA) {
+                        self.err_info = null;
+                        return @intCast(i);
+                    }
+                    if (self.err_info) |*info| {
+                        info.elements_read = @intCast(i);
+                        info.bytes_read = bytes;
+                    }
+                    return e;
+                };
+                bytes += b;
+            }
+            return @intCast(count);
+        }
+        /// Skips as many bytes in the data as needed for varint encoding of up to `count` elements of type `T`,
+        /// and advances the read position by that amount. Never performs partial skips of individual elements,
+        /// and stops before `count` elements are skipped if there is not enough data.
+        /// Returns the number of elements and bytes skipped.
+        pub inline fn skip_read_up_to_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!BytesElements {
+            assert_read(@src());
+            var bytes: IDX = 0;
+            for (0..count) |i| {
+                const b = self.read_typed_op_internal(T, undefined, .VARINT, .SKIP_READ_UP_TO_N_TYPES_VARINT, .SKIP_BYTES, .ADVANCE_READ_POS, .SAME_ORDER) catch |e| {
+                    if (e == Error.BYTE_READER_OUT_OF_DATA) {
+                        self.err_info = null;
+                        return BytesElements{ .bytes = bytes, .elems = @intCast(i) };
+                    }
+                    if (self.err_info) |*info| {
+                        info.elements_read = @intCast(i);
+                        info.bytes_read = bytes;
+                    }
+                    return e;
+                };
+                bytes += b;
+            }
+            return BytesElements{
+                .bytes = bytes,
+                .elems = @intCast(count),
+            };
+        }
+        /// Skips exactly `count * @sizeOf(T)` bytes in the data, and advances the read position by that amount.
+        /// Never performs partial skips of individual elements and does not advance the read position on error.
+        /// Returns the number of elements skipped.
+        pub inline fn skip_read_n_types(self: *Self, comptime T: type, count: usize) anyerror!IDX {
+            assert_read(@src());
+            var bytes: IDX = 0;
+            for (0..count) |_| {
+                const b = try self.read_typed_op_at(bytes, T, undefined, .STATIC_LEN, .SKIP_READ_N_TYPES, .SKIP_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER);
+                bytes += b;
+            }
+            self.advance_read_pos(bytes);
+            return @intCast(count);
+        }
+        /// Skips exactly `count` varint-encoded elements of type `T` in the data, and advances the read position
+        /// by that amount. Never performs partial skips of individual elements and does not advance the read
+        /// position on error. Returns the number of elements and bytes skipped.
+        pub inline fn skip_read_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!BytesElements {
+            assert_read(@src());
+            var bytes: IDX = 0;
+            for (0..count) |_| {
+                const b = try self.read_typed_op_at(bytes, T, undefined, .VARINT, .SKIP_READ_N_TYPES_VARINT, .SKIP_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER);
+                bytes += b;
+            }
+            self.advance_read_pos(bytes);
+            return BytesElements{
+                .bytes = bytes,
+                .elems = @intCast(count),
+            };
         }
         /// Starts a sub-reader that can read exactly `count` bytes from a sub-slice of the data, and advances the
         /// read position. Never makes partial sub-readers.
@@ -1034,6 +1292,104 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             assert_no_read_remove(@src());
             return self.read_typed_op_internal(T, undefined, .VARINT, .SUB_READ_TYPE_VARINT, .SUB_READ_BYTES, .ADVANCE_READ_POS, .SAME_ORDER);
         }
+        /// Starts a sub-reader that can read up to `count` elements of type `T` from a sub-slice of the data, and
+        /// advances the read position. Partial sub-readers are possible, and stop on whole elements if there is not
+        /// enough data. Returns the number of elements the sub-reader can read.
+        pub inline fn sub_read_up_to_n_types(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReader, IDX } {
+            assert_read(@src());
+            assert_no_read_remove(@src());
+            const start = self.local_read_pos;
+            var bytes: IDX = 0;
+            var elems: usize = 0;
+            loop: for (0..count) |i| {
+                const b = self.read_typed_op_internal(T, undefined, .STATIC_LEN, .SUB_READ_UP_TO_N_TYPES, .CHECK_BYTES, .ADVANCE_READ_POS, .SAME_ORDER) catch |e| {
+                    if (e == Error.BYTE_READER_OUT_OF_DATA) {
+                        self.err_info = null;
+                        break :loop;
+                    }
+                    if (self.err_info) |*info| {
+                        info.elements_read = @intCast(i);
+                        info.bytes_read = bytes;
+                    }
+                    return e;
+                };
+                bytes += b;
+                elems += 1;
+            }
+            const sub = SubReader{
+                .list = self.list.slice_const(@intCast(start), num_cast(start, LIDX) + num_cast(bytes, LIDX)),
+                .absolute_base_pos = self.absolute_base_pos + start,
+            };
+            return .{ sub, @intCast(elems) };
+        }
+        /// Starts a sub-reader that can read up to `count` varint-encoded elements of type `T` from a sub-slice of
+        /// the data, and advances the read position. Partial sub-readers are possible, and stop on whole elements if
+        /// there is not enough data. Returns the number of elements and bytes the sub-reader can read.
+        pub inline fn sub_read_up_to_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReader, BytesElements } {
+            assert_read(@src());
+            assert_no_read_remove(@src());
+            const start = self.local_read_pos;
+            var bytes: IDX = 0;
+            var elems: usize = 0;
+            loop: for (0..count) |i| {
+                const b = self.read_typed_op_internal(T, undefined, .VARINT, .SUB_READ_UP_TO_N_TYPES_VARINT, .CHECK_BYTES, .ADVANCE_READ_POS, .SAME_ORDER) catch |e| {
+                    if (e == Error.BYTE_READER_OUT_OF_DATA) {
+                        self.err_info = null;
+                        break :loop;
+                    }
+                    if (self.err_info) |*info| {
+                        info.elements_read = @intCast(i);
+                        info.bytes_read = bytes;
+                    }
+                    return e;
+                };
+                bytes += b;
+                elems += 1;
+            }
+            const sub = SubReader{
+                .list = self.list.slice_const(@intCast(start), num_cast(start, LIDX) + num_cast(bytes, LIDX)),
+                .absolute_base_pos = self.absolute_base_pos + start,
+            };
+            return .{ sub, BytesElements{ .bytes = bytes, .elems = @intCast(elems) } };
+        }
+        /// Starts a sub-reader that can read exactly `count` elements of type `T` from a sub-slice of the data, and
+        /// advances the read position. Never makes partial sub-readers and does not advance the read position on
+        /// error. Returns the number of elements the sub-reader can read.
+        pub inline fn sub_read_n_types(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReader, IDX } {
+            assert_read(@src());
+            assert_no_read_remove(@src());
+            const start = self.local_read_pos;
+            var bytes: IDX = 0;
+            for (0..count) |_| {
+                const b = try self.read_typed_op_at(bytes, T, undefined, .STATIC_LEN, .SUB_READ_N_TYPES, .CHECK_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER);
+                bytes += b;
+            }
+            const sub = SubReader{
+                .list = self.list.slice_const(@intCast(start), num_cast(start, LIDX) + num_cast(bytes, LIDX)),
+                .absolute_base_pos = self.absolute_base_pos + start,
+            };
+            self.advance_read_pos(bytes);
+            return .{ sub, @intCast(count) };
+        }
+        /// Starts a sub-reader that can read exactly `count` varint-encoded elements of type `T` from a sub-slice
+        /// of the data, and advances the read position. Never makes partial sub-readers and does not advance the
+        /// read position on error. Returns the number of elements and bytes the sub-reader can read.
+        pub inline fn sub_read_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReader, BytesElements } {
+            assert_read(@src());
+            assert_no_read_remove(@src());
+            const start = self.local_read_pos;
+            var bytes: IDX = 0;
+            for (0..count) |_| {
+                const b = try self.read_typed_op_at(bytes, T, undefined, .VARINT, .SUB_READ_N_TYPES_VARINT, .CHECK_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER);
+                bytes += b;
+            }
+            const sub = SubReader{
+                .list = self.list.slice_const(@intCast(start), num_cast(start, LIDX) + num_cast(bytes, LIDX)),
+                .absolute_base_pos = self.absolute_base_pos + start,
+            };
+            self.advance_read_pos(bytes);
+            return .{ sub, BytesElements{ .bytes = bytes, .elems = @intCast(count) } };
+        }
         /// Starts a sub-reader-writer that can read/write exactly `count` bytes from a sub-slice of the data, starting from the current read position,
         /// and advances the read position. Never makes partial sub-reader-writers. Write position and read position both
         /// initialize at the start of the slice.
@@ -1052,6 +1408,114 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             assert_write(@src());
             assert_no_read_remove(@src());
             return self.read_op_internal(count, undefined, .SUB_READ_WRITE_UP_TO_N_FROM_READ_POS, .SUB_READ_WRITE_BYTES, .UP_TO_N_BYTES, .ADVANCE_READ_POS);
+        }
+        /// Starts a sub-reader-writer that can read/write up to `count` elements of type `T` from a sub-slice of the
+        /// data, starting from the current read position, and advances the read position. Partial sub-reader-writers
+        /// are possible, and stop on whole elements if there is not enough data. Returns the number of elements the
+        /// sub-reader-writer can access. Write position and read position both initialize at the start of the slice.
+        pub inline fn sub_read_write_up_to_n_types_from_read_pos(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReaderWriter, IDX } {
+            assert_read(@src());
+            assert_write(@src());
+            assert_no_read_remove(@src());
+            const start = self.local_read_pos;
+            var bytes: IDX = 0;
+            var elems: usize = 0;
+            loop: for (0..count) |i| {
+                const b = self.read_typed_op_internal(T, undefined, .STATIC_LEN, .SUB_READ_WRITE_UP_TO_N_TYPES_FROM_READ_POS, .CHECK_BYTES, .ADVANCE_READ_POS, .SAME_ORDER) catch |e| {
+                    if (e == Error.BYTE_READER_OUT_OF_DATA) {
+                        self.err_info = null;
+                        break :loop;
+                    }
+                    if (self.err_info) |*info| {
+                        info.elements_read = @intCast(i);
+                        info.bytes_read = bytes;
+                    }
+                    return e;
+                };
+                bytes += b;
+                elems += 1;
+            }
+            const sub = SubReaderWriter{
+                .list = self.list.slice(@intCast(start), num_cast(start, LIDX) + num_cast(bytes, LIDX)),
+                .absolute_base_pos = self.absolute_base_pos + start,
+            };
+            return .{ sub, @intCast(elems) };
+        }
+        /// Starts a sub-reader-writer that can read/write up to `count` varint-encoded elements of type `T` from a
+        /// sub-slice of the data, starting from the current read position, and advances the read position. Partial
+        /// sub-reader-writers are possible, and stop on whole elements if there is not enough data. Returns the number
+        /// of elements and bytes the sub-reader-writer can access. Write position and read position both initialize
+        /// at the start of the slice.
+        pub inline fn sub_read_write_up_to_n_types_varint_from_read_pos(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReaderWriter, BytesElements } {
+            assert_read(@src());
+            assert_write(@src());
+            assert_no_read_remove(@src());
+            const start = self.local_read_pos;
+            var bytes: IDX = 0;
+            var elems: usize = 0;
+            loop: for (0..count) |i| {
+                const b = self.read_typed_op_internal(T, undefined, .VARINT, .SUB_READ_WRITE_UP_TO_N_TYPES_VARINT_FROM_READ_POS, .CHECK_BYTES, .ADVANCE_READ_POS, .SAME_ORDER) catch |e| {
+                    if (e == Error.BYTE_READER_OUT_OF_DATA) {
+                        self.err_info = null;
+                        break :loop;
+                    }
+                    if (self.err_info) |*info| {
+                        info.elements_read = @intCast(i);
+                        info.bytes_read = bytes;
+                    }
+                    return e;
+                };
+                bytes += b;
+                elems += 1;
+            }
+            const sub = SubReaderWriter{
+                .list = self.list.slice(@intCast(start), num_cast(start, LIDX) + num_cast(bytes, LIDX)),
+                .absolute_base_pos = self.absolute_base_pos + start,
+            };
+            return .{ sub, BytesElements{ .bytes = bytes, .elems = @intCast(elems) } };
+        }
+        /// Starts a sub-reader-writer that can read/write exactly `count` elements of type `T` from a sub-slice of
+        /// the data, starting from the current read position, and advances the read position. Never makes partial
+        /// sub-reader-writers and does not advance the read position on error. Returns the number of elements the
+        /// sub-reader-writer can access. Write position and read position both initialize at the start of the slice.
+        pub inline fn sub_read_write_n_types_from_read_pos(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReaderWriter, IDX } {
+            assert_read(@src());
+            assert_write(@src());
+            assert_no_read_remove(@src());
+            const start = self.local_read_pos;
+            var bytes: IDX = 0;
+            for (0..count) |_| {
+                const b = try self.read_typed_op_at(bytes, T, undefined, .STATIC_LEN, .SUB_READ_WRITE_N_TYPES_FROM_READ_POS, .CHECK_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER);
+                bytes += b;
+            }
+            const sub = SubReaderWriter{
+                .list = self.list.slice(@intCast(start), num_cast(start, LIDX) + num_cast(bytes, LIDX)),
+                .absolute_base_pos = self.absolute_base_pos + start,
+            };
+            self.advance_read_pos(bytes);
+            return .{ sub, @intCast(count) };
+        }
+        /// Starts a sub-reader-writer that can read/write exactly `count` varint-encoded elements of type `T` from
+        /// a sub-slice of the data, starting from the current read position, and advances the read position. Never
+        /// makes partial sub-reader-writers and does not advance the read position on error. Returns the number of
+        /// elements and bytes the sub-reader-writer can access. Write position and read position both initialize at
+        /// the start of the slice.
+        pub inline fn sub_read_write_n_types_varint_from_read_pos(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReaderWriter, BytesElements } {
+            assert_read(@src());
+            assert_write(@src());
+            assert_no_read_remove(@src());
+            const start = self.local_read_pos;
+            var bytes: IDX = 0;
+            for (0..count) |_| {
+                const b = try self.read_typed_op_at(bytes, T, undefined, .VARINT, .SUB_READ_WRITE_N_TYPES_VARINT_FROM_READ_POS, .CHECK_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER);
+                bytes += b;
+            }
+            const sub = SubReaderWriter{
+                .list = self.list.slice(@intCast(start), num_cast(start, LIDX) + num_cast(bytes, LIDX)),
+                .absolute_base_pos = self.absolute_base_pos + start,
+            };
+            self.advance_read_pos(bytes);
+            return .{ sub, BytesElements{ .bytes = bytes, .elems = @intCast(count) } };
         }
         /// Starts a sub-reader-writer that can read/write exactly `@sizeOf(T)` bytes in the data, starting from the current read position, and advances the
         /// read position. Never makes partial sub-readers.
@@ -1089,6 +1553,78 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             const n: IDX = try self.read_op_internal(count, undefined, .VIEW_READ_UP_TO_N, .CHECK_BYTES, .UP_TO_N_BYTES, .KEEP_SAME_READ_POS);
             return self.get_read_byte_view(n);
         }
+        /// Returns a contiguous view of up to `count` elements of type `T` directly in the data buffer, starting
+        /// from the read position, without advancing the read position. Only complete elements are included.
+        ///
+        /// Requires an underlying list that can return a single contiguous slice.
+        /// If reads remove bytes from buffer, future reads will invalidate the view.
+        pub inline fn view_read_up_to_n_types(self: *Self, comptime T: type, count: usize) anyerror!ElemView(T) {
+            assert_read(@src());
+            assert_no_second_slice(@src());
+            var bytes: IDX = 0;
+            var elems: usize = 0;
+            loop: for (0..count) |_| {
+                const b = self.read_typed_op_at(bytes, T, undefined, .STATIC_LEN, .VIEW_READ_UP_TO_N_TYPES, .CHECK_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER) catch |e| {
+                    if (e == Error.BYTE_READER_OUT_OF_DATA) {
+                        self.err_info = null;
+                        break :loop;
+                    }
+                    return e;
+                };
+                bytes += b;
+                elems += 1;
+            }
+            return self.get_read_elem_view(T, bytes, elems);
+        }
+        /// Returns a contiguous view of exactly `count` elements of type `T` directly in the data buffer, starting
+        /// from the read position, without advancing the read position.
+        ///
+        /// Requires an underlying list that can return a single contiguous slice.
+        /// If reads remove bytes from buffer, future reads will invalidate the view.
+        pub inline fn view_read_n_types(self: *Self, comptime T: type, count: usize) anyerror!ElemView(T) {
+            assert_read(@src());
+            assert_no_second_slice(@src());
+            var bytes: IDX = 0;
+            for (0..count) |_| {
+                const b = try self.read_typed_op_at(bytes, T, undefined, .STATIC_LEN, .VIEW_READ_N_TYPES, .CHECK_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER);
+                bytes += b;
+            }
+            return self.get_read_elem_view(T, bytes, count);
+        }
+        /// Returns a slice (or 2 logical slices) of the encoded bytes for up to `count` varint-encoded elements
+        /// of type `T` directly in the data buffer, starting from the read position, without advancing the read
+        /// position. Only complete elements are included. The view is of the raw varint-encoded bytes.
+        ///
+        /// If reads remove bytes from buffer, future reads will invalidate the view.
+        pub inline fn view_read_up_to_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!ByteView {
+            assert_read(@src());
+            var bytes: IDX = 0;
+            loop: for (0..count) |_| {
+                const b = self.read_typed_op_at(bytes, T, undefined, .VARINT, .VIEW_READ_UP_TO_N_TYPES_VARINT, .CHECK_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER) catch |e| {
+                    if (e == Error.BYTE_READER_OUT_OF_DATA) {
+                        self.err_info = null;
+                        break :loop;
+                    }
+                    return e;
+                };
+                bytes += b;
+            }
+            return self.get_read_byte_view(bytes);
+        }
+        /// Returns a slice (or 2 logical slices) of the encoded bytes for exactly `count` varint-encoded
+        /// elements of type `T` directly in the data buffer, starting from the read position, without advancing
+        /// the read position. The view is of the raw varint-encoded bytes.
+        ///
+        /// If reads remove bytes from buffer, future reads will invalidate the view.
+        pub inline fn view_read_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!ByteView {
+            assert_read(@src());
+            var bytes: IDX = 0;
+            for (0..count) |_| {
+                const b = try self.read_typed_op_at(bytes, T, undefined, .VARINT, .VIEW_READ_N_TYPES_VARINT, .CHECK_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER);
+                bytes += b;
+            }
+            return self.get_read_byte_view(bytes);
+        }
         /// Returns a slice (or 2 logical slices) of exactly `count` bytes directly in the data buffer, starting from the read position,
         /// and advances the read position.
         pub inline fn view_advance_read_n(self: *Self, count: IDX) anyerror!ByteView {
@@ -1104,11 +1640,94 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         pub inline fn view_advance_read_up_to_n(self: *Self, count: IDX) anyerror!ByteView {
             assert_read(@src());
             assert_no_read_remove(@src());
-            const n = try self.read_op_internal(count, undefined, .VIEW_ADVANCE_READ_UP_TO_N, .CHECK_BYTES, .UP_TO_N_BYTES, .KEEP_SAME_READ_POS);
+            const n: IDX = try self.read_op_internal(count, undefined, .VIEW_ADVANCE_READ_UP_TO_N, .CHECK_BYTES, .UP_TO_N_BYTES, .KEEP_SAME_READ_POS);
             const view = self.get_read_byte_view(n);
             self.advance_read_pos(n);
             return view;
         }
+        /// Returns a contiguous view of up to `count` elements of type `T` directly in the data buffer, starting
+        /// from the read position, and advances the read position by the bytes viewed. Only complete elements are
+        /// included.
+        ///
+        /// Requires an underlying list that can return a single contiguous slice.
+        pub inline fn view_advance_read_up_to_n_types(self: *Self, comptime T: type, count: usize) anyerror!ElemView(T) {
+            assert_read(@src());
+            assert_no_second_slice(@src());
+            assert_no_read_remove(@src());
+            var bytes: IDX = 0;
+            var elems: usize = 0;
+            loop: for (0..count) |_| {
+                const b = self.read_typed_op_at(bytes, T, undefined, .STATIC_LEN, .VIEW_ADVANCE_READ_UP_TO_N_TYPES, .CHECK_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER) catch |e| {
+                    if (e == Error.BYTE_READER_OUT_OF_DATA) {
+                        self.err_info = null;
+                        break :loop;
+                    }
+                    return e;
+                };
+                bytes += b;
+                elems += 1;
+            }
+            const view = self.get_read_elem_view(T, bytes, elems);
+            self.advance_read_pos(bytes);
+            return view;
+        }
+        /// Returns a contiguous view of exactly `count` elements of type `T` directly in the data buffer, starting
+        /// from the read position, and advances the read position by the bytes viewed. Does not advance the read
+        /// position on error.
+        ///
+        /// Requires an underlying list that can return a single contiguous slice.
+        pub inline fn view_advance_read_n_types(self: *Self, comptime T: type, count: usize) anyerror!ElemView(T) {
+            assert_read(@src());
+            assert_no_second_slice(@src());
+            assert_no_read_remove(@src());
+            var bytes: IDX = 0;
+            for (0..count) |_| {
+                const b = try self.read_typed_op_at(bytes, T, undefined, .STATIC_LEN, .VIEW_ADVANCE_READ_N_TYPES, .CHECK_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER);
+                bytes += b;
+            }
+            const view = self.get_read_elem_view(T, bytes, count);
+            self.advance_read_pos(bytes);
+            return view;
+        }
+        /// Returns a slice (or 2 logical slices) of the encoded bytes for up to `count` varint-encoded elements
+        /// of type `T` directly in the data buffer, starting from the read position, and advances the read
+        /// position by the bytes viewed. Only complete elements are included. The view is of the raw
+        /// varint-encoded bytes.
+        pub inline fn view_advance_read_up_to_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!ByteView {
+            assert_read(@src());
+            assert_no_read_remove(@src());
+            var bytes: IDX = 0;
+            loop: for (0..count) |_| {
+                const b = self.read_typed_op_at(bytes, T, undefined, .VARINT, .VIEW_ADVANCE_READ_UP_TO_N_TYPES_VARINT, .CHECK_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER) catch |e| {
+                    if (e == Error.BYTE_READER_OUT_OF_DATA) {
+                        self.err_info = null;
+                        break :loop;
+                    }
+                    return e;
+                };
+                bytes += b;
+            }
+            const view = self.get_read_byte_view(bytes);
+            self.advance_read_pos(bytes);
+            return view;
+        }
+        /// Returns a slice (or 2 logical slices) of the encoded bytes for exactly `count` varint-encoded elements
+        /// of type `T` directly in the data buffer, starting from the read position, and advances the read
+        /// position by the bytes viewed. Does not advance the read position on error. The view is of the raw
+        /// varint-encoded bytes.
+        pub inline fn view_advance_read_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!ByteView {
+            assert_read(@src());
+            assert_no_read_remove(@src());
+            var bytes: IDX = 0;
+            for (0..count) |_| {
+                const b = try self.read_typed_op_at(bytes, T, undefined, .VARINT, .VIEW_ADVANCE_READ_N_TYPES_VARINT, .CHECK_BYTES, .KEEP_SAME_READ_POS, .SAME_ORDER);
+                bytes += b;
+            }
+            const view = self.get_read_byte_view(bytes);
+            self.advance_read_pos(bytes);
+            return view;
+        }
+        
     };
 }
 

@@ -457,6 +457,314 @@ test "ByteReaderWriter -> seek operations, clamping, and errors" {
     }
 }
 
+test "ByteReaderWriter -> typed up-to-n operations, views, and partial results" {
+    const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const RW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_FIXED });
+    const RWRW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_WRITER_FIXED });
+
+    const fixed_data = [_]u8{ 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0xAA };
+    var fixed_buf: [16]u8 = undefined;
+    var fixed_list = L.from_slice_set_empty(fixed_buf[0..]);
+    for (fixed_data) |b| fixed_list.append_one_assume_cap(b);
+
+    {
+        var rw = RW.init(&fixed_list, {}, {}, .{});
+        var vals: [5]u16 = undefined;
+        const n = try rw.read_up_to_n_types(u16, .BIG_ENDIAN, 5, &vals);
+        try Test.expect_equal_src(n, 3, @src(), "read_up_to_n_types partial count", .{});
+        try Test.expect_equal_src(vals[0], @as(u16, 0x1122), @src(), "read_up_to_n_types elem 0", .{});
+        try Test.expect_equal_src(vals[1], @as(u16, 0x3344), @src(), "read_up_to_n_types elem 1", .{});
+        try Test.expect_equal_src(vals[2], @as(u16, 0x5566), @src(), "read_up_to_n_types elem 2", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 6, @src(), "read_up_to_n_types advances", .{});
+    }
+    {
+        var rw = RW.init(&fixed_list, {}, {}, .{});
+        var vals: [5]u16 = undefined;
+        const n = try rw.peek_up_to_n_types(u16, .BIG_ENDIAN, 5, &vals);
+        try Test.expect_equal_src(n, 3, @src(), "peek_up_to_n_types partial count", .{});
+        try Test.expect_equal_src(vals[1], @as(u16, 0x3344), @src(), "peek_up_to_n_types elem 1", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "peek_up_to_n_types preserves pos", .{});
+    }
+    {
+        var rw = RW.init(&fixed_list, {}, {}, .{});
+        const n = try rw.skip_read_up_to_n_types(u16, 5);
+        try Test.expect_equal_src(n, 3, @src(), "skip_read_up_to_n_types partial count", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 6, @src(), "skip_read_up_to_n_types advances", .{});
+    }
+    {
+        var rw = RW.init(&fixed_list, {}, {}, .{});
+        const res = try rw.sub_read_up_to_n_types(u16, 5);
+        try Test.expect_equal_src(res[1], 3, @src(), "sub_read_up_to_n_types count", .{});
+        try Test.expect_equal_src(res[0].list.get_len(), 6, @src(), "sub_read_up_to_n_types len", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 6, @src(), "sub_read_up_to_n_types advances", .{});
+    }
+    {
+        var rw = RWRW.init(&fixed_list, {}, {}, .{});
+        const res = try rw.sub_read_write_up_to_n_types_from_read_pos(u16, 5);
+        try Test.expect_equal_src(res[1], 3, @src(), "sub_read_write_up_to_n_types count", .{});
+        try Test.expect_equal_src(res[0].list.get_len(), 6, @src(), "sub_read_write_up_to_n_types len", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 6, @src(), "sub_read_write_up_to_n_types advances", .{});
+    }
+    {
+        var rw = RW.init(&fixed_list, {}, {}, .{});
+        const view = try rw.view_read_up_to_n_types(u16, 2);
+        try Test.expect_equal_src(view.len, 2, @src(), "view_read_up_to_n_types len", .{});
+        const view_bytes: [*]const u8 = @ptrCast(view.ptr);
+        try Test.expect_slices_equal_t_src(u8, view_bytes[0..4], fixed_data[0..4], @src(), "view_read_up_to_n_types bytes", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "view_read_up_to_n_types preserves pos", .{});
+        const adv_view = try rw.view_advance_read_up_to_n_types(u16, 2);
+        try Test.expect_equal_src(adv_view.len, 2, @src(), "view_advance_read_up_to_n_types len", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 4, @src(), "view_advance_read_up_to_n_types advances", .{});
+    }
+    {
+        var rw = RW.init(&fixed_list, {}, {}, .{});
+        const v1 = try rw.view_read_n(3);
+        try Test.expect_slices_equal_t_src(u8, v1[0..3], fixed_data[0..3], @src(), "view_read_n bytes", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "view_read_n preserves pos", .{});
+        const v2 = try rw.view_read_up_to_n(100);
+        try Test.expect_slices_equal_t_src(u8, v2, fixed_data[0..], @src(), "view_read_up_to_n bytes", .{});
+        const v3 = try rw.view_advance_read_n(3);
+        try Test.expect_slices_equal_t_src(u8, v3[0..3], fixed_data[0..3], @src(), "view_advance_read_n bytes", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 3, @src(), "view_advance_read_n advances", .{});
+        const v4 = try rw.view_advance_read_up_to_n(100);
+        try Test.expect_slices_equal_t_src(u8, v4, fixed_data[3..], @src(), "view_advance_read_up_to_n bytes", .{});
+        try Test.expect_equal_src(rw.local_read_pos, fixed_data.len, @src(), "view_advance_read_up_to_n advances", .{});
+    }
+
+    // Varints: u16 40000, u16 300, then an incomplete trailing varint.
+    const varint_data = [_]u8{ 0x82, 0xB8, 0x40, 0x82, 0x2C, 0x80 };
+    var varint_buf: [16]u8 = undefined;
+    var varint_list = L.from_slice_set_empty(varint_buf[0..]);
+    for (varint_data) |b| varint_list.append_one_assume_cap(b);
+
+    {
+        var rw = RW.init(&varint_list, {}, {}, .{});
+        var vals: [5]u16 = undefined;
+        const res = try rw.read_up_to_n_types_varint(u16, .VARINT, 5, &vals);
+        try Test.expect_equal_src(res.elems, 2, @src(), "read_up_to_n_types_varint elems", .{});
+        try Test.expect_equal_src(res.bytes, 5, @src(), "read_up_to_n_types_varint bytes", .{});
+        try Test.expect_equal_src(vals[0], @as(u16, 40000), @src(), "read_up_to_n_types_varint val 0", .{});
+        try Test.expect_equal_src(vals[1], @as(u16, 300), @src(), "read_up_to_n_types_varint val 1", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "read_up_to_n_types_varint advances", .{});
+    }
+    {
+        var rw = RW.init(&varint_list, {}, {}, .{});
+        var vals: [5]u16 = undefined;
+        const res = try rw.peek_up_to_n_types_varint(u16, .VARINT, 5, &vals);
+        try Test.expect_equal_src(res.elems, 2, @src(), "peek_up_to_n_types_varint elems", .{});
+        try Test.expect_equal_src(res.bytes, 5, @src(), "peek_up_to_n_types_varint bytes", .{});
+        try Test.expect_equal_src(vals[1], @as(u16, 300), @src(), "peek_up_to_n_types_varint val 1", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "peek_up_to_n_types_varint preserves pos", .{});
+    }
+    {
+        var rw = RW.init(&varint_list, {}, {}, .{});
+        const res = try rw.skip_read_up_to_n_types_varint(u16, 5);
+        try Test.expect_equal_src(res.elems, 2, @src(), "skip_read_up_to_n_types_varint elems", .{});
+        try Test.expect_equal_src(res.bytes, 5, @src(), "skip_read_up_to_n_types_varint bytes", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "skip_read_up_to_n_types_varint advances", .{});
+    }
+    {
+        var rw = RW.init(&varint_list, {}, {}, .{});
+        const res = try rw.sub_read_up_to_n_types_varint(u16, 5);
+        try Test.expect_equal_src(res[1].elems, 2, @src(), "sub_read_up_to_n_types_varint elems", .{});
+        try Test.expect_equal_src(res[1].bytes, 5, @src(), "sub_read_up_to_n_types_varint bytes", .{});
+        try Test.expect_equal_src(res[0].list.get_len(), 5, @src(), "sub_read_up_to_n_types_varint len", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "sub_read_up_to_n_types_varint advances", .{});
+    }
+    {
+        var rw = RWRW.init(&varint_list, {}, {}, .{});
+        const res = try rw.sub_read_write_up_to_n_types_varint_from_read_pos(u16, 5);
+        try Test.expect_equal_src(res[1].elems, 2, @src(), "sub_read_write_up_to_n_types_varint elems", .{});
+        try Test.expect_equal_src(res[0].list.get_len(), 5, @src(), "sub_read_write_up_to_n_types_varint len", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "sub_read_write_up_to_n_types_varint advances", .{});
+    }
+    {
+        var rw = RW.init(&varint_list, {}, {}, .{});
+        const view = try rw.view_read_up_to_n_types_varint(u16, 5);
+        try Test.expect_slices_equal_t_src(u8, view, varint_data[0..5], @src(), "view_read_up_to_n_types_varint bytes", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "view_read_up_to_n_types_varint preserves pos", .{});
+        const adv_view = try rw.view_advance_read_up_to_n_types_varint(u16, 5);
+        try Test.expect_slices_equal_t_src(u8, adv_view, varint_data[0..5], @src(), "view_advance_read_up_to_n_types_varint bytes", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "view_advance_read_up_to_n_types_varint advances", .{});
+    }
+    {
+        const LR = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .RING_BUFFER);
+        const RWR = ByteReaderWriter(LR.LIST_DEF, .{ .MODE = .READER_FIXED });
+        var rbuf: [8]u8 = undefined;
+        var rlist = LR.from_slice_set_empty(rbuf[0..]);
+        rlist.root_offset = 7;
+        for (varint_data) |b| rlist.append_one_assume_cap(b);
+        var rrw = RWR.init(&rlist, {}, {}, .{});
+        const view = try rrw.view_read_up_to_n_types_varint(u16, 5);
+        try Test.expect_equal_src(view[0].len + view[1].len, 5, @src(), "ring varint view total len", .{});
+        try Test.expect_slices_equal_t_src(u8, view[0], varint_data[0..view[0].len], @src(), "ring varint view first slice", .{});
+        try Test.expect_slices_equal_t_src(u8, view[1], varint_data[view[0].len..5], @src(), "ring varint view second slice", .{});
+        try Test.expect_equal_src(rrw.local_read_pos, 0, @src(), "ring varint view preserves pos", .{});
+    }
+}
+
+test "ByteReaderWriter -> exact n types operations and error position preservation" {
+    const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const RW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_FIXED });
+    const RWRW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_WRITER_FIXED });
+
+    const fixed_data = [_]u8{ 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0xAA };
+    var fixed_buf: [16]u8 = undefined;
+    var fixed_list = L.from_slice_set_empty(fixed_buf[0..]);
+    for (fixed_data) |b| fixed_list.append_one_assume_cap(b);
+
+    {
+        var rw = RW.init(&fixed_list, {}, {}, .{});
+        var vals: [4]u16 = undefined;
+        try Test.expect_equal_src(try rw.read_n_types(u16, .BIG_ENDIAN, 2, &vals), 2, @src(), "read_n_types count", .{});
+        try Test.expect_equal_src(vals[1], @as(u16, 0x3344), @src(), "read_n_types val 1", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 4, @src(), "read_n_types advances", .{});
+    }
+    {
+        var rw = RW.init(&fixed_list, {}, {}, .{});
+        var vals: [4]u16 = undefined;
+        try Test.expect_equal_src(try rw.peek_n_types(u16, .BIG_ENDIAN, 2, &vals), 2, @src(), "peek_n_types count", .{});
+        try Test.expect_equal_src(vals[1], @as(u16, 0x3344), @src(), "peek_n_types val 1", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "peek_n_types preserves pos", .{});
+    }
+    {
+        var rw = RW.init(&fixed_list, {}, {}, .{});
+        try Test.expect_equal_src(try rw.skip_read_n_types(u16, 2), 2, @src(), "skip_read_n_types count", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 4, @src(), "skip_read_n_types advances", .{});
+    }
+    {
+        var rw = RW.init(&fixed_list, {}, {}, .{});
+        const res = try rw.sub_read_n_types(u16, 2);
+        try Test.expect_equal_src(res[1], 2, @src(), "sub_read_n_types count", .{});
+        try Test.expect_equal_src(res[0].list.get_len(), 4, @src(), "sub_read_n_types len", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 4, @src(), "sub_read_n_types advances", .{});
+    }
+    {
+        var rw = RWRW.init(&fixed_list, {}, {}, .{});
+        const res = try rw.sub_read_write_n_types_from_read_pos(u16, 2);
+        try Test.expect_equal_src(res[1], 2, @src(), "sub_read_write_n_types count", .{});
+        try Test.expect_equal_src(res[0].list.get_len(), 4, @src(), "sub_read_write_n_types len", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 4, @src(), "sub_read_write_n_types advances", .{});
+    }
+    {
+        var rw = RW.init(&fixed_list, {}, {}, .{});
+        const view = try rw.view_read_n_types(u16, 2);
+        try Test.expect_equal_src(view.len, 2, @src(), "view_read_n_types len", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "view_read_n_types preserves pos", .{});
+        const adv_view = try rw.view_advance_read_n_types(u16, 2);
+        try Test.expect_equal_src(adv_view.len, 2, @src(), "view_advance_read_n_types len", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 4, @src(), "view_advance_read_n_types advances", .{});
+    }
+
+    // Exact operations fail on insufficient data and leave the read position unchanged.
+    {
+        var rw = RW.init(&fixed_list, {}, {}, .{});
+        var vals: [4]u16 = undefined;
+        try Test.expect_specific_err_union_src(rw.read_n_types(u16, .BIG_ENDIAN, 4, &vals), Error.BYTE_READER_OUT_OF_DATA, @src(), "read_n_types partial error", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "read_n_types error preserves pos", .{});
+        try Test.expect_equal_src(rw.err_info.?.op, Op.READ_N_TYPES, @src(), "read_n_types error op", .{});
+    }
+    {
+        var rw = RW.init(&fixed_list, {}, {}, .{});
+        var vals: [4]u16 = undefined;
+        try Test.expect_specific_err_union_src(rw.peek_n_types(u16, .BIG_ENDIAN, 4, &vals), Error.BYTE_READER_OUT_OF_DATA, @src(), "peek_n_types partial error", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "peek_n_types error preserves pos", .{});
+    }
+    {
+        var rw = RW.init(&fixed_list, {}, {}, .{});
+        try Test.expect_specific_err_union_src(rw.skip_read_n_types(u16, 4), Error.BYTE_READER_OUT_OF_DATA, @src(), "skip_read_n_types partial error", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "skip_read_n_types error preserves pos", .{});
+    }
+    {
+        var rw = RW.init(&fixed_list, {}, {}, .{});
+        try Test.expect_specific_err_union_src(rw.sub_read_n_types(u16, 4), Error.BYTE_READER_OUT_OF_DATA, @src(), "sub_read_n_types partial error", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "sub_read_n_types error preserves pos", .{});
+    }
+    {
+        var rw = RWRW.init(&fixed_list, {}, {}, .{});
+        try Test.expect_specific_err_union_src(rw.sub_read_write_n_types_from_read_pos(u16, 4), Error.BYTE_READER_OUT_OF_DATA, @src(), "sub_read_write_n_types partial error", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "sub_read_write_n_types error preserves pos", .{});
+    }
+    {
+        var rw = RW.init(&fixed_list, {}, {}, .{});
+        try Test.expect_specific_err_union_src(rw.view_read_n_types(u16, 4), Error.BYTE_READER_OUT_OF_DATA, @src(), "view_read_n_types partial error", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "view_read_n_types error preserves pos", .{});
+        try Test.expect_specific_err_union_src(rw.view_advance_read_n_types(u16, 4), Error.BYTE_READER_OUT_OF_DATA, @src(), "view_advance_read_n_types partial error", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "view_advance_read_n_types error preserves pos", .{});
+    }
+
+    const varint_data = [_]u8{ 0x82, 0xB8, 0x40, 0x82, 0x2C, 0x80 };
+    var varint_buf: [16]u8 = undefined;
+    var varint_list = L.from_slice_set_empty(varint_buf[0..]);
+    for (varint_data) |b| varint_list.append_one_assume_cap(b);
+
+    {
+        var rw = RW.init(&varint_list, {}, {}, .{});
+        var vals: [4]u16 = undefined;
+        const res = try rw.read_n_types_varint(u16, .VARINT, 2, &vals);
+        try Test.expect_equal_src(res.elems, 2, @src(), "read_n_types_varint elems", .{});
+        try Test.expect_equal_src(res.bytes, 5, @src(), "read_n_types_varint bytes", .{});
+        try Test.expect_equal_src(vals[1], @as(u16, 300), @src(), "read_n_types_varint val 1", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "read_n_types_varint advances", .{});
+    }
+    {
+        var rw = RW.init(&varint_list, {}, {}, .{});
+        var vals: [4]u16 = undefined;
+        const res = try rw.peek_n_types_varint(u16, .VARINT, 2, &vals);
+        try Test.expect_equal_src(res.elems, 2, @src(), "peek_n_types_varint elems", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "peek_n_types_varint preserves pos", .{});
+    }
+    {
+        var rw = RW.init(&varint_list, {}, {}, .{});
+        const res = try rw.skip_read_n_types_varint(u16, 2);
+        try Test.expect_equal_src(res.bytes, 5, @src(), "skip_read_n_types_varint bytes", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "skip_read_n_types_varint advances", .{});
+    }
+    {
+        var rw = RW.init(&varint_list, {}, {}, .{});
+        const res = try rw.sub_read_n_types_varint(u16, 2);
+        try Test.expect_equal_src(res[1].elems, 2, @src(), "sub_read_n_types_varint elems", .{});
+        try Test.expect_equal_src(res[0].list.get_len(), 5, @src(), "sub_read_n_types_varint len", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "sub_read_n_types_varint advances", .{});
+    }
+    {
+        var rw = RWRW.init(&varint_list, {}, {}, .{});
+        const res = try rw.sub_read_write_n_types_varint_from_read_pos(u16, 2);
+        try Test.expect_equal_src(res[1].bytes, 5, @src(), "sub_read_write_n_types_varint bytes", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "sub_read_write_n_types_varint advances", .{});
+    }
+    {
+        var rw = RW.init(&varint_list, {}, {}, .{});
+        const view = try rw.view_read_n_types_varint(u16, 2);
+        try Test.expect_slices_equal_t_src(u8, view, varint_data[0..5], @src(), "view_read_n_types_varint bytes", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "view_read_n_types_varint preserves pos", .{});
+        const adv_view = try rw.view_advance_read_n_types_varint(u16, 2);
+        try Test.expect_slices_equal_t_src(u8, adv_view, varint_data[0..5], @src(), "view_advance_read_n_types_varint bytes", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "view_advance_read_n_types_varint advances", .{});
+    }
+    {
+        var rw = RW.init(&varint_list, {}, {}, .{});
+        var vals: [4]u16 = undefined;
+        try Test.expect_specific_err_union_src(rw.read_n_types_varint(u16, .VARINT, 3, &vals), Error.BYTE_READER_OUT_OF_DATA, @src(), "read_n_types_varint partial error", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "read_n_types_varint error preserves pos", .{});
+        try Test.expect_specific_err_union_src(rw.peek_n_types_varint(u16, .VARINT, 3, &vals), Error.BYTE_READER_OUT_OF_DATA, @src(), "peek_n_types_varint partial error", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "peek_n_types_varint error preserves pos", .{});
+        try Test.expect_specific_err_union_src(rw.skip_read_n_types_varint(u16, 3), Error.BYTE_READER_OUT_OF_DATA, @src(), "skip_read_n_types_varint partial error", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "skip_read_n_types_varint error preserves pos", .{});
+        try Test.expect_specific_err_union_src(rw.sub_read_n_types_varint(u16, 3), Error.BYTE_READER_OUT_OF_DATA, @src(), "sub_read_n_types_varint partial error", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "sub_read_n_types_varint error preserves pos", .{});
+        try Test.expect_specific_err_union_src(rw.view_read_n_types_varint(u16, 3), Error.BYTE_READER_OUT_OF_DATA, @src(), "view_read_n_types_varint partial error", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "view_read_n_types_varint error preserves pos", .{});
+        try Test.expect_specific_err_union_src(rw.view_advance_read_n_types_varint(u16, 3), Error.BYTE_READER_OUT_OF_DATA, @src(), "view_advance_read_n_types_varint partial error", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "view_advance_read_n_types_varint error preserves pos", .{});
+    }
+    {
+        var rw = RWRW.init(&varint_list, {}, {}, .{});
+        try Test.expect_specific_err_union_src(rw.sub_read_write_n_types_varint_from_read_pos(u16, 3), Error.BYTE_READER_OUT_OF_DATA, @src(), "sub_read_write_n_types_varint partial error", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "sub_read_write_n_types_varint error preserves pos", .{});
+    }
+}
+
 test "ByteReaderWriter -> READS_REMOVE_BYTES behavior" {
     const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
     const RW = ByteReaderWriter(L.LIST_DEF, .{
