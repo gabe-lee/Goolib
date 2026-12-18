@@ -122,20 +122,6 @@ pub const ByteReaderWriterMode = enum {
     }
 };
 
-pub const ErrKind = enum {
-    NONE,
-    OUT_OF_SPACE_TO_WRITE,
-    OUT_OF_DATA_TO_READ,
-    STREAM_READ_ERROR,
-    READ_BEYOND_WRITE_POS,
-    SEEK_BEFORE_DATA_START,
-    SEEK_BEYOND_DATA_END,
-    SEEK_READ_AFTER_WRITE,
-    SEEK_WRITE_BEFORE_READ,
-    VARINT_TOO_LARGE,
-    REVERSE_ENDIAN_UNSUPPORTED_TYPE,
-};
-
 pub const Op = enum(u8) {
     NONE,
     READ_OP,
@@ -1114,29 +1100,11 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             };
         }
 
-        inline fn err_kind_from_info(info: ErrInfoExtra) ErrKind {
-            return switch (info) {
-                .NONE => .NONE,
-                .OUT_OF_SPACE_TO_WRITE => .OUT_OF_SPACE_TO_WRITE,
-                .OUT_OF_DATA_TO_READ => .OUT_OF_DATA_TO_READ,
-                .STREAM_READ_ERROR => .STREAM_READ_ERROR,
-                .READ_BEYOND_WRITE_POS => .READ_BEYOND_WRITE_POS,
-                .SEEK_READ_BEFORE_DATA_START => .SEEK_BEFORE_DATA_START,
-                .SEEK_READ_BEYOND_DATA_END => .SEEK_BEYOND_DATA_END,
-                .SEEK_READ_AFTER_WRITE => .SEEK_READ_AFTER_WRITE,
-                .SEEK_WRITE_BEFORE_READ => .SEEK_WRITE_BEFORE_READ,
-                .READ_LIMIT_BEFORE_START => .NONE,
-                .VARINT_TOO_LARGE => .VARINT_TOO_LARGE,
-                .REVERSE_ENDIAN_UNSUPPORTED_TYPE => .REVERSE_ENDIAN_UNSUPPORTED_TYPE,
-            };
-        }
-
         pub inline fn make_error(self: *Self, op: Op, err: anyerror, info: ErrInfoExtra, counts: ErrInfoBytesElems, comptime PAYLOAD: type) anyerror!PAYLOAD {
             if (self.err_info == null) {
                 self.err_info = ErrorInfo{
                     .op = op,
                     .err = err,
-                    .err_kind = err_kind_from_info(info),
                     .info = info,
                     .count = counts,
                 };
