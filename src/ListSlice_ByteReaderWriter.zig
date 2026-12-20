@@ -183,6 +183,62 @@ pub const Op = enum(u8) {
     VIEW_ADVANCE_READ_UP_TO_N_TYPES,
     VIEW_ADVANCE_READ_UP_TO_N_TYPES_VARINT,
     WRITE_OP,
+    SEEK_WRITE_ABSOLUTE,
+    SEEK_WRITE,
+    SEEK_WRITE_FORWARD,
+    SEEK_WRITE_BACKWARD,
+    WRITE_N,
+    WRITE_N_TYPES,
+    WRITE_TYPE,
+    WRITE_UP_TO_N_TYPES,
+    WRITE_N_TYPES_VARINT,
+    WRITE_TYPE_VARINT,
+    WRITE_UP_TO_N_TYPES_VARINT,
+    WRITE_UP_TO_N,
+    SET_N,
+    SET_N_TYPES,
+    SET_TYPE,
+    SET_N_TYPES_VARINT,
+    SET_TYPE_VARINT,
+    SET_UP_TO_N,
+    SET_UP_TO_N_TYPES,
+    SET_UP_TO_N_TYPES_VARINT,
+    SKIP_WRITE_N,
+    SKIP_WRITE_N_TYPES,
+    SKIP_WRITE_UP_TO_N,
+    SKIP_WRITE_N_TYPES_VARINT,
+    SKIP_WRITE_UP_TO_N_TYPES,
+    SKIP_WRITE_UP_TO_N_TYPES_VARINT,
+    SKIP_WRITE_TYPE,
+    SKIP_WRITE_TYPE_VARINT,
+    SUB_WRITE_N,
+    SUB_WRITE_N_TYPES,
+    SUB_WRITE_UP_TO_N,
+    SUB_WRITE_N_TYPES_VARINT,
+    SUB_WRITE_UP_TO_N_TYPES,
+    SUB_WRITE_UP_TO_N_TYPES_VARINT,
+    SUB_WRITE_TYPE,
+    SUB_WRITE_TYPE_VARINT,
+    SUB_READ_WRITE_N_FROM_WRITE_POS,
+    SUB_READ_WRITE_N_TYPES_FROM_WRITE_POS,
+    SUB_READ_WRITE_UP_TO_N_FROM_WRITE_POS,
+    SUB_READ_WRITE_N_TYPES_VARINT_FROM_WRITE_POS,
+    SUB_READ_WRITE_UP_TO_N_TYPES_FROM_WRITE_POS,
+    SUB_READ_WRITE_UP_TO_N_TYPES_VARINT_FROM_WRITE_POS,
+    SUB_READ_WRITE_TYPE_FROM_WRITE_POS,
+    SUB_READ_WRITE_TYPE_VARINT_FROM_WRITE_POS,
+    VIEW_WRITE_N,
+    VIEW_WRITE_N_TYPES,
+    VIEW_WRITE_N_TYPES_VARINT,
+    VIEW_WRITE_UP_TO_N,
+    VIEW_WRITE_UP_TO_N_TYPES,
+    VIEW_WRITE_UP_TO_N_TYPES_VARINT,
+    VIEW_ADVANCE_WRITE_N,
+    VIEW_ADVANCE_WRITE_N_TYPES,
+    VIEW_ADVANCE_WRITE_N_TYPES_VARINT,
+    VIEW_ADVANCE_WRITE_UP_TO_N,
+    VIEW_ADVANCE_WRITE_UP_TO_N_TYPES,
+    VIEW_ADVANCE_WRITE_UP_TO_N_TYPES_VARINT,
 };
 
 pub const Error = error{
@@ -759,7 +815,11 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         const SourceStream = if (HAS_SOURCE_STREAM) *std.Io.Reader else void;
         const SOURCE_STREAM_NIL: SourceStream = if (HAS_SOURCE_STREAM) undefined else {};
         const DEFAULT_STREAM_IN: ReadOpStreamIn(HAS_SOURCE_STREAM) = if (HAS_SOURCE_STREAM) ReadOpStreamIn(true).stream_in_extra_data_if_needed else {};
+        const DEFAULT_GROW: WriteOpGrow(CAN_GROW) = if (CAN_GROW) WriteOpGrow(true).GROW_BUFFER_IF_NEEDED else {};
         inline fn read_op_encoding_from_endian(comptime DATA_ENDIAN: EndianAlias) OpEncoding {
+            return if (DATA_ENDIAN == EndianAlias.little) OpEncoding.LITTLE_ENDIAN_BYTE_ORDER else OpEncoding.BIG_ENDIAN_BYTE_ORDER;
+        }
+        inline fn write_op_encoding_from_endian(comptime DATA_ENDIAN: EndianAlias) OpEncoding {
             return if (DATA_ENDIAN == EndianAlias.little) OpEncoding.LITTLE_ENDIAN_BYTE_ORDER else OpEncoding.BIG_ENDIAN_BYTE_ORDER;
         }
         const PassedAlloc = if (CAN_GROW) List.Alloc.PassedAlloc else void;
@@ -3749,6 +3809,488 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             assert_read(@src());
             assert_no_read_remove(@src());
             const res = try self.read_op_impl(.VIEW_ADVANCE_READ_N_TYPES_VARINT, .VIEW, .types(T), .EXACTLY, count, .AT_READ_POS, {}, .VARINT_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
+            return res.view;
+        }
+
+        /// Seeks the write position to the specified absolute position relative to the very start of the original data.
+        /// Returns the true byte offset from the current write position for cases where the
+        /// origin wasn't the write position and/or the seek was clamped
+        pub inline fn seek_write_absolute(self: *Self, absolute_position: IDX, comptime CLAMP: SeekClamp) anyerror!SIDX {
+            assert_write(@src());
+            const BASE_LOC: OpLocation = .AT_ABSOLUTE_INDEX;
+            const LOC: OpLocation = comptime if (CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) BASE_LOC.clamped() else BASE_LOC;
+            const res = try self.write_op_impl(.SEEK_WRITE_ABSOLUTE, .IGNORE, .bytes(), .EXACTLY, 0, LOC, @as(usize, @intCast(absolute_position)), .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return res.offset_from_original_pos_to_start_pos;
+        }
+
+        /// Seeks the write position to the specified offset from the designated origin. Direction can be
+        /// positive or negative. Returns the true byte offset from the current write position for cases where the
+        /// origin wasn't the write position and/or the seek was clamped
+        pub inline fn seek_write(self: *Self, comptime ORIGIN: SeekOrigin, offset: SIDX, comptime CLAMP: SeekClamp) anyerror!SIDX {
+            assert_write(@src());
+            if (offset < 0) {
+                const abs_off = @as(IDX, @intCast(@abs(offset)));
+                return self.seek_write_backward_internal(.SEEK_WRITE, ORIGIN, abs_off, CLAMP);
+            } else {
+                const off = @as(IDX, @intCast(offset));
+                return self.seek_write_forward_internal(.SEEK_WRITE, ORIGIN, off, CLAMP);
+            }
+        }
+
+        /// Seeks the write position to the specified offset forward from the designated origin.
+        /// Returns the true byte offset from the current write position for cases where the
+        /// origin wasn't the write position and/or the seek was clamped
+        pub fn seek_write_forward(self: *Self, comptime ORIGIN: SeekOrigin, offset: IDX, comptime CLAMP: SeekClamp) anyerror!SIDX {
+            assert_write(@src());
+            return self.seek_write_forward_internal(.SEEK_WRITE_FORWARD, ORIGIN, offset, CLAMP);
+        }
+
+        fn seek_write_forward_internal(self: *Self, comptime OP: Op, comptime ORIGIN: SeekOrigin, offset: IDX, comptime CLAMP: SeekClamp) anyerror!SIDX {
+            const BASE_LOC: OpLocation = comptime switch (ORIGIN) {
+                .ABSOLUTE_POS, .FROM_START_OF_DATA => .AT_OFFSET_FROM_DATA_START,
+                .FROM_READ_POS => .AT_POS_OFFSET_FROM_READ_POS,
+                .FROM_WRITE_POS => .AT_POS_OFFSET_FROM_WRITE_POS,
+                .FROM_END_OF_DATA => .AT_POS_OFFSET_FROM_DATA_END,
+            };
+            const LOC: OpLocation = comptime if (CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) BASE_LOC.clamped() else BASE_LOC;
+            const res = try self.write_op_impl(OP, .IGNORE, .bytes(), .EXACTLY, 0, LOC, @as(usize, @intCast(offset)), .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return res.offset_from_original_pos_to_start_pos;
+        }
+
+        /// Seeks the write position to the specified offset backward from the designated origin.
+        /// Returns the true byte offset from the current write position for cases where the
+        /// origin wasn't the write position and/or the seek was clamped
+        pub inline fn seek_write_backward(self: *Self, comptime ORIGIN: SeekOrigin, offset: IDX, comptime CLAMP: SeekClamp) anyerror!SIDX {
+            assert_write(@src());
+            return self.seek_write_backward_internal(.SEEK_WRITE_BACKWARD, ORIGIN, offset, CLAMP);
+        }
+
+        fn seek_write_backward_internal(self: *Self, comptime OP: Op, comptime ORIGIN: SeekOrigin, offset: IDX, comptime CLAMP: SeekClamp) anyerror!SIDX {
+            const BASE_LOC: OpLocation = comptime switch (ORIGIN) {
+                .ABSOLUTE_POS, .FROM_START_OF_DATA, .FROM_WRITE_POS => .AT_NEG_OFFSET_FROM_WRITE_POS,
+                .FROM_READ_POS => .AT_NEG_OFFSET_FROM_READ_POS,
+                .FROM_END_OF_DATA => .AT_NEG_OFFSET_FROM_DATA_END,
+            };
+            const LOC: OpLocation = comptime if (CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) BASE_LOC.clamped() else BASE_LOC;
+            const loc_offset: usize = if (comptime (ORIGIN == .ABSOLUTE_POS or ORIGIN == .FROM_START_OF_DATA)) blk: {
+                const local_write_pos: usize = @intCast(self.local_write_pos);
+                break :blk local_write_pos +| @as(usize, @intCast(offset));
+            } else @as(usize, @intCast(offset));
+            const res = try self.write_op_impl(OP, .IGNORE, .bytes(), .EXACTLY, 0, LOC, loc_offset, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return res.offset_from_original_pos_to_start_pos;
+        }
+
+        /// Writes exactly `count` bytes from the source into the data, and advances the
+        /// write position. Never performs partial writes. Endianness is ignored.
+        pub inline fn write_n(self: *Self, count: IDX, src: [*]const u8) anyerror!void {
+            assert_write(@src());
+            _ = try self.write_op_impl(.WRITE_N, .COPY, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, u8).from_src(src));
+        }
+        /// Writes up to `count` bytes from the source into the data, and advances the
+        /// write position. Partial writes are possible, and returns the number of bytes written. Endianness is ignored.
+        pub inline fn write_up_to_n(self: *Self, count: IDX, src: [*]const u8) anyerror!IDX {
+            assert_write(@src());
+            const res = try self.write_op_impl(.WRITE_UP_TO_N, .COPY, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, u8).from_src(src));
+            return res.bytes;
+        }
+        /// Writes exactly `@sizeOf(T)` bytes from the source into the data, and advances the
+        /// write position. Never performs partial writes. Reverses the byte order for native endian if needed
+        pub inline fn write_type(self: *Self, comptime T: type, comptime DATA_ENDIAN: EndianAlias, src: *const T) anyerror!void {
+            assert_write(@src());
+            const ENC = comptime write_op_encoding_from_endian(DATA_ENDIAN);
+            _ = try self.write_op_impl(.WRITE_TYPE, .COPY, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, ENC, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src_single(src));
+        }
+        /// Writes up to `count * @sizeOf(T)` bytes from the source into the data, and advances the
+        /// write position. Never performs partial writes of individual elements, but may stop before `count` elements
+        /// are written if there is not enough free space. Reverses the byte order for native endian if needed.
+        /// Returns the number of elements written. Errors cache the number of elements written in `err_info`.
+        pub inline fn write_up_to_n_types(self: *Self, comptime T: type, comptime DATA_ENDIAN: EndianAlias, count: usize, src: [*]const T) anyerror!IDX {
+            assert_write(@src());
+            const ENC = comptime write_op_encoding_from_endian(DATA_ENDIAN);
+            const res = try self.write_op_impl(.WRITE_UP_TO_N_TYPES, .COPY, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, ENC, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
+            return res.elems;
+        }
+        /// Writes exactly `count * @sizeOf(T)` bytes from the source into the data, and advances the
+        /// write position. Never performs partial writes of individual elements. Reverses the byte order for
+        /// native endian if needed. Returns the number of elements written. Does not advance the write position on error.
+        pub inline fn write_n_types(self: *Self, comptime T: type, comptime DATA_ENDIAN: EndianAlias, count: usize, src: [*]const T) anyerror!IDX {
+            assert_write(@src());
+            const ENC = comptime write_op_encoding_from_endian(DATA_ENDIAN);
+            const res = try self.write_op_impl(.WRITE_N_TYPES, .COPY, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, ENC, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
+            return res.elems;
+        }
+        /// Writes the source as varint-encoded bytes into the data, and advances the write position
+        /// by the number of bytes written. Never advances the write position if an error occurs.
+        /// Returns the number of bytes written.
+        pub inline fn write_type_varint(self: *Self, comptime T: type, comptime MODE: ReadVarintMode, src: *const T) anyerror!IDX {
+            assert_write(@src());
+            const ENC: OpEncoding = switch (comptime MODE) {
+                .VARINT => .VARINT_ENCODING,
+                .VARINT_ZIGZAG => .VARINT_ZIGZAG_ENCODING,
+            };
+            const res = try self.write_op_impl(.WRITE_TYPE_VARINT, .COPY, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, ENC, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src_single(src));
+            return res.bytes;
+        }
+        /// Writes up to `count` varint-encoded elements of type `T` from the source into the data, and advances
+        /// the write position by the number of bytes written. Stops before whole elements if there is not enough
+        /// free space. Returns the number of elements and bytes written. May stop before `count` elements are written
+        /// if there is not enough free space. Errors cache the number of elements/bytes written in `err_info`.
+        pub inline fn write_up_to_n_types_varint(self: *Self, comptime T: type, comptime MODE: ReadVarintMode, count: usize, src: [*]const T) anyerror!BytesElements {
+            assert_write(@src());
+            const ENC: OpEncoding = switch (comptime MODE) {
+                .VARINT => .VARINT_ENCODING,
+                .VARINT_ZIGZAG => .VARINT_ZIGZAG_ENCODING,
+            };
+            const res = try self.write_op_impl(.WRITE_UP_TO_N_TYPES_VARINT, .COPY, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, ENC, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
+            return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
+        }
+        /// Writes exactly `count` varint-encoded elements of type `T` from the source into the data, and
+        /// advances the write position by the number of bytes written. Never performs partial writes of individual
+        /// elements and does not advance the write position on error. Returns the number of elements and bytes written.
+        pub inline fn write_n_types_varint(self: *Self, comptime T: type, comptime MODE: ReadVarintMode, count: usize, src: [*]const T) anyerror!BytesElements {
+            assert_write(@src());
+            const ENC: OpEncoding = switch (comptime MODE) {
+                .VARINT => .VARINT_ENCODING,
+                .VARINT_ZIGZAG => .VARINT_ZIGZAG_ENCODING,
+            };
+            const res = try self.write_op_impl(.WRITE_N_TYPES_VARINT, .COPY, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, ENC, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
+            return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
+        }
+
+        /// Writes exactly `count` bytes from the source into the data, without advancing
+        /// the write position. Never performs partial writes. Endianness is ignored.
+        pub inline fn set_n(self: *Self, count: IDX, src: [*]const u8) anyerror!void {
+            assert_write(@src());
+            _ = try self.write_op_impl(.SET_N, .COPY, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, u8).from_src(src));
+        }
+        /// Writes exactly `@sizeOf(T)` bytes from the source into the data, without advancing
+        /// the write position. Never performs partial writes. Reverses the byte order for native endian if needed
+        pub inline fn set_type(self: *Self, comptime T: type, comptime DATA_ENDIAN: EndianAlias, src: *const T) anyerror!void {
+            assert_write(@src());
+            const ENC = comptime write_op_encoding_from_endian(DATA_ENDIAN);
+            _ = try self.write_op_impl(.SET_TYPE, .COPY, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, ENC, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src_single(src));
+        }
+        /// Writes the source as varint-encoded bytes into the data, without advancing the write position.
+        /// Returns the number of bytes written.
+        pub inline fn set_type_varint(self: *Self, comptime T: type, comptime MODE: ReadVarintMode, src: *const T) anyerror!IDX {
+            assert_write(@src());
+            const ENC: OpEncoding = switch (comptime MODE) {
+                .VARINT => .VARINT_ENCODING,
+                .VARINT_ZIGZAG => .VARINT_ZIGZAG_ENCODING,
+            };
+            const res = try self.write_op_impl(.SET_TYPE_VARINT, .COPY, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, ENC, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src_single(src));
+            return res.bytes;
+        }
+        /// Writes up to `count` bytes from the source into the data, without advancing
+        /// the write position. Partial writes are possible, and returns the number of bytes written. Endianness is ignored.
+        pub inline fn set_up_to_n(self: *Self, count: IDX, src: [*]const u8) anyerror!IDX {
+            assert_write(@src());
+            const res = try self.write_op_impl(.SET_UP_TO_N, .COPY, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, u8).from_src(src));
+            return res.bytes;
+        }
+        /// Writes exactly `count * @sizeOf(T)` bytes from the source into the data, without advancing
+        /// the write position. Never performs partial writes of individual elements. Reverses the byte order
+        /// for native endian if needed. Returns the number of elements written.
+        pub inline fn set_n_types(self: *Self, comptime T: type, comptime DATA_ENDIAN: EndianAlias, count: usize, src: [*]const T) anyerror!IDX {
+            assert_write(@src());
+            const ENC = comptime write_op_encoding_from_endian(DATA_ENDIAN);
+            const res = try self.write_op_impl(.SET_N_TYPES, .COPY, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, ENC, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
+            return res.elems;
+        }
+        /// Writes exactly `count` varint-encoded elements of type `T` from the source into the data,
+        /// without advancing the write position. Never performs partial writes of individual elements.
+        /// Returns the number of elements and bytes written.
+        pub inline fn set_n_types_varint(self: *Self, comptime T: type, comptime MODE: ReadVarintMode, count: usize, src: [*]const T) anyerror!BytesElements {
+            assert_write(@src());
+            const ENC: OpEncoding = switch (comptime MODE) {
+                .VARINT => .VARINT_ENCODING,
+                .VARINT_ZIGZAG => .VARINT_ZIGZAG_ENCODING,
+            };
+            const res = try self.write_op_impl(.SET_N_TYPES_VARINT, .COPY, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, ENC, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
+            return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
+        }
+        /// Writes up to `count * @sizeOf(T)` bytes from the source into the data, without advancing
+        /// the write position. Never performs partial writes of individual elements, and stops before `count`
+        /// elements are written if there is not enough free space. Reverses the byte order for native endian if needed.
+        /// Returns the number of elements written.
+        pub inline fn set_up_to_n_types(self: *Self, comptime T: type, comptime DATA_ENDIAN: EndianAlias, count: usize, src: [*]const T) anyerror!IDX {
+            assert_write(@src());
+            const ENC = comptime write_op_encoding_from_endian(DATA_ENDIAN);
+            const res = try self.write_op_impl(.SET_UP_TO_N_TYPES, .COPY, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, ENC, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
+            return res.elems;
+        }
+        /// Writes up to `count` varint-encoded elements of type `T` from the source into the data,
+        /// without advancing the write position. Stops before whole elements if there is not enough free space.
+        /// Returns the number of elements and bytes written.
+        pub inline fn set_up_to_n_types_varint(self: *Self, comptime T: type, comptime MODE: ReadVarintMode, count: usize, src: [*]const T) anyerror!BytesElements {
+            assert_write(@src());
+            const ENC: OpEncoding = switch (comptime MODE) {
+                .VARINT => .VARINT_ENCODING,
+                .VARINT_ZIGZAG => .VARINT_ZIGZAG_ENCODING,
+            };
+            const res = try self.write_op_impl(.SET_UP_TO_N_TYPES_VARINT, .COPY, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, ENC, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
+            return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
+        }
+
+        /// Advances the write position by exactly `count` bytes without writing data. Never performs partial skips.
+        pub inline fn skip_write_n(self: *Self, count: IDX) anyerror!void {
+            assert_write(@src());
+            _ = try self.write_op_impl(.SKIP_WRITE_N, .IGNORE, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+        }
+        /// Advances the write position by up to `count` bytes without writing data. Returns the number of bytes skipped.
+        pub inline fn skip_write_up_to_n(self: *Self, count: IDX) anyerror!IDX {
+            assert_write(@src());
+            const res = try self.write_op_impl(.SKIP_WRITE_UP_TO_N, .IGNORE, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return res.bytes;
+        }
+        /// Advances the write position by exactly `@sizeOf(T)` bytes without writing data.
+        pub inline fn skip_write_type(self: *Self, comptime T: type) anyerror!void {
+            assert_write(@src());
+            _ = try self.write_op_impl(.SKIP_WRITE_TYPE, .IGNORE, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+        }
+        /// Advances the write position over the bytes needed for a varint-encoded value of type `T`.
+        /// Returns the number of bytes skipped.
+        pub inline fn skip_write_type_varint(self: *Self, comptime T: type) anyerror!IDX {
+            assert_write(@src());
+            const res = try self.write_op_impl(.SKIP_WRITE_TYPE_VARINT, .IGNORE, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return res.bytes;
+        }
+        /// Advances the write position by up to `count * @sizeOf(T)` bytes. Stops on whole elements.
+        /// Returns the number of elements skipped.
+        pub inline fn skip_write_up_to_n_types(self: *Self, comptime T: type, count: usize) anyerror!IDX {
+            assert_write(@src());
+            const res = try self.write_op_impl(.SKIP_WRITE_UP_TO_N_TYPES, .IGNORE, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return res.elems;
+        }
+        /// Advances the write position over up to `count` varint-encoded elements of type `T`.
+        /// Returns the number of elements and bytes skipped.
+        pub inline fn skip_write_up_to_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!BytesElements {
+            assert_write(@src());
+            const res = try self.write_op_impl(.SKIP_WRITE_UP_TO_N_TYPES_VARINT, .IGNORE, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
+        }
+        /// Advances the write position by exactly `count * @sizeOf(T)` bytes. Returns the number of elements skipped.
+        pub inline fn skip_write_n_types(self: *Self, comptime T: type, count: usize) anyerror!IDX {
+            assert_write(@src());
+            const res = try self.write_op_impl(.SKIP_WRITE_N_TYPES, .IGNORE, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return res.elems;
+        }
+        /// Advances the write position over exactly `count` varint-encoded elements of type `T`.
+        /// Returns the number of elements and bytes skipped.
+        pub inline fn skip_write_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!BytesElements {
+            assert_write(@src());
+            const res = try self.write_op_impl(.SKIP_WRITE_N_TYPES_VARINT, .IGNORE, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
+        }
+
+        /// Starts a sub-writer that can write exactly `count` bytes in a sub-slice of the data, and advances the
+        /// write position. Never makes partial sub-writers.
+        pub inline fn sub_write_n(self: *Self, count: IDX) anyerror!SubWriter {
+            assert_write(@src());
+            const res = try self.write_op_impl(.SUB_WRITE_N, .MAKE_SUB_WRITER_FOR, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return res.sub_reader;
+        }
+        /// Starts a sub-writer that can write up to `count` bytes in a sub-slice of the data, and advances the
+        /// write position. Returns the number of bytes the sub-writer can access.
+        pub inline fn sub_write_up_to_n(self: *Self, count: IDX) anyerror!struct { SubWriter, IDX } {
+            assert_write(@src());
+            const res = try self.write_op_impl(.SUB_WRITE_UP_TO_N, .MAKE_SUB_WRITER_FOR, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return .{ res.sub_reader, res.bytes };
+        }
+        /// Starts a sub-writer that can write exactly `@sizeOf(T)` bytes in a sub-slice of the data, and advances the
+        /// write position. Never makes partial sub-writers.
+        pub inline fn sub_write_type(self: *Self, comptime T: type) anyerror!SubWriter {
+            assert_write(@src());
+            const res = try self.write_op_impl(.SUB_WRITE_TYPE, .MAKE_SUB_WRITER_FOR, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return res.sub_reader;
+        }
+        /// Starts a sub-writer over the bytes needed for a varint-encoded value of type `T`, and advances the
+        /// write position. Returns the sub-writer and number of bytes it can access.
+        pub inline fn sub_write_type_varint(self: *Self, comptime T: type) anyerror!struct { SubWriter, IDX } {
+            assert_write(@src());
+            const res = try self.write_op_impl(.SUB_WRITE_TYPE_VARINT, .MAKE_SUB_WRITER_FOR, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return .{ res.sub_reader, res.bytes };
+        }
+        /// Starts a sub-writer that can write up to `count` elements of type `T` in a sub-slice of the data, and
+        /// advances the write position. Returns the number of elements the sub-writer can access.
+        pub inline fn sub_write_up_to_n_types(self: *Self, comptime T: type, count: usize) anyerror!struct { SubWriter, IDX } {
+            assert_write(@src());
+            const res = try self.write_op_impl(.SUB_WRITE_UP_TO_N_TYPES, .MAKE_SUB_WRITER_FOR, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return .{ res.sub_reader, res.elems };
+        }
+        /// Starts a sub-writer that can write up to `count` varint-encoded elements of type `T`, and advances the
+        /// write position. Returns the number of elements and bytes the sub-writer can access.
+        pub inline fn sub_write_up_to_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!struct { SubWriter, BytesElements } {
+            assert_write(@src());
+            const res = try self.write_op_impl(.SUB_WRITE_UP_TO_N_TYPES_VARINT, .MAKE_SUB_WRITER_FOR, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return .{ res.sub_reader, BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos } };
+        }
+        /// Starts a sub-writer that can write exactly `count` elements of type `T`, and advances the write position.
+        /// Returns the number of elements the sub-writer can access.
+        pub inline fn sub_write_n_types(self: *Self, comptime T: type, count: usize) anyerror!struct { SubWriter, IDX } {
+            assert_write(@src());
+            const res = try self.write_op_impl(.SUB_WRITE_N_TYPES, .MAKE_SUB_WRITER_FOR, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return .{ res.sub_reader, res.elems };
+        }
+        /// Starts a sub-writer that can write exactly `count` varint-encoded elements of type `T`, and advances the
+        /// write position. Returns the number of elements and bytes the sub-writer can access.
+        pub inline fn sub_write_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!struct { SubWriter, BytesElements } {
+            assert_write(@src());
+            const res = try self.write_op_impl(.SUB_WRITE_N_TYPES_VARINT, .MAKE_SUB_WRITER_FOR, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return .{ res.sub_reader, BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos } };
+        }
+
+        /// Starts a sub-reader-writer over exactly `count` bytes starting at the write position and advances the write position.
+        pub inline fn sub_read_write_n_from_write_pos(self: *Self, count: IDX) anyerror!SubReaderWriter {
+            assert_read(@src());
+            assert_write(@src());
+            const res = try self.write_op_impl(.SUB_READ_WRITE_N_FROM_WRITE_POS, .MAKE_SUB_READER_WRITER_FOR, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return res.sub_reader_writer;
+        }
+        /// Starts a sub-reader-writer over up to `count` bytes starting at the write position and advances the write position.
+        pub inline fn sub_read_write_up_to_n_from_write_pos(self: *Self, count: IDX) anyerror!struct { SubReaderWriter, IDX } {
+            assert_read(@src());
+            assert_write(@src());
+            const res = try self.write_op_impl(.SUB_READ_WRITE_UP_TO_N_FROM_WRITE_POS, .MAKE_SUB_READER_WRITER_FOR, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return .{ res.sub_reader_writer, res.bytes };
+        }
+        /// Starts a sub-reader-writer over up to `count` elements of type `T` starting at the write position and advances the write position.
+        pub inline fn sub_read_write_up_to_n_types_from_write_pos(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReaderWriter, IDX } {
+            assert_read(@src());
+            assert_write(@src());
+            const res = try self.write_op_impl(.SUB_READ_WRITE_UP_TO_N_TYPES_FROM_WRITE_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return .{ res.sub_reader_writer, res.elems };
+        }
+        /// Starts a sub-reader-writer over up to `count` varint-encoded elements of type `T` starting at the write position and advances the write position.
+        pub inline fn sub_read_write_up_to_n_types_varint_from_write_pos(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReaderWriter, BytesElements } {
+            assert_read(@src());
+            assert_write(@src());
+            const res = try self.write_op_impl(.SUB_READ_WRITE_UP_TO_N_TYPES_VARINT_FROM_WRITE_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return .{ res.sub_reader_writer, BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos } };
+        }
+        /// Starts a sub-reader-writer over exactly `count` elements of type `T` starting at the write position and advances the write position.
+        pub inline fn sub_read_write_n_types_from_write_pos(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReaderWriter, IDX } {
+            assert_read(@src());
+            assert_write(@src());
+            const res = try self.write_op_impl(.SUB_READ_WRITE_N_TYPES_FROM_WRITE_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return .{ res.sub_reader_writer, res.elems };
+        }
+        /// Starts a sub-reader-writer over exactly `count` varint-encoded elements of type `T` starting at the write position and advances the write position.
+        pub inline fn sub_read_write_n_types_varint_from_write_pos(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReaderWriter, BytesElements } {
+            assert_read(@src());
+            assert_write(@src());
+            const res = try self.write_op_impl(.SUB_READ_WRITE_N_TYPES_VARINT_FROM_WRITE_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return .{ res.sub_reader_writer, BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos } };
+        }
+        /// Starts a sub-reader-writer over exactly `@sizeOf(T)` bytes starting at the write position and advances the write position.
+        pub inline fn sub_read_write_type_from_write_pos(self: *Self, comptime T: type) anyerror!SubReaderWriter {
+            assert_read(@src());
+            assert_write(@src());
+            const res = try self.write_op_impl(.SUB_READ_WRITE_TYPE_FROM_WRITE_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return res.sub_reader_writer;
+        }
+        /// Starts a sub-reader-writer over the bytes needed for a varint-encoded value of type `T` starting at the write position and advances the write position.
+        pub inline fn sub_read_write_type_varint_from_write_pos(self: *Self, comptime T: type) anyerror!struct { SubReaderWriter, IDX } {
+            assert_read(@src());
+            assert_write(@src());
+            const res = try self.write_op_impl(.SUB_READ_WRITE_TYPE_VARINT_FROM_WRITE_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return .{ res.sub_reader_writer, res.bytes };
+        }
+
+        /// Returns a slice (or 2 logical slices) of exactly `count` bytes directly in the data buffer, starting from the write position,
+        /// without advancing the write position.
+        pub inline fn view_write_n(self: *Self, count: IDX) anyerror!ByteView {
+            assert_write(@src());
+            const res = try self.write_op_impl(.VIEW_WRITE_N, .VIEW, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, {});
+            return res.view;
+        }
+        /// Returns a slice (or 2 logical slices) of up to `count` bytes directly in the data buffer, starting from the write position,
+        /// without advancing the write position.
+        pub inline fn view_write_up_to_n(self: *Self, count: IDX) anyerror!ByteView {
+            assert_write(@src());
+            const res = try self.write_op_impl(.VIEW_WRITE_UP_TO_N, .VIEW, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, {});
+            return res.view;
+        }
+        /// Returns a contiguous view of up to `count` elements of type `T` directly in the data buffer, starting
+        /// from the write position, without advancing the write position.
+        ///
+        /// Requires an underlying list that can return a single contiguous slice.
+        pub inline fn view_write_up_to_n_types(self: *Self, comptime T: type, count: usize) anyerror!ElemViewContig(T) {
+            assert_write(@src());
+            assert_no_second_slice(@src());
+            const res = try self.write_op_impl(.VIEW_WRITE_UP_TO_N_TYPES, .VIEW, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .NO_ENCODING, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, {});
+            return res.view;
+        }
+        /// Returns a contiguous view of exactly `count` elements of type `T` directly in the data buffer, starting
+        /// from the write position, without advancing the write position.
+        ///
+        /// Requires an underlying list that can return a single contiguous slice.
+        pub inline fn view_write_n_types(self: *Self, comptime T: type, count: usize) anyerror!ElemViewContig(T) {
+            assert_write(@src());
+            assert_no_second_slice(@src());
+            const res = try self.write_op_impl(.VIEW_WRITE_N_TYPES, .VIEW, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .NO_ENCODING, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, {});
+            return res.view;
+        }
+        /// Returns a slice (or 2 logical slices) of the bytes for up to `count` varint-encoded elements of type `T`
+        /// directly in the data buffer, starting from the write position, without advancing the write position.
+        pub inline fn view_write_up_to_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!ByteView {
+            assert_write(@src());
+            const res = try self.write_op_impl(.VIEW_WRITE_UP_TO_N_TYPES_VARINT, .VIEW, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .VARINT_ENCODING, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, {});
+            return res.view;
+        }
+        /// Returns a slice (or 2 logical slices) of the bytes for exactly `count` varint-encoded elements of type `T`
+        /// directly in the data buffer, starting from the write position, without advancing the write position.
+        pub inline fn view_write_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!ByteView {
+            assert_write(@src());
+            const res = try self.write_op_impl(.VIEW_WRITE_N_TYPES_VARINT, .VIEW, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .VARINT_ENCODING, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, {});
+            return res.view;
+        }
+        /// Returns a slice (or 2 logical slices) of exactly `count` bytes directly in the data buffer, starting from the write position,
+        /// and advances the write position.
+        pub inline fn view_advance_write_n(self: *Self, count: IDX) anyerror!ByteView {
+            assert_write(@src());
+            const res = try self.write_op_impl(.VIEW_ADVANCE_WRITE_N, .VIEW, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return res.view;
+        }
+        /// Returns a slice (or 2 logical slices) of up to `count` bytes directly in the data buffer, starting from the write position,
+        /// and advances the write position.
+        pub inline fn view_advance_write_up_to_n(self: *Self, count: IDX) anyerror!ByteView {
+            assert_write(@src());
+            const res = try self.write_op_impl(.VIEW_ADVANCE_WRITE_UP_TO_N, .VIEW, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return res.view;
+        }
+        /// Returns a contiguous view of up to `count` elements of type `T` directly in the data buffer, starting
+        /// from the write position, and advances the write position by the bytes viewed.
+        ///
+        /// Requires an underlying list that can return a single contiguous slice.
+        pub inline fn view_advance_write_up_to_n_types(self: *Self, comptime T: type, count: usize) anyerror!ElemViewContig(T) {
+            assert_write(@src());
+            assert_no_second_slice(@src());
+            const res = try self.write_op_impl(.VIEW_ADVANCE_WRITE_UP_TO_N_TYPES, .VIEW, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return res.view;
+        }
+        /// Returns a contiguous view of exactly `count` elements of type `T` directly in the data buffer, starting
+        /// from the write position, and advances the write position by the bytes viewed.
+        ///
+        /// Requires an underlying list that can return a single contiguous slice.
+        pub inline fn view_advance_write_n_types(self: *Self, comptime T: type, count: usize) anyerror!ElemViewContig(T) {
+            assert_write(@src());
+            assert_no_second_slice(@src());
+            const res = try self.write_op_impl(.VIEW_ADVANCE_WRITE_N_TYPES, .VIEW, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return res.view;
+        }
+        /// Returns a slice (or 2 logical slices) of the bytes for up to `count` varint-encoded elements of type `T`
+        /// directly in the data buffer, starting from the write position, and advances the write position by the bytes viewed.
+        pub inline fn view_advance_write_up_to_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!ByteView {
+            assert_write(@src());
+            const res = try self.write_op_impl(.VIEW_ADVANCE_WRITE_UP_TO_N_TYPES_VARINT, .VIEW, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            return res.view;
+        }
+        /// Returns a slice (or 2 logical slices) of the bytes for exactly `count` varint-encoded elements of type `T`
+        /// directly in the data buffer, starting from the write position, and advances the write position by the bytes viewed.
+        pub inline fn view_advance_write_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!ByteView {
+            assert_write(@src());
+            const res = try self.write_op_impl(.VIEW_ADVANCE_WRITE_N_TYPES_VARINT, .VIEW, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
             return res.view;
         }
     };

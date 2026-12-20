@@ -1552,7 +1552,6 @@ test "ByteReaderWriter -> generic read_op clamped locations and start offset" {
     }
 }
 
-
 test "ByteReaderWriter -> write_op quantities, views, and ignore" {
     const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
     const RW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .WRITER_FIXED });
@@ -2052,5 +2051,151 @@ test "ByteReaderWriter -> write_op growth, partial varints, errors, and sub writ
         var got_zz: [4]i16 = @splat(0);
         _ = try r.read_n_types_varint(i16, .VARINT_ZIGZAG, zz.len, &got_zz);
         try Test.expect_slices_equal_t_src(i16, &got_zz, &zz, @src(), "grow write_op read zigzag", .{});
+    }
+}
+
+test "ByteReaderWriter -> write helper aliases and symmetry" {
+    const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const RW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .WRITER_FIXED });
+    const RRW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_WRITER_FIXED });
+    const RR = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_FIXED });
+
+    {
+        var buf: [160]u8 = undefined;
+        var list = L.from_slice_set_empty(buf[0..]);
+        var w = RW.init(&list, {}, {}, .{});
+        const bytes = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8 };
+        const vals = [_]u16{ 0x1234, 0xABCD };
+        const vvals = [_]u16{ 40000, 300 };
+
+        try w.write_n(4, &bytes);
+        try Test.expect_equal_src(w.local_write_pos, 4, @src(), "write_n advances", .{});
+        const up = try w.write_up_to_n(2, &bytes);
+        try Test.expect_equal_src(up, 2, @src(), "write_up_to_n count", .{});
+        try w.write_type(u16, .BIG_ENDIAN, &vals[0]);
+        const up_types = try w.write_up_to_n_types(u16, .BIG_ENDIAN, 2, &vals);
+        try Test.expect_equal_src(up_types, 2, @src(), "write_up_to_n_types count", .{});
+        const n_types = try w.write_n_types(u16, .BIG_ENDIAN, 2, &vals);
+        try Test.expect_equal_src(n_types, 2, @src(), "write_n_types count", .{});
+        const tv = try w.write_type_varint(u16, .VARINT, &vvals[0]);
+        try Test.expect_equal_src(tv, 3, @src(), "write_type_varint bytes", .{});
+        const upv = try w.write_up_to_n_types_varint(u16, .VARINT, 2, &vvals);
+        try Test.expect_equal_src(upv.elems, 2, @src(), "write_up_to_n_types_varint elems", .{});
+        const nv = try w.write_n_types_varint(u16, .VARINT, 2, &vvals);
+        try Test.expect_equal_src(nv.bytes, 5, @src(), "write_n_types_varint bytes", .{});
+        try Test.expect_equal_src(w.local_write_pos, 4 + 2 + 2 + 4 + 4 + 3 + 5 + 5, @src(), "write helpers advance", .{});
+
+        const pos_before = w.local_write_pos;
+        try w.set_n(2, &bytes);
+        const set_up = try w.set_up_to_n(2, &bytes);
+        try Test.expect_equal_src(set_up, 2, @src(), "set_up_to_n count", .{});
+        try w.set_type(u16, .BIG_ENDIAN, &vals[0]);
+        const set_nt = try w.set_n_types(u16, .BIG_ENDIAN, 2, &vals);
+        try Test.expect_equal_src(set_nt, 2, @src(), "set_n_types count", .{});
+        const set_upt = try w.set_up_to_n_types(u16, .BIG_ENDIAN, 2, &vals);
+        try Test.expect_equal_src(set_upt, 2, @src(), "set_up_to_n_types count", .{});
+        const set_tv = try w.set_type_varint(u16, .VARINT, &vvals[0]);
+        try Test.expect_equal_src(set_tv, 3, @src(), "set_type_varint bytes", .{});
+        const set_nv = try w.set_n_types_varint(u16, .VARINT, 2, &vvals);
+        try Test.expect_equal_src(set_nv.elems, 2, @src(), "set_n_types_varint elems", .{});
+        const set_upv = try w.set_up_to_n_types_varint(u16, .VARINT, 2, &vvals);
+        try Test.expect_equal_src(set_upv.elems, 2, @src(), "set_up_to_n_types_varint elems", .{});
+        try Test.expect_equal_src(w.local_write_pos, pos_before, @src(), "poke keeps write pos", .{});
+
+        try Test.expect_equal_src(w.local_write_pos, pos_before, @src(), "write keep_pos keeps write pos", .{});
+
+        var r = RR.init(&list, {}, {}, .{});
+        var got: [2]u16 = @splat(0);
+        _ = try r.seek_read_absolute(8, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+        _ = try r.read_n_types(u16, .BIG_ENDIAN, 2, &got);
+        try Test.expect_equal_src(got[0], vals[0], @src(), "write helper roundtrip value 0", .{});
+        try Test.expect_equal_src(got[1], vals[1], @src(), "write helper roundtrip value 1", .{});
+    }
+
+    {
+        var buf: [32]u8 = undefined;
+        var list = L.from_slice_set_empty(buf[0..]);
+        var w = RRW.init(&list, {}, {}, .{});
+        _ = try w.seek_write_absolute(4, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+        try Test.expect_equal_src(w.local_write_pos, 4, @src(), "seek_write_absolute pos", .{});
+        _ = try w.seek_write(.FROM_START_OF_DATA, 2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+        try Test.expect_equal_src(w.local_write_pos, 2, @src(), "seek_write pos", .{});
+        _ = try w.seek_write(.FROM_WRITE_POS, -1, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+        try Test.expect_equal_src(w.local_write_pos, 1, @src(), "seek_write negative pos", .{});
+        _ = try w.seek_write_forward(.FROM_START_OF_DATA, 3, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+        try Test.expect_equal_src(w.local_write_pos, 3, @src(), "seek_write_forward pos", .{});
+        _ = try w.seek_write_backward(.FROM_WRITE_POS, 2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+        try Test.expect_equal_src(w.local_write_pos, 1, @src(), "seek_write_backward pos", .{});
+
+        var rw = RR.init(&list, {}, {}, .{});
+        _ = try rw.seek_read_absolute(0, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+    }
+
+    {
+        var buf: [64]u8 = undefined;
+        @memset(&buf, 0);
+        var list = L.from_slice_set_empty(buf[0..]);
+        var w = RW.init(&list, {}, {}, .{});
+        const bytes = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8 };
+        try w.write_n(8, &bytes);
+        _ = try w.seek_write_absolute(0, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+        try w.skip_write_n(1);
+        _ = try w.skip_write_up_to_n(1);
+        try w.skip_write_type(u16);
+        _ = try w.skip_write_type_varint(u16);
+        _ = try w.skip_write_up_to_n_types(u16, 1);
+        _ = try w.skip_write_up_to_n_types_varint(u16, 1);
+        _ = try w.skip_write_n_types(u16, 1);
+        _ = try w.skip_write_n_types_varint(u16, 1);
+        try Test.expect_true_src(w.local_write_pos > 0, @src(), "skip_write aliases advance", .{});
+    }
+
+    {
+        var buf: [64]u8 = undefined;
+        @memset(&buf, 0);
+        var list = L.from_slice_set_empty(buf[0..]);
+        var w = RRW.init(&list, {}, {}, .{});
+        _ = try w.sub_write_n(4);
+        _ = try w.sub_write_up_to_n(4);
+        _ = try w.sub_write_type(u16);
+        _ = try w.sub_write_type_varint(u16);
+        _ = try w.sub_write_up_to_n_types(u16, 1);
+        _ = try w.sub_write_up_to_n_types_varint(u16, 1);
+        _ = try w.sub_write_n_types(u16, 1);
+        _ = try w.sub_write_n_types_varint(u16, 1);
+        try Test.expect_true_src(w.local_write_pos > 0, @src(), "sub_write aliases advance", .{});
+
+        var w2 = RRW.init(&list, {}, {}, .{});
+        _ = try w2.sub_read_write_n_from_write_pos(4);
+        _ = try w2.sub_read_write_up_to_n_from_write_pos(4);
+        _ = try w2.sub_read_write_up_to_n_types_from_write_pos(u16, 1);
+        _ = try w2.sub_read_write_up_to_n_types_varint_from_write_pos(u16, 1);
+        _ = try w2.sub_read_write_n_types_from_write_pos(u16, 1);
+        _ = try w2.sub_read_write_n_types_varint_from_write_pos(u16, 1);
+        _ = try w2.sub_read_write_type_from_write_pos(u16);
+        _ = try w2.sub_read_write_type_varint_from_write_pos(u16);
+        try Test.expect_true_src(w2.local_write_pos > 0, @src(), "sub_read_write from write pos aliases advance", .{});
+    }
+
+    {
+        var buf: [64]u8 = undefined;
+        @memset(&buf, 0);
+        var list = L.from_slice_set_empty(buf[0..]);
+        var w = RW.init(&list, {}, {}, .{});
+        _ = try w.view_write_n(2);
+        _ = try w.view_write_up_to_n(2);
+        _ = try w.view_write_up_to_n_types(u16, 1);
+        _ = try w.view_write_n_types(u16, 1);
+        _ = try w.view_write_up_to_n_types_varint(u16, 1);
+        _ = try w.view_write_n_types_varint(u16, 1);
+        try Test.expect_equal_src(w.local_write_pos, 0, @src(), "view_write keeps write pos", .{});
+
+        _ = try w.view_advance_write_n(2);
+        _ = try w.view_advance_write_up_to_n(2);
+        _ = try w.view_advance_write_up_to_n_types(u16, 1);
+        _ = try w.view_advance_write_n_types(u16, 1);
+        _ = try w.view_advance_write_up_to_n_types_varint(u16, 1);
+        _ = try w.view_advance_write_n_types_varint(u16, 1);
+        try Test.expect_true_src(w.local_write_pos > 0, @src(), "view_advance_write aliases advance", .{});
     }
 }
