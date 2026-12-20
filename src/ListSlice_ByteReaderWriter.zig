@@ -182,21 +182,26 @@ pub const Op = enum(u8) {
     VIEW_ADVANCE_READ_UP_TO_N,
     VIEW_ADVANCE_READ_UP_TO_N_TYPES,
     VIEW_ADVANCE_READ_UP_TO_N_TYPES_VARINT,
+    WRITE_OP,
 };
 
 pub const Error = error{
-    BYTE_REAER_WRITER_UNKNOWN_ERROR,
+    BYTE_READER_WRITER_UNKNOWN_ERROR,
     BYTE_READER_OUT_OF_DATA,
+    BYTE_WRITER_OUT_OF_SPACE_TO_WRITE,
     BYTE_READER_READ_BEYOND_WRITE_POS,
+    BYTE_WRITER_WRITE_BEFORE_READ_POS,
     BYTE_READER_SEEK_READ_BEFORE_DATA_START,
     BYTE_READER_SEEK_READ_BEYOND_DATA_END,
     BYTE_READER_SEEK_READ_BEYOND_WRITE_POS,
-    BYTE_READER_SEEK_WRITE_BEFORE_DATA_START,
-    BYTE_READER_SEEK_WRITE_BEYOND_DATA_END,
-    BYTE_READER_SEEK_WRITE_BEFORE_READ_POS,
+    BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START,
+    BYTE_WRITER_SEEK_WRITE_BEYOND_DATA_END,
+    BYTE_WRITER_SEEK_WRITE_BEFORE_READ_POS,
     BYTE_READER_VARINT_TOO_LARGE_FOR_TARGET_TYPE,
     BYTE_READER_REVERSE_ENDIAN_UNSUPPORTED_TYPE,
+    BYTE_WRITER_REVERSE_ENDIAN_UNSUPPORTED_TYPE,
     BYTE_READER_LIMIT_BEFORE_START,
+    BYTE_WRITER_LIMIT_BEFORE_START,
     BYTE_READER_STREAM_ERROR,
 };
 
@@ -795,7 +800,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             /// What operation caused the error.
             op: Op = .NONE,
             /// The error as reported by the method
-            err: anyerror = Error.BYTE_REAER_WRITER_UNKNOWN_ERROR,
+            err: anyerror = Error.BYTE_READER_WRITER_UNKNOWN_ERROR,
             /// Extra info depending on the error type
             info: ErrInfoExtra = .no_extra_info(),
             /// Extra info about how many bytes/elements were read/written
@@ -936,6 +941,72 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             seek_offset_from_origin: SIDX,
             seek_final_pos: SIDX,
             abs_seek_final_pos: SIDX,
+
+            pub inline fn seek_from_absolute(self: *const Self, abs_pos: IDX, offset: SIDX) ErrInfoExtraSeekW {
+                return ErrInfoExtraSeekW{
+                    .base_abs_pos_of_writer = self.absolute_base_pos,
+                    .current_write_pos = self.local_write_pos,
+                    .current_abs_write_pos = self.local_write_pos + self.absolute_base_pos,
+                    .seek_origin_kind = .ABSOLUTE_POS,
+                    .seek_origin_pos = num_cast(abs_pos, SIDX) - num_cast(self.absolute_base_pos, SIDX),
+                    .abs_seek_origin_pos = @intCast(abs_pos),
+                    .seek_offset_from_origin = offset,
+                    .seek_final_pos = (num_cast(abs_pos, SIDX) - num_cast(self.absolute_base_pos, SIDX)) + offset,
+                    .abs_seek_final_pos = num_cast(abs_pos, SIDX) + offset,
+                };
+            }
+            pub inline fn seek_from_read(self: *const Self, offset: SIDX) ErrInfoExtraSeekW {
+                return ErrInfoExtraSeekW{
+                    .base_abs_pos_of_writer = self.absolute_base_pos,
+                    .current_write_pos = self.local_write_pos,
+                    .current_abs_write_pos = self.local_write_pos + self.absolute_base_pos,
+                    .seek_origin_kind = .FROM_READ_POS,
+                    .seek_origin_pos = @intCast(self.local_read_pos),
+                    .abs_seek_origin_pos = num_cast(self.local_read_pos, SIDX) + num_cast(self.absolute_base_pos, SIDX),
+                    .seek_offset_from_origin = offset,
+                    .seek_final_pos = num_cast(self.local_read_pos, SIDX) + offset,
+                    .abs_seek_final_pos = num_cast(self.local_read_pos, SIDX) + offset + num_cast(self.absolute_base_pos, SIDX),
+                };
+            }
+            pub inline fn seek_from_write(self: *const Self, offset: SIDX) ErrInfoExtraSeekW {
+                return ErrInfoExtraSeekW{
+                    .base_abs_pos_of_writer = self.absolute_base_pos,
+                    .current_write_pos = self.local_write_pos,
+                    .current_abs_write_pos = self.local_write_pos + self.absolute_base_pos,
+                    .seek_origin_kind = .FROM_WRITE_POS,
+                    .seek_origin_pos = @intCast(self.local_write_pos),
+                    .abs_seek_origin_pos = num_cast(self.local_write_pos, SIDX) + num_cast(self.absolute_base_pos, SIDX),
+                    .seek_offset_from_origin = offset,
+                    .seek_final_pos = num_cast(self.local_write_pos, SIDX) + offset,
+                    .abs_seek_final_pos = num_cast(self.local_write_pos, SIDX) + offset + num_cast(self.absolute_base_pos, SIDX),
+                };
+            }
+            pub inline fn seek_from_start(self: *const Self, offset: SIDX) ErrInfoExtraSeekW {
+                return ErrInfoExtraSeekW{
+                    .base_abs_pos_of_writer = self.absolute_base_pos,
+                    .current_write_pos = self.local_write_pos,
+                    .current_abs_write_pos = self.local_write_pos + self.absolute_base_pos,
+                    .seek_origin_kind = .FROM_START_OF_DATA,
+                    .seek_origin_pos = 0,
+                    .abs_seek_origin_pos = num_cast(self.absolute_base_pos, SIDX),
+                    .seek_offset_from_origin = offset,
+                    .seek_final_pos = offset,
+                    .abs_seek_final_pos = offset + num_cast(self.absolute_base_pos, SIDX),
+                };
+            }
+            pub inline fn seek_from_end(self: *const Self, offset: SIDX) ErrInfoExtraSeekW {
+                return ErrInfoExtraSeekW{
+                    .base_abs_pos_of_writer = self.absolute_base_pos,
+                    .current_write_pos = self.local_write_pos,
+                    .current_abs_write_pos = self.local_write_pos + self.absolute_base_pos,
+                    .seek_origin_kind = .FROM_END_OF_DATA,
+                    .seek_origin_pos = @intCast(self.list.get_len()),
+                    .abs_seek_origin_pos = num_cast(self.list.get_len(), SIDX) + num_cast(self.absolute_base_pos, SIDX),
+                    .seek_offset_from_origin = offset,
+                    .seek_final_pos = num_cast(self.list.get_len(), SIDX) + offset,
+                    .abs_seek_final_pos = num_cast(self.list.get_len(), SIDX) + offset + num_cast(self.absolute_base_pos, SIDX),
+                };
+            }
         };
         pub const ErrInfoExtraSeekRW = struct {
             base_abs_pos_of_reader_writer: IDX,
@@ -1132,6 +1203,8 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             SEEK_READ_BEYOND_DATA_END: ErrInfoExtraSeekR,
             SEEK_READ_AFTER_WRITE: ErrInfoExtraSeekRW,
             SEEK_WRITE_BEFORE_READ: ErrInfoExtraSeekRW,
+            SEEK_WRITE_BEFORE_DATA_START: ErrInfoExtraSeekW,
+            SEEK_WRITE_BEYOND_DATA_END: ErrInfoExtraSeekW,
             READ_LIMIT_BEFORE_START: ErrInfoExtraReadLimBeforeStart,
             VARINT_TOO_LARGE: ErrInfoExtraLargeVarint,
             REVERSE_ENDIAN_UNSUPPORTED_TYPE: void,
@@ -1162,6 +1235,12 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             }
             pub inline fn seek_write_before_read(info: ErrInfoExtraSeekRW) ErrInfoExtra {
                 return ErrInfoExtra{ .SEEK_WRITE_BEFORE_READ = info };
+            }
+            pub inline fn seek_write_before_data_start(info: ErrInfoExtraSeekW) ErrInfoExtra {
+                return ErrInfoExtra{ .SEEK_WRITE_BEFORE_DATA_START = info };
+            }
+            pub inline fn seek_write_beyond_data_end(info: ErrInfoExtraSeekW) ErrInfoExtra {
+                return ErrInfoExtra{ .SEEK_WRITE_BEYOND_DATA_END = info };
             }
             pub inline fn read_limit_before_start(info: ErrInfoExtraReadLimBeforeStart) ErrInfoExtra {
                 return ErrInfoExtra{ .READ_LIMIT_BEFORE_START = info };
@@ -1241,6 +1320,16 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .FROM_WRITE_POS => ErrInfoExtraSeekR.seek_from_write(self, offset),
                 .FROM_START_OF_DATA => ErrInfoExtraSeekR.seek_from_start(self, offset),
                 .FROM_END_OF_DATA => ErrInfoExtraSeekR.seek_from_end(self, offset),
+            };
+        }
+
+        inline fn seek_info_w(self: *const Self, comptime ORIGIN: SeekOrigin, offset: SIDX) ErrInfoExtraSeekW {
+            return switch (comptime ORIGIN) {
+                .ABSOLUTE_POS => ErrInfoExtraSeekW.seek_from_absolute(self, self.absolute_base_pos + self.local_write_pos, offset),
+                .FROM_READ_POS => ErrInfoExtraSeekW.seek_from_read(self, offset),
+                .FROM_WRITE_POS => ErrInfoExtraSeekW.seek_from_write(self, offset),
+                .FROM_START_OF_DATA => ErrInfoExtraSeekW.seek_from_start(self, offset),
+                .FROM_END_OF_DATA => ErrInfoExtraSeekW.seek_from_end(self, offset),
             };
         }
 
@@ -1768,6 +1857,220 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             } else {
                 self.local_read_pos = target;
             }
+        }
+
+        inline fn written_counts_from(total_bytes: IDX, total_elems: IDX) ErrInfoBytesElems {
+            return .{
+                .bytes_written = total_bytes,
+                .elements_written = total_elems,
+            };
+        }
+
+        inline fn write_out_of_space_info(self: *const Self, requested_pos: IDX, required_bytes: IDX, available_bytes: IDX) ErrInfoExtraWriteOutOfSpace {
+            return .{
+                .current_abs_write_pos = self.absolute_base_pos + self.local_write_pos,
+                .current_write_pos = self.local_write_pos,
+                .requested_write_pos = requested_pos,
+                .required_bytes_after_requested_write_pos = required_bytes,
+                .available_bytes_after_requested_write_pos = available_bytes,
+            };
+        }
+
+        inline fn grow_write_range(self: *Self, required_end: IDX) void {
+            if (comptime CAN_GROW) {
+                const cap_now = num_cast(self.list.get_cap(), IDX);
+                if (required_end > cap_now) {
+                    const target: IDX = required_end +| num_cast(GROWTH, IDX);
+                    self.list.grow_capacity_if_needed(target, .GROW_EXACT_NEEDED, self.passed_alloc);
+                }
+            }
+        }
+
+        inline fn ensure_write_len(self: *Self, end_pos: IDX) void {
+            if (end_pos > num_cast(self.list.get_len(), IDX)) {
+                self.list.set_len(num_cast(end_pos, LIDX));
+            }
+        }
+
+        inline fn write_to_dest_at(self: *Self, write_pos: IDX, src: [*]const u8, count: IDX) void {
+            if (count == 0) return;
+            const start = num_cast(write_pos, LIDX);
+            const end = num_cast(write_pos + count, LIDX);
+            const slices = self.list.zig_split_slices_in_order(start, end);
+            const src_len: usize = @intCast(count);
+            if (comptime SECOND_SLICE) {
+                Utils.Mem.memcopy_special(._1_SOURCE, src, src_len, {}, {}, ._2_DESTS, slices[0].ptr, slices[0].len, slices[1].ptr, slices[1].len, .SAME_ORDER);
+            } else {
+                Utils.Mem.memcopy_special(._1_SOURCE, src, src_len, {}, {}, ._1_DEST, slices[0].ptr, slices[0].len, {}, {}, .SAME_ORDER);
+            }
+        }
+
+        fn write_from_type(self: *Self, comptime T: type, src: *const T, write_pos: IDX, comptime ORDER: Order) void {
+            const total_bytes: IDX = @intCast(@sizeOf(T));
+            if (comptime ORDER == .SAME_ORDER) {
+                self.write_to_dest_at(write_pos, @ptrCast(src), total_bytes);
+                return;
+            }
+            const AS_UINT: TypedAsUintInfo = comptime typed_as_uint_info(T);
+            const INT = @Int(.unsigned, AS_UINT.UINT_SIZE_BITS);
+            const VEC = @Vector(AS_UINT.UINT_ELEM_COUNT, INT);
+            var tmp: T = undefined;
+            const src_vec: *align(1) const VEC = @ptrCast(src);
+            const dst_vec: *align(1) VEC = @ptrCast(&tmp);
+            dst_vec.* = @byteSwap(src_vec.*);
+            self.write_to_dest_at(write_pos, @ptrCast(&tmp), total_bytes);
+        }
+
+        inline fn varint_encoded_len_raw(comptime INT: type, raw_in: INT) IDX {
+            var raw = raw_in;
+            var len: IDX = 1;
+            while (true) {
+                raw >>= 7;
+                if (raw == 0) break;
+                len += 1;
+            }
+            return len;
+        }
+
+        fn varint_elem_byte_len(self: *const Self, comptime T: type, comptime MODE: ReadTypedMode, src: *const T) IDX {
+            _ = self;
+            const AS_UINT: TypedAsUintInfo = comptime typed_as_uint_info(T);
+            const INT = @Int(.unsigned, AS_UINT.UINT_SIZE_BITS);
+            const src_ints: [*]align(1) const INT = @ptrCast(src);
+            var total: IDX = 0;
+            var prim_idx: usize = 0;
+            while (prim_idx < AS_UINT.UINT_ELEM_COUNT) : (prim_idx += 1) {
+                var raw: INT = src_ints[prim_idx];
+                if (comptime MODE == .VARINT_ZIGZAG) {
+                    raw = Math.zig_zag_encode(raw);
+                }
+                total += varint_encoded_len_raw(INT, raw);
+            }
+            return total;
+        }
+
+        fn write_varint_elem_at(self: *Self, comptime T: type, comptime MODE: ReadTypedMode, src: *const T, write_pos: IDX) IDX {
+            const AS_UINT: TypedAsUintInfo = comptime typed_as_uint_info(T);
+            const INT = @Int(.unsigned, AS_UINT.UINT_SIZE_BITS);
+            const MAX_PRIM_BYTES: usize = @intCast((AS_UINT.UINT_SIZE_BITS + 6) / 7);
+            const src_ints: [*]align(1) const INT = @ptrCast(src);
+            var tmp: [MAX_PRIM_BYTES]u8 = undefined;
+            var cur = write_pos;
+            var prim_idx: usize = 0;
+            while (prim_idx < AS_UINT.UINT_ELEM_COUNT) : (prim_idx += 1) {
+                var raw: INT = src_ints[prim_idx];
+                if (comptime MODE == .VARINT_ZIGZAG) {
+                    raw = Math.zig_zag_encode(raw);
+                }
+                var num_bytes: usize = 1;
+                var probe = raw;
+                while (true) {
+                    probe >>= 7;
+                    if (probe == 0) break;
+                    num_bytes += 1;
+                }
+                var byte_idx: usize = 0;
+                while (byte_idx < num_bytes) : (byte_idx += 1) {
+                    const chunks_left = num_bytes - 1 - byte_idx;
+                    const shift: std.math.Log2Int(INT) = @intCast(chunks_left * 7);
+                    const chunk: u8 = @intCast((raw >> shift) & 0x7f);
+                    tmp[byte_idx] = chunk | (if (chunks_left > 0) VARINT_CONTINUE else 0);
+                }
+                self.write_to_dest_at(cur, @ptrCast(&tmp), @intCast(num_bytes));
+                cur += @intCast(num_bytes);
+            }
+            return cur - write_pos;
+        }
+
+        const VarintScanResult = struct {
+            span: IDX,
+            complete: bool,
+        };
+
+        fn scan_existing_varint_elem_span(self: *const Self, comptime T: type, start_pos: IDX, limit_pos: IDX) VarintScanResult {
+            const AS_UINT: TypedAsUintInfo = comptime typed_as_uint_info(T);
+            const MAX_PRIM_BYTES: usize = @intCast((AS_UINT.UINT_SIZE_BITS + 6) / 7);
+            const len_now: IDX = num_cast(self.list.get_len(), IDX);
+            var pos = start_pos;
+            var prim_idx: usize = 0;
+            while (prim_idx < AS_UINT.UINT_ELEM_COUNT) : (prim_idx += 1) {
+                var bytes_for_elem: usize = 0;
+                while (true) {
+                    if (pos >= limit_pos) return .{ .span = pos - start_pos, .complete = false };
+                    var byte: u8 = 0;
+                    if (pos < len_now) byte = self.list.get(num_cast(pos, LIDX));
+                    pos += 1;
+                    if ((byte & VARINT_CONTINUE) != VARINT_CONTINUE) break;
+                    bytes_for_elem += 1;
+                    if (bytes_for_elem >= MAX_PRIM_BYTES) break;
+                }
+            }
+            return .{ .span = pos - start_pos, .complete = true };
+        }
+
+        inline fn build_write_op_result(
+            self: *const Self,
+            comptime USAGE: WriteOpUsage,
+            comptime ELEM: OpElem,
+            comptime ENC: OpEncoding,
+            start_pos: IDX,
+            bytes: IDX,
+            elems: IDX,
+            offset_from_original_pos_to_start_pos: SIDX,
+        ) WriteOpResult(USAGE, ELEM, ENC) {
+            const view_start: IDX = if (bytes == 0) 0 else start_pos;
+            return switch (comptime USAGE) {
+                .COPY, .IGNORE => .{ .bytes = bytes, .elems = elems, .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos },
+                .VIEW => switch (comptime ELEM) {
+                    .BYTES => .{
+                        .bytes = bytes,
+                        .elems = elems,
+                        .view = self.get_byte_view_at(view_start, bytes),
+                        .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
+                    },
+                    .TYPES => |T| switch (comptime ENC) {
+                        .VARINT_ENCODING, .VARINT_ZIGZAG_ENCODING => .{
+                            .bytes = bytes,
+                            .elems = elems,
+                            .view = self.get_byte_view_at(view_start, bytes),
+                            .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
+                        },
+                        .NO_ENCODING, .LITTLE_ENDIAN_BYTE_ORDER, .BIG_ENDIAN_BYTE_ORDER => if (comptime @sizeOf(T) == 1) .{
+                            .bytes = bytes,
+                            .elems = elems,
+                            .view = self.get_elem_view_split_at(T, view_start, bytes, @intCast(elems)),
+                            .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
+                        } else .{
+                            .bytes = bytes,
+                            .elems = elems,
+                            .view = self.get_elem_view_contig_at(T, view_start, bytes, @intCast(elems)),
+                            .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
+                        },
+                    },
+                },
+                .MAKE_SUB_WRITER_FOR => .{
+                    .bytes = bytes,
+                    .elems = elems,
+                    .sub_reader = SubWriter{
+                        .list = self.list.slice(num_cast(start_pos, LIDX), num_cast(start_pos, LIDX) + num_cast(bytes, LIDX)),
+                        .absolute_base_pos = self.absolute_base_pos + start_pos,
+                    },
+                    .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
+                },
+                .MAKE_SUB_READER_WRITER_FOR => .{
+                    .bytes = bytes,
+                    .elems = elems,
+                    .sub_reader_writer = SubReaderWriter{
+                        .list = self.list.slice(num_cast(start_pos, LIDX), num_cast(start_pos, LIDX) + num_cast(bytes, LIDX)),
+                        .absolute_base_pos = self.absolute_base_pos + start_pos,
+                    },
+                    .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
+                },
+            };
+        }
+
+        inline fn apply_write_op_advance(self: *Self, start_pos: IDX, bytes: IDX) void {
+            self.local_write_pos = start_pos + bytes;
         }
 
         fn read_op_impl(
@@ -2378,7 +2681,457 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             comptime GROW: WriteOpGrow(CAN_GROW),
             src: WriteOpSrc(USAGE, ELEM.Type()),
         ) anyerror!WriteOpResult(USAGE, ELEM, ENC) {
-            //TODO implement
+            const RESULT = WriteOpResult(USAGE, ELEM, ENC);
+            const T = ELEM.Type();
+            const T_SIZE: IDX = @intCast(@sizeOf(T));
+            const AS_UINT: TypedAsUintInfo = comptime typed_as_uint_info(T);
+            const RAW_VARINT = ENC == .VARINT_ENCODING or ENC == .VARINT_ZIGZAG_ENCODING;
+            const IS_VARINT = RAW_VARINT and ELEM != .BYTES;
+            const IS_STATIC_LEN = !IS_VARINT;
+            const VARINT_MODE: ReadTypedMode = if (ENC == .VARINT_ZIGZAG_ENCODING) .VARINT_ZIGZAG else .VARINT;
+            const ORDER: Order = if (comptime ELEM == .BYTES or IS_VARINT) .SAME_ORDER else switch (comptime ENC) {
+                .LITTLE_ENDIAN_BYTE_ORDER => EndianAlias.little.order_to_native(),
+                .BIG_ENDIAN_BYTE_ORDER => EndianAlias.big.order_to_native(),
+                .NO_ENCODING => .SAME_ORDER,
+                .VARINT_ENCODING, .VARINT_ZIGZAG_ENCODING => .SAME_ORDER,
+            };
+            const GROW_ALLOWED = CAN_GROW and GROW == .GROW_BUFFER_IF_NEEDED;
+            const LOC_BASE: OpLocation = comptime LOC.unclamped();
+            const IS_CLAMPED: bool = comptime LOC.is_clamped();
+            const LOC_USES_READ_POS = switch (comptime LOC_BASE) {
+                .AT_READ_POS, .AT_OFFSET_FROM_READ_POS, .AT_POS_OFFSET_FROM_READ_POS, .AT_NEG_OFFSET_FROM_READ_POS => true,
+                else => false,
+            };
+
+            assert_write(@src());
+            if (comptime QUANT == .UNTIL_READ_POSITION) assert_read(@src());
+            if (comptime LOC_USES_READ_POS) assert_read(@src());
+            if (comptime USAGE == .MAKE_SUB_READER_WRITER_FOR) assert_read(@src());
+            if (comptime USAGE == .MAKE_SUB_WRITER_FOR or USAGE == .MAKE_SUB_READER_WRITER_FOR) assert_no_read_remove(@src());
+            if (comptime IS_VARINT) {
+                ct_assert_with_reason(AS_UINT.CAN_TREAT_AS_UINT, @src(), "cannot write a VarInt encoding from type `{s}` because it can't be converted to an unsigned integer, or array of unsigned integers", .{@typeName(T)});
+            }
+            self.err_info = null;
+            if (comptime IS_STATIC_LEN and ORDER == .REVERSE and !AS_UINT.CAN_TREAT_AS_UINT) {
+                return self.make_error(OP, Error.BYTE_WRITER_REVERSE_ENDIAN_UNSUPPORTED_TYPE, .reverse_endian_unsupported_type(), .{}, RESULT);
+            }
+
+            var src_ptr: if (USAGE == .COPY) [*]const T else void = if (comptime USAGE == .COPY) src.src else {};
+
+            const original_write_pos: IDX = self.local_write_pos;
+            const abs_base: IDX = self.absolute_base_pos;
+            const requested_start_pos: i128 = switch (comptime LOC_BASE) {
+                .AT_ABSOLUTE_INDEX => blk: {
+                    const abs_pos: IDX = @intCast(offset_or_void);
+                    if (abs_base > abs_pos) {
+                        if (comptime !IS_CLAMPED) {
+                            return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, .seek_write_before_data_start(.seek_from_absolute(self, abs_pos, 0)), .{}, RESULT);
+                        }
+                    }
+                    break :blk @as(i128, @intCast(abs_pos)) - @as(i128, @intCast(abs_base));
+                },
+                .AT_READ_POS => @as(i128, @intCast(self.local_read_pos)),
+                .AT_OFFSET_FROM_READ_POS => blk: {
+                    const off: isize = offset_or_void;
+                    if (off < 0) {
+                        const abs_off: IDX = @intCast(@abs(off));
+                        if (abs_off > self.local_read_pos) {
+                            if (comptime !IS_CLAMPED) {
+                                return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, .seek_write_before_data_start(.seek_from_read(self, num_cast(off, SIDX))), .{}, RESULT);
+                            }
+                        }
+                    }
+                    break :blk @as(i128, @intCast(self.local_read_pos)) + @as(i128, @intCast(off));
+                },
+                .AT_POS_OFFSET_FROM_READ_POS => @as(i128, @intCast(self.local_read_pos)) + @as(i128, @intCast(offset_or_void)),
+                .AT_NEG_OFFSET_FROM_READ_POS => blk: {
+                    const abs_off: IDX = @intCast(offset_or_void);
+                    if (abs_off > self.local_read_pos) {
+                        if (comptime !IS_CLAMPED) {
+                            return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, .seek_write_before_data_start(.seek_from_read(self, -num_cast(abs_off, SIDX))), .{}, RESULT);
+                        }
+                    }
+                    break :blk @as(i128, @intCast(self.local_read_pos)) - @as(i128, @intCast(abs_off));
+                },
+                .AT_DATA_START => 0,
+                .AT_OFFSET_FROM_DATA_START => @as(i128, @intCast(offset_or_void)),
+                .AT_WRITE_POS => @as(i128, @intCast(self.local_write_pos)),
+                .AT_OFFSET_FROM_WRITE_POS => blk: {
+                    const off: isize = offset_or_void;
+                    if (off < 0) {
+                        const abs_off: IDX = @intCast(@abs(off));
+                        if (abs_off > self.local_write_pos) {
+                            if (comptime !IS_CLAMPED) {
+                                return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, .seek_write_before_data_start(.seek_from_write(self, num_cast(off, SIDX))), .{}, RESULT);
+                            }
+                        }
+                    }
+                    break :blk @as(i128, @intCast(self.local_write_pos)) + @as(i128, @intCast(off));
+                },
+                .AT_POS_OFFSET_FROM_WRITE_POS => @as(i128, @intCast(self.local_write_pos)) + @as(i128, @intCast(offset_or_void)),
+                .AT_NEG_OFFSET_FROM_WRITE_POS => blk: {
+                    const abs_off: IDX = @intCast(offset_or_void);
+                    if (abs_off > self.local_write_pos) {
+                        if (comptime !IS_CLAMPED) {
+                            return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, .seek_write_before_data_start(.seek_from_write(self, -num_cast(abs_off, SIDX))), .{}, RESULT);
+                        }
+                    }
+                    break :blk @as(i128, @intCast(self.local_write_pos)) - @as(i128, @intCast(abs_off));
+                },
+                .AT_DATA_END => @as(i128, @intCast(self.list.get_len())),
+                .AT_OFFSET_FROM_DATA_END => blk: {
+                    const list_len_now: IDX = @intCast(self.list.get_len());
+                    const off: isize = offset_or_void;
+                    if (off < 0) {
+                        const abs_off: IDX = @intCast(@abs(off));
+                        if (abs_off > list_len_now) {
+                            if (comptime !IS_CLAMPED) {
+                                return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, .seek_write_before_data_start(.seek_from_end(self, num_cast(off, SIDX))), .{}, RESULT);
+                            }
+                        }
+                    }
+                    break :blk @as(i128, @intCast(list_len_now)) + @as(i128, @intCast(off));
+                },
+                .AT_POS_OFFSET_FROM_DATA_END => blk: {
+                    const list_len_now: IDX = @intCast(self.list.get_len());
+                    break :blk @as(i128, @intCast(list_len_now)) + @as(i128, @intCast(offset_or_void));
+                },
+                .AT_NEG_OFFSET_FROM_DATA_END => blk: {
+                    const list_len_now: IDX = @intCast(self.list.get_len());
+                    const abs_off: IDX = @intCast(offset_or_void);
+                    if (abs_off > list_len_now) {
+                        if (comptime !IS_CLAMPED) {
+                            return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, .seek_write_before_data_start(.seek_from_end(self, -num_cast(abs_off, SIDX))), .{}, RESULT);
+                        }
+                    }
+                    break :blk @as(i128, @intCast(list_len_now)) - @as(i128, @intCast(abs_off));
+                },
+                else => comptime unreachable,
+            };
+
+            var start_pos_i: i128 = requested_start_pos;
+            if (comptime IS_CLAMPED) {
+                if (start_pos_i < 0) start_pos_i = 0;
+            }
+
+            var force_read_to_requested = false;
+            if (comptime FORCE_READ_BEFORE_WRITE) {
+                const read_pos_i: i128 = @intCast(self.local_read_pos);
+                if (start_pos_i < read_pos_i) {
+                    if (comptime IS_CLAMPED) {
+                        force_read_to_requested = true;
+                    } else {
+                        const bad_start_pos: IDX = if (start_pos_i < 0) 0 else @intCast(start_pos_i);
+                        const seek_base_i: i128 = switch (comptime LOC_BASE) {
+                            .AT_ABSOLUTE_INDEX, .AT_DATA_START, .AT_OFFSET_FROM_DATA_START => 0,
+                            .AT_READ_POS, .AT_OFFSET_FROM_READ_POS, .AT_POS_OFFSET_FROM_READ_POS, .AT_NEG_OFFSET_FROM_READ_POS => @intCast(self.local_read_pos),
+                            .AT_WRITE_POS, .AT_OFFSET_FROM_WRITE_POS, .AT_POS_OFFSET_FROM_WRITE_POS, .AT_NEG_OFFSET_FROM_WRITE_POS => @intCast(self.local_write_pos),
+                            .AT_DATA_END, .AT_OFFSET_FROM_DATA_END, .AT_POS_OFFSET_FROM_DATA_END, .AT_NEG_OFFSET_FROM_DATA_END => @intCast(self.list.get_len()),
+                            else => 0,
+                        };
+                        const seek_origin: SeekOrigin = switch (comptime LOC_BASE) {
+                            .AT_ABSOLUTE_INDEX, .AT_DATA_START, .AT_OFFSET_FROM_DATA_START => .FROM_START_OF_DATA,
+                            .AT_READ_POS, .AT_OFFSET_FROM_READ_POS, .AT_POS_OFFSET_FROM_READ_POS, .AT_NEG_OFFSET_FROM_READ_POS => .FROM_READ_POS,
+                            .AT_WRITE_POS, .AT_OFFSET_FROM_WRITE_POS, .AT_POS_OFFSET_FROM_WRITE_POS, .AT_NEG_OFFSET_FROM_WRITE_POS => .FROM_WRITE_POS,
+                            .AT_DATA_END, .AT_OFFSET_FROM_DATA_END, .AT_POS_OFFSET_FROM_DATA_END, .AT_NEG_OFFSET_FROM_DATA_END => .FROM_END_OF_DATA,
+                            else => .FROM_START_OF_DATA,
+                        };
+                        const seek_delta: SIDX = @intCast(@as(i128, @intCast(bad_start_pos)) - seek_base_i);
+                        return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEFORE_READ_POS, .seek_write_before_read(self.seek_info_rw(seek_origin, seek_delta)), .{}, RESULT);
+                    }
+                }
+            }
+
+            const max_idx_i: i128 = @intCast(math.maxInt(IDX));
+            const initial_cap: IDX = num_cast(self.list.get_cap(), IDX);
+            if (start_pos_i > @as(i128, @intCast(initial_cap))) {
+                if (comptime GROW_ALLOWED) {
+                    // The range will be grown once the operation's required end is known.
+                } else if (comptime IS_CLAMPED) {
+                    start_pos_i = @intCast(initial_cap);
+                } else {
+                    const bad_start_pos: IDX = if (start_pos_i > max_idx_i) math.maxInt(IDX) else @intCast(start_pos_i);
+                    return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEYOND_DATA_END, .seek_write_beyond_data_end(.seek_from_absolute(self, self.absolute_base_pos + bad_start_pos, 0)), .{}, RESULT);
+                }
+            }
+            if (start_pos_i > max_idx_i) {
+                if (comptime IS_CLAMPED) {
+                    start_pos_i = max_idx_i;
+                } else {
+                    return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEYOND_DATA_END, .seek_write_beyond_data_end(.seek_from_absolute(self, self.absolute_base_pos + math.maxInt(IDX), 0)), .{}, RESULT);
+                }
+            }
+            const start_pos: IDX = @intCast(start_pos_i);
+            const force_read_to: ?IDX = if (comptime FORCE_READ_BEFORE_WRITE) (if (force_read_to_requested) start_pos else null) else null;
+            const offset_from_original_pos_to_start_pos: SIDX = num_cast(start_pos, SIDX) - num_cast(original_write_pos, SIDX);
+
+            var limit_pos: IDX = undefined;
+            if (comptime QUANT == .UNTIL_ABSOLUTE_POSITION) {
+                const abs_limit: IDX = @intCast(count_or_void);
+                if (abs_limit < abs_base) {
+                    return self.make_error(OP, Error.BYTE_WRITER_LIMIT_BEFORE_START, .no_extra_info(), .{}, RESULT);
+                }
+                limit_pos = abs_limit - abs_base;
+                if (limit_pos < start_pos) {
+                    return self.make_error(OP, Error.BYTE_WRITER_LIMIT_BEFORE_START, .no_extra_info(), .{}, RESULT);
+                }
+            }
+            if (comptime QUANT == .UNTIL_READ_POSITION) {
+                limit_pos = self.local_read_pos;
+                if (start_pos > limit_pos) {
+                    return self.make_error(OP, Error.BYTE_WRITER_LIMIT_BEFORE_START, .no_extra_info(), .{}, RESULT);
+                }
+            }
+            if (comptime QUANT == .UNTIL_END_OF_FREE_SPACE) {
+                limit_pos = num_cast(self.list.get_cap(), IDX);
+                if (start_pos > limit_pos) {
+                    return self.make_error(OP, Error.BYTE_WRITER_LIMIT_BEFORE_START, .no_extra_info(), .{}, RESULT);
+                }
+            }
+
+            const is_zero_length = switch (comptime QUANT) {
+                .EXACTLY, .UP_TO => count_or_void == 0,
+                .UNTIL_END_OF_FREE_SPACE, .UNTIL_READ_POSITION, .UNTIL_ABSOLUTE_POSITION => limit_pos == start_pos,
+            };
+
+            if (is_zero_length) {
+                if (comptime USAGE == .MAKE_SUB_WRITER_FOR or USAGE == .MAKE_SUB_READER_WRITER_FOR) {
+                    if (start_pos > num_cast(self.list.get_len(), IDX)) {
+                        if (comptime GROW_ALLOWED) self.grow_write_range(start_pos);
+                        if (start_pos <= num_cast(self.list.get_cap(), IDX)) self.ensure_write_len(start_pos);
+                    }
+                }
+                const result = self.build_write_op_result(USAGE, ELEM, ENC, start_pos, 0, 0, offset_from_original_pos_to_start_pos);
+                if (comptime ADVANCE == .ADVANCE_WRITE_POS) self.apply_write_op_advance(start_pos, 0);
+                if (comptime FORCE_READ_BEFORE_WRITE) {
+                    if (force_read_to) |target| {
+                        if (self.local_read_pos > target) self.local_read_pos = target;
+                    }
+                }
+                return result;
+            }
+
+            var total_bytes: IDX = 0;
+            var total_elems: IDX = 0;
+
+            if (comptime IS_STATIC_LEN and (QUANT == .EXACTLY or QUANT == .UNTIL_ABSOLUTE_POSITION or QUANT == .UNTIL_READ_POSITION or QUANT == .UNTIL_END_OF_FREE_SPACE)) {
+                var end_pos: IDX = start_pos;
+                const cap_now: IDX = num_cast(self.list.get_cap(), IDX);
+                if (comptime QUANT == .EXACTLY) {
+                    const n_elems: IDX = @intCast(count_or_void);
+                    const n_bytes = n_elems * T_SIZE;
+                    end_pos = start_pos + n_bytes;
+                    total_elems = n_elems;
+                    total_bytes = n_bytes;
+                    if (end_pos > cap_now) {
+                        if (comptime GROW_ALLOWED) {
+                            self.grow_write_range(end_pos);
+                        } else {
+                            const available: IDX = if (cap_now > start_pos) cap_now - start_pos else 0;
+                            return self.make_error(OP, Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, .out_of_space_to_write(self.write_out_of_space_info(start_pos, n_bytes, available)), .{}, RESULT);
+                        }
+                    }
+                } else {
+                    var max_end = limit_pos;
+                    if (max_end > cap_now) {
+                        if (comptime (GROW_ALLOWED and QUANT != .UNTIL_END_OF_FREE_SPACE)) {
+                            // grown below to fit the rounded down end position
+                        } else {
+                            max_end = cap_now;
+                        }
+                    }
+                    const available_bytes: IDX = if (max_end > start_pos) max_end - start_pos else 0;
+                    const n_elems: IDX = @divFloor(available_bytes, T_SIZE);
+                    total_elems = n_elems;
+                    total_bytes = n_elems * T_SIZE;
+                    end_pos = start_pos + total_bytes;
+                    if (end_pos > cap_now) {
+                        if (comptime GROW_ALLOWED) {
+                            self.grow_write_range(end_pos);
+                        }
+                    }
+                }
+                if (total_bytes > 0) {
+                    self.ensure_write_len(end_pos);
+                    if (comptime USAGE == .COPY) {
+                        if (comptime ELEM == .BYTES or ORDER == .SAME_ORDER) {
+                            self.write_to_dest_at(start_pos, @ptrCast(src_ptr), total_bytes);
+                        } else {
+                            var i: IDX = 0;
+                            while (i < total_elems) : (i += 1) {
+                                self.write_from_type(T, &src_ptr[@intCast(i)], start_pos + i * T_SIZE, ORDER);
+                            }
+                        }
+                    }
+                }
+            } else if (comptime IS_STATIC_LEN) {
+                const max_elems: IDX = @intCast(count_or_void);
+                const cap_now: IDX = num_cast(self.list.get_cap(), IDX);
+                var n_elems = max_elems;
+                if (comptime !GROW_ALLOWED) {
+                    const available_bytes: IDX = if (cap_now > start_pos) cap_now - start_pos else 0;
+                    const fit_elems: IDX = @divFloor(available_bytes, T_SIZE);
+                    if (n_elems > fit_elems) n_elems = fit_elems;
+                }
+                total_elems = n_elems;
+                total_bytes = n_elems * T_SIZE;
+                const end_pos = start_pos + total_bytes;
+                if (end_pos > cap_now) {
+                    if (comptime GROW_ALLOWED) {
+                        self.grow_write_range(end_pos);
+                    }
+                }
+                if (total_bytes > 0) {
+                    self.ensure_write_len(end_pos);
+                    if (comptime USAGE == .COPY) {
+                        if (comptime ELEM == .BYTES or ORDER == .SAME_ORDER) {
+                            self.write_to_dest_at(start_pos, @ptrCast(src_ptr), total_bytes);
+                        } else {
+                            var i: IDX = 0;
+                            while (i < total_elems) : (i += 1) {
+                                self.write_from_type(T, &src_ptr[@intCast(i)], start_pos + i * T_SIZE, ORDER);
+                            }
+                        }
+                    }
+                }
+            } else {
+                const has_max_elems = QUANT == .EXACTLY or QUANT == .UP_TO;
+                const max_elems: IDX = if (comptime has_max_elems) @intCast(count_or_void) else 0;
+                const has_byte_limit = QUANT == .UNTIL_ABSOLUTE_POSITION or QUANT == .UNTIL_READ_POSITION or QUANT == .UNTIL_END_OF_FREE_SPACE;
+                const StopReason = enum { NONE, OUT_OF_SPACE, AT_LIMIT };
+                var stop_reason: StopReason = .NONE;
+
+                if (comptime USAGE == .COPY) {
+                    if (comptime (QUANT == .EXACTLY and !GROW_ALLOWED)) {
+                        const min_per_elem: IDX = @intCast(@max(AS_UINT.UINT_ELEM_COUNT, 1));
+                        const low_bytes = max_elems * min_per_elem;
+                        const low_end = start_pos + low_bytes;
+                        const cap_now: IDX = num_cast(self.list.get_cap(), IDX);
+                        if (low_end > cap_now) {
+                            const available: IDX = if (cap_now > start_pos) cap_now - start_pos else 0;
+                            return self.make_error(OP, Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, .out_of_space_to_write(self.write_out_of_space_info(start_pos, low_bytes, available)), .{}, RESULT);
+                        }
+                    }
+                    var cur_pos = start_pos;
+                    while (true) {
+                        if (comptime has_max_elems) {
+                            if (total_elems >= max_elems) break;
+                        }
+                        if (comptime has_byte_limit) {
+                            if (cur_pos >= limit_pos) {
+                                stop_reason = .AT_LIMIT;
+                                break;
+                            }
+                        }
+                        const elem_src: *const T = &src_ptr[@intCast(total_elems)];
+                        const span = self.varint_elem_byte_len(T, VARINT_MODE, elem_src);
+                        const next_end = cur_pos + span;
+                        if (comptime has_byte_limit) {
+                            if (next_end > limit_pos) {
+                                stop_reason = .AT_LIMIT;
+                                break;
+                            }
+                        }
+                        if (comptime (GROW_ALLOWED and QUANT != .UNTIL_END_OF_FREE_SPACE)) {
+                            const cap_now: IDX = num_cast(self.list.get_cap(), IDX);
+                            if (next_end > cap_now) self.grow_write_range(next_end);
+                        } else {
+                            const cap_now: IDX = num_cast(self.list.get_cap(), IDX);
+                            if (next_end > cap_now) {
+                                stop_reason = .OUT_OF_SPACE;
+                                break;
+                            }
+                        }
+                        self.ensure_write_len(next_end);
+                        _ = self.write_varint_elem_at(T, VARINT_MODE, elem_src, cur_pos);
+                        cur_pos = next_end;
+                        total_bytes += span;
+                        total_elems += 1;
+                    }
+                    if (comptime QUANT == .EXACTLY) {
+                        if (total_elems < max_elems) {
+                            const cap_now: IDX = num_cast(self.list.get_cap(), IDX);
+                            const available: IDX = if (cap_now > start_pos) cap_now - start_pos else 0;
+                            return self.make_error(OP, Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, .out_of_space_to_write(self.write_out_of_space_info(start_pos, total_bytes + 1, available)), written_counts_from(total_bytes, total_elems), RESULT);
+                        }
+                    }
+                } else {
+                    const cap_now: IDX = num_cast(self.list.get_cap(), IDX);
+                    const scan_limit: IDX = if (comptime has_byte_limit)
+                        limit_pos
+                    else if (comptime GROW_ALLOWED)
+                        math.maxInt(IDX)
+                    else
+                        cap_now;
+                    var cur_pos = start_pos;
+                    while (true) {
+                        if (comptime has_max_elems) {
+                            if (total_elems >= max_elems) break;
+                        }
+                        if (comptime has_byte_limit) {
+                            if (cur_pos >= limit_pos) {
+                                stop_reason = .AT_LIMIT;
+                                break;
+                            }
+                        }
+                        const scanned = self.scan_existing_varint_elem_span(T, cur_pos, scan_limit);
+                        if (!scanned.complete) {
+                            stop_reason = .AT_LIMIT;
+                            break;
+                        }
+                        const next_end = cur_pos + scanned.span;
+                        if (comptime (!GROW_ALLOWED or QUANT == .UNTIL_END_OF_FREE_SPACE)) {
+                            if (next_end > cap_now) {
+                                stop_reason = .OUT_OF_SPACE;
+                                break;
+                            }
+                        }
+                        cur_pos = next_end;
+                        total_bytes += scanned.span;
+                        total_elems += 1;
+                    }
+                    if (comptime QUANT == .EXACTLY) {
+                        if (total_elems < max_elems) {
+                            const available: IDX = if (cap_now > start_pos) cap_now - start_pos else 0;
+                            return self.make_error(OP, Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, .out_of_space_to_write(self.write_out_of_space_info(start_pos, total_bytes + 1, available)), written_counts_from(total_bytes, total_elems), RESULT);
+                        }
+                    }
+                    if (total_bytes > 0) {
+                        const end_pos = start_pos + total_bytes;
+                        if (comptime (GROW_ALLOWED and QUANT != .UNTIL_END_OF_FREE_SPACE)) {
+                            if (end_pos > cap_now) self.grow_write_range(end_pos);
+                        }
+                        if (end_pos <= num_cast(self.list.get_cap(), IDX)) {
+                            self.ensure_write_len(end_pos);
+                        }
+                    }
+                }
+            }
+
+            const result = self.build_write_op_result(USAGE, ELEM, ENC, start_pos, total_bytes, total_elems, offset_from_original_pos_to_start_pos);
+            if (comptime ADVANCE == .ADVANCE_WRITE_POS) self.apply_write_op_advance(start_pos, total_bytes);
+            if (comptime FORCE_READ_BEFORE_WRITE) {
+                if (force_read_to) |target| {
+                    if (self.local_read_pos > target) self.local_read_pos = target;
+                }
+            }
+            return result;
+        }
+
+        pub fn write_op(
+            self: *Self,
+            comptime USAGE: WriteOpUsage,
+            comptime ELEM: OpElem,
+            comptime QUANT: WriteOpQuantity,
+            count_or_void: WriteOpCountOrVoid(QUANT),
+            comptime LOC: OpLocation,
+            offset_or_void: OpOffset(LOC),
+            comptime ENC: OpEncoding,
+            comptime ADVANCE: WriteOpAdvance,
+            comptime GROW: WriteOpGrow(CAN_GROW),
+            src: WriteOpSrc(USAGE, ELEM.Type()),
+        ) anyerror!WriteOpResult(USAGE, ELEM, ENC) {
+            return self.write_op_impl(.WRITE_OP, USAGE, ELEM, QUANT, count_or_void, LOC, offset_or_void, ENC, ADVANCE, GROW, src);
         }
 
         fn read_to_type(self: *Self, comptime T: type, dest: *T, read_pos: IDX, comptime OP: Op, comptime ORDER: Order) anyerror!void {
