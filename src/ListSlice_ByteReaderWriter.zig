@@ -374,43 +374,149 @@ pub const ReadOpUsage = enum {
 
 pub const ReadOpLocation = enum {
     AT_ABSOLUTE_INDEX,
+    AT_ABSOLUTE_INDEX_CLAMPED,
     AT_READ_POS,
     AT_OFFSET_FROM_READ_POS,
+    AT_OFFSET_FROM_READ_POS_CLAMPED,
     AT_POS_OFFSET_FROM_READ_POS,
+    AT_POS_OFFSET_FROM_READ_POS_CLAMPED,
     AT_NEG_OFFSET_FROM_READ_POS,
+    AT_NEG_OFFSET_FROM_READ_POS_CLAMPED,
     AT_DATA_START,
+    AT_DATA_START_CLAMPED,
     AT_OFFSET_FROM_DATA_START,
+    AT_OFFSET_FROM_DATA_START_CLAMPED,
     AT_WRITE_POS,
     AT_OFFSET_FROM_WRITE_POS,
+    AT_OFFSET_FROM_WRITE_POS_CLAMPED,
     AT_POS_OFFSET_FROM_WRITE_POS,
+    AT_POS_OFFSET_FROM_WRITE_POS_CLAMPED,
     AT_NEG_OFFSET_FROM_WRITE_POS,
+    AT_NEG_OFFSET_FROM_WRITE_POS_CLAMPED,
     AT_DATA_END,
+    AT_DATA_END_CLAMPED,
     AT_OFFSET_FROM_DATA_END,
+    AT_OFFSET_FROM_DATA_END_CLAMPED,
     AT_POS_OFFSET_FROM_DATA_END,
+    AT_POS_OFFSET_FROM_DATA_END_CLAMPED,
     AT_NEG_OFFSET_FROM_DATA_END,
+    AT_NEG_OFFSET_FROM_DATA_END_CLAMPED,
+
+    pub inline fn is_clamped(comptime self: ReadOpLocation) bool {
+        return switch (comptime self) {
+            .AT_ABSOLUTE_INDEX_CLAMPED,
+            .AT_OFFSET_FROM_READ_POS_CLAMPED,
+            .AT_POS_OFFSET_FROM_READ_POS_CLAMPED,
+            .AT_NEG_OFFSET_FROM_READ_POS_CLAMPED,
+            .AT_DATA_START_CLAMPED,
+            .AT_OFFSET_FROM_DATA_START_CLAMPED,
+            .AT_OFFSET_FROM_WRITE_POS_CLAMPED,
+            .AT_POS_OFFSET_FROM_WRITE_POS_CLAMPED,
+            .AT_NEG_OFFSET_FROM_WRITE_POS_CLAMPED,
+            .AT_DATA_END_CLAMPED,
+            .AT_OFFSET_FROM_DATA_END_CLAMPED,
+            .AT_POS_OFFSET_FROM_DATA_END_CLAMPED,
+            .AT_NEG_OFFSET_FROM_DATA_END_CLAMPED,
+            => true,
+            else => false,
+        };
+    }
+
+    pub inline fn unclamped(comptime self: ReadOpLocation) ReadOpLocation {
+        return switch (comptime self) {
+            .AT_ABSOLUTE_INDEX_CLAMPED => .AT_ABSOLUTE_INDEX,
+            .AT_OFFSET_FROM_READ_POS_CLAMPED => .AT_OFFSET_FROM_READ_POS,
+            .AT_POS_OFFSET_FROM_READ_POS_CLAMPED => .AT_POS_OFFSET_FROM_READ_POS,
+            .AT_NEG_OFFSET_FROM_READ_POS_CLAMPED => .AT_NEG_OFFSET_FROM_READ_POS,
+            .AT_DATA_START_CLAMPED => .AT_DATA_START,
+            .AT_OFFSET_FROM_DATA_START_CLAMPED => .AT_OFFSET_FROM_DATA_START,
+            .AT_OFFSET_FROM_WRITE_POS_CLAMPED => .AT_OFFSET_FROM_WRITE_POS,
+            .AT_POS_OFFSET_FROM_WRITE_POS_CLAMPED => .AT_POS_OFFSET_FROM_WRITE_POS,
+            .AT_NEG_OFFSET_FROM_WRITE_POS_CLAMPED => .AT_NEG_OFFSET_FROM_WRITE_POS,
+            .AT_DATA_END_CLAMPED => .AT_DATA_END,
+            .AT_OFFSET_FROM_DATA_END_CLAMPED => .AT_OFFSET_FROM_DATA_END,
+            .AT_POS_OFFSET_FROM_DATA_END_CLAMPED => .AT_POS_OFFSET_FROM_DATA_END,
+            .AT_NEG_OFFSET_FROM_DATA_END_CLAMPED => .AT_NEG_OFFSET_FROM_DATA_END,
+            else => self,
+        };
+    }
+
+    pub inline fn clamped(comptime self: ReadOpLocation) ReadOpLocation {
+        return switch (comptime self) {
+            .AT_ABSOLUTE_INDEX => .AT_ABSOLUTE_INDEX_CLAMPED,
+            .AT_OFFSET_FROM_READ_POS => .AT_OFFSET_FROM_READ_POS_CLAMPED,
+            .AT_POS_OFFSET_FROM_READ_POS => .AT_POS_OFFSET_FROM_READ_POS_CLAMPED,
+            .AT_NEG_OFFSET_FROM_READ_POS => .AT_NEG_OFFSET_FROM_READ_POS_CLAMPED,
+            .AT_DATA_START => .AT_DATA_START_CLAMPED,
+            .AT_OFFSET_FROM_DATA_START => .AT_OFFSET_FROM_DATA_START_CLAMPED,
+            .AT_OFFSET_FROM_WRITE_POS => .AT_OFFSET_FROM_WRITE_POS_CLAMPED,
+            .AT_POS_OFFSET_FROM_WRITE_POS => .AT_POS_OFFSET_FROM_WRITE_POS_CLAMPED,
+            .AT_NEG_OFFSET_FROM_WRITE_POS => .AT_NEG_OFFSET_FROM_WRITE_POS_CLAMPED,
+            .AT_DATA_END => .AT_DATA_END_CLAMPED,
+            .AT_OFFSET_FROM_DATA_END => .AT_OFFSET_FROM_DATA_END_CLAMPED,
+            .AT_POS_OFFSET_FROM_DATA_END => .AT_POS_OFFSET_FROM_DATA_END_CLAMPED,
+            .AT_NEG_OFFSET_FROM_DATA_END => .AT_NEG_OFFSET_FROM_DATA_END_CLAMPED,
+            else => self,
+        };
+    }
 
     pub const at_absolute_position = ReadOpLocation.AT_ABSOLUTE_INDEX;
+    pub const at_absolute_position_clamped = ReadOpLocation.AT_ABSOLUTE_INDEX_CLAMPED;
     pub const at_read_pos = ReadOpLocation.AT_READ_POS;
     pub const at_offset_from_read_pos = ReadOpLocation.AT_OFFSET_FROM_READ_POS;
+    pub const at_offset_from_read_pos_clamped = ReadOpLocation.AT_OFFSET_FROM_READ_POS_CLAMPED;
     pub const at_positive_offset_from_read_pos = ReadOpLocation.AT_POS_OFFSET_FROM_READ_POS;
+    pub const at_positive_offset_from_read_pos_clamped = ReadOpLocation.AT_POS_OFFSET_FROM_READ_POS_CLAMPED;
     pub const at_negative_offset_from_read_pos = ReadOpLocation.AT_NEG_OFFSET_FROM_READ_POS;
+    pub const at_negative_offset_from_read_pos_clamped = ReadOpLocation.AT_NEG_OFFSET_FROM_READ_POS_CLAMPED;
     pub const at_data_start = ReadOpLocation.AT_DATA_START;
+    pub const at_data_start_clamped = ReadOpLocation.AT_DATA_START_CLAMPED;
     pub const at_offset_from_data_start = ReadOpLocation.AT_OFFSET_FROM_DATA_START;
+    pub const at_offset_from_data_start_clamped = ReadOpLocation.AT_OFFSET_FROM_DATA_START_CLAMPED;
     pub const at_write_pos = ReadOpLocation.AT_WRITE_POS;
     pub const at_offset_from_write_pos = ReadOpLocation.AT_OFFSET_FROM_WRITE_POS;
+    pub const at_offset_from_write_pos_clamped = ReadOpLocation.AT_OFFSET_FROM_WRITE_POS_CLAMPED;
     pub const at_positive_offset_from_write_pos = ReadOpLocation.AT_POS_OFFSET_FROM_WRITE_POS;
+    pub const at_positive_offset_from_write_pos_clamped = ReadOpLocation.AT_POS_OFFSET_FROM_WRITE_POS_CLAMPED;
     pub const at_negative_offset_from_write_pos = ReadOpLocation.AT_NEG_OFFSET_FROM_WRITE_POS;
+    pub const at_negative_offset_from_write_pos_clamped = ReadOpLocation.AT_NEG_OFFSET_FROM_WRITE_POS_CLAMPED;
     pub const at_data_end = ReadOpLocation.AT_DATA_END;
+    pub const at_data_end_clamped = ReadOpLocation.AT_DATA_END_CLAMPED;
     pub const at_offset_from_data_end = ReadOpLocation.AT_OFFSET_FROM_DATA_END;
+    pub const at_offset_from_data_end_clamped = ReadOpLocation.AT_OFFSET_FROM_DATA_END_CLAMPED;
     pub const at_positive_offset_from_data_end = ReadOpLocation.AT_POS_OFFSET_FROM_DATA_END;
+    pub const at_positive_offset_from_data_end_clamped = ReadOpLocation.AT_POS_OFFSET_FROM_DATA_END_CLAMPED;
     pub const at_negative_offset_from_data_end = ReadOpLocation.AT_NEG_OFFSET_FROM_DATA_END;
+    pub const at_negative_offset_from_data_end_clamped = ReadOpLocation.AT_NEG_OFFSET_FROM_DATA_END_CLAMPED;
 };
 
 pub fn ReadOpOffset(comptime LOC: ReadOpLocation) type {
     return switch (comptime LOC) {
-        .AT_DATA_END, .AT_DATA_START, .AT_READ_POS, .AT_WRITE_POS => void,
-        .AT_ABSOLUTE_INDEX, .AT_NEG_OFFSET_FROM_DATA_END, .AT_NEG_OFFSET_FROM_READ_POS, .AT_NEG_OFFSET_FROM_WRITE_POS, .AT_OFFSET_FROM_DATA_START, .AT_POS_OFFSET_FROM_DATA_END, .AT_POS_OFFSET_FROM_READ_POS, .AT_POS_OFFSET_FROM_WRITE_POS => usize,
-        .AT_OFFSET_FROM_DATA_END, .AT_OFFSET_FROM_READ_POS, .AT_OFFSET_FROM_WRITE_POS => isize,
+        .AT_DATA_END, .AT_DATA_END_CLAMPED, .AT_DATA_START, .AT_DATA_START_CLAMPED, .AT_READ_POS, .AT_WRITE_POS => void,
+        .AT_ABSOLUTE_INDEX,
+        .AT_ABSOLUTE_INDEX_CLAMPED,
+        .AT_NEG_OFFSET_FROM_DATA_END,
+        .AT_NEG_OFFSET_FROM_DATA_END_CLAMPED,
+        .AT_NEG_OFFSET_FROM_READ_POS,
+        .AT_NEG_OFFSET_FROM_READ_POS_CLAMPED,
+        .AT_NEG_OFFSET_FROM_WRITE_POS,
+        .AT_NEG_OFFSET_FROM_WRITE_POS_CLAMPED,
+        .AT_OFFSET_FROM_DATA_START,
+        .AT_OFFSET_FROM_DATA_START_CLAMPED,
+        .AT_POS_OFFSET_FROM_DATA_END,
+        .AT_POS_OFFSET_FROM_DATA_END_CLAMPED,
+        .AT_POS_OFFSET_FROM_READ_POS,
+        .AT_POS_OFFSET_FROM_READ_POS_CLAMPED,
+        .AT_POS_OFFSET_FROM_WRITE_POS,
+        .AT_POS_OFFSET_FROM_WRITE_POS_CLAMPED,
+        => usize,
+        .AT_OFFSET_FROM_DATA_END,
+        .AT_OFFSET_FROM_DATA_END_CLAMPED,
+        .AT_OFFSET_FROM_READ_POS,
+        .AT_OFFSET_FROM_READ_POS_CLAMPED,
+        .AT_OFFSET_FROM_WRITE_POS,
+        .AT_OFFSET_FROM_WRITE_POS_CLAMPED,
+        => isize,
     };
 }
 
@@ -1115,17 +1221,20 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         pub const BytesElements = struct {
             bytes: IDX,
             elems: IDX,
+            offset_from_original_pos_to_start_pos: SIDX,
         };
         pub const BytesElementsByteView = struct {
             bytes: IDX,
             elems: IDX,
             view: ByteView,
+            offset_from_original_pos_to_start_pos: SIDX,
         };
         pub fn BytesElementsElemViewContig(comptime T: type) type {
             return struct {
                 bytes: IDX,
                 elems: IDX,
                 view: ElemViewContig(T),
+                offset_from_original_pos_to_start_pos: SIDX,
             };
         }
         pub fn BytesElementsElemViewSplit(comptime T: type) type {
@@ -1133,18 +1242,21 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 bytes: IDX,
                 elems: IDX,
                 view: ElemViewSplit(T),
+                offset_from_original_pos_to_start_pos: SIDX,
             };
         }
         pub const BytesElementsSubReader = struct {
             bytes: IDX,
             elems: IDX,
             sub_reader: SubReader,
+            offset_from_original_pos_to_start_pos: SIDX,
         };
 
         pub const BytesElementsSubReaderWriter = struct {
             bytes: IDX,
             elems: IDX,
             sub_reader_writer: SubReaderWriter,
+            offset_from_original_pos_to_start_pos: SIDX,
         };
 
         pub const ByteView = if (List.IS_MUTABLE) (if (SECOND_SLICE) [2][]u8 else []u8) else (if (SECOND_SLICE) [2][]const u8 else []const u8);
@@ -1499,29 +1611,34 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             start_pos: IDX,
             bytes: IDX,
             elems: IDX,
+            offset_from_original_pos_to_start_pos: SIDX,
         ) ReadOpResult(USAGE, ELEM, ENC) {
             return switch (comptime USAGE) {
-                .COPY, .IGNORE => .{ .bytes = bytes, .elems = elems },
+                .COPY, .IGNORE => .{ .bytes = bytes, .elems = elems, .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos },
                 .VIEW => switch (comptime ELEM) {
                     .BYTES => .{
                         .bytes = bytes,
                         .elems = elems,
                         .view = self.get_byte_view_at(start_pos, bytes),
+                        .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
                     },
                     .TYPES => |T| switch (comptime ENC) {
                         .WITH_VARINT_ENCODING, .WITH_VARINT_ZIGZAG_ENCODING => .{
                             .bytes = bytes,
                             .elems = elems,
                             .view = self.get_byte_view_at(start_pos, bytes),
+                            .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
                         },
                         .WITH_NO_ENCODING, .WITH_LITTLE_ENDIAN_BYTE_ORDER, .WITH_BIG_ENDIAN_BYTE_ORDER => if (comptime @sizeOf(T) == 1) .{
                             .bytes = bytes,
                             .elems = elems,
                             .view = self.get_elem_view_split_at(T, start_pos, bytes, @intCast(elems)),
+                            .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
                         } else .{
                             .bytes = bytes,
                             .elems = elems,
                             .view = self.get_elem_view_contig_at(T, start_pos, bytes, @intCast(elems)),
+                            .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
                         },
                     },
                 },
@@ -1532,6 +1649,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         .list = self.list.slice_const(@intCast(start_pos), num_cast(start_pos, LIDX) + num_cast(bytes, LIDX)),
                         .absolute_base_pos = self.absolute_base_pos + start_pos,
                     },
+                    .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
                 },
                 .MAKE_SUB_READER_WRITER_FOR => .{
                     .bytes = bytes,
@@ -1540,6 +1658,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         .list = self.list.slice(@intCast(start_pos), num_cast(start_pos, LIDX) + num_cast(bytes, LIDX)),
                         .absolute_base_pos = self.absolute_base_pos + start_pos,
                     },
+                    .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
                 },
             };
         }
@@ -1587,10 +1706,16 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .WITH_VARINT_ENCODING, .WITH_VARINT_ZIGZAG_ENCODING => .SAME_ORDER,
             };
             const STREAM_IN = HAS_SOURCE_STREAM and STREAM == .STREAM_IN_EXTRA_DATA_IF_NEEDED;
+            const LOC_BASE: ReadOpLocation = comptime LOC.unclamped();
+            const IS_CLAMPED: bool = comptime LOC.is_clamped();
+            const IS_SEEK_OP = switch (comptime OP) {
+                .SEEK_READ_ABSOLUTE, .SEEK_READ, .SEEK_READ_FORWARD, .SEEK_READ_BACKWARD => true,
+                else => false,
+            };
 
             assert_read(@src());
             if (comptime QUANT == .UNTIL_WRITE_POSITION) assert_write(@src());
-            if (comptime LOC == .AT_WRITE_POS or LOC == .AT_OFFSET_FROM_WRITE_POS or LOC == .AT_POS_OFFSET_FROM_WRITE_POS or LOC == .AT_NEG_OFFSET_FROM_WRITE_POS) {
+            if (comptime LOC_BASE == .AT_WRITE_POS or LOC_BASE == .AT_OFFSET_FROM_WRITE_POS or LOC_BASE == .AT_POS_OFFSET_FROM_WRITE_POS or LOC_BASE == .AT_NEG_OFFSET_FROM_WRITE_POS) {
                 assert_write(@src());
             }
             if (comptime USAGE == .MAKE_SUB_READER_WRITER_FOR) assert_write(@src());
@@ -1606,105 +1731,161 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
 
             var dest_ptr: if (USAGE == .COPY) [*]T else void = if (comptime USAGE == .COPY) dest.dest else {};
 
+            const original_read_pos: IDX = self.local_read_pos;
             const abs_base: IDX = self.absolute_base_pos;
-            const start_pos: IDX = switch (comptime LOC) {
+            const requested_start_pos: i128 = switch (comptime LOC_BASE) {
                 .AT_ABSOLUTE_INDEX => blk: {
                     const abs_pos: IDX = @intCast(offset_or_void);
                     if (abs_base > abs_pos) {
-                        return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_absolute(self, abs_pos, 0)), .{}, RESULT);
+                        if (comptime !IS_CLAMPED) {
+                            return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_absolute(self, abs_pos, 0)), .{}, RESULT);
+                        }
                     }
-                    break :blk abs_pos - abs_base;
+                    break :blk @as(i128, @intCast(abs_pos)) - @as(i128, @intCast(abs_base));
                 },
-                .AT_READ_POS => self.local_read_pos,
+                .AT_READ_POS => @as(i128, @intCast(self.local_read_pos)),
                 .AT_OFFSET_FROM_READ_POS => blk: {
                     const off: isize = offset_or_void;
                     if (off < 0) {
                         const abs_off: IDX = @intCast(@abs(off));
                         if (abs_off > self.local_read_pos) {
-                            return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_read(self, num_cast(off, SIDX))), .{}, RESULT);
+                            if (comptime !IS_CLAMPED) {
+                                return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_read(self, num_cast(off, SIDX))), .{}, RESULT);
+                            }
                         }
-                        break :blk self.local_read_pos - abs_off;
                     }
-                    break :blk self.local_read_pos + @as(IDX, @intCast(off));
+                    break :blk @as(i128, @intCast(self.local_read_pos)) + @as(i128, @intCast(off));
                 },
-                .AT_POS_OFFSET_FROM_READ_POS => self.local_read_pos + @as(IDX, @intCast(offset_or_void)),
+                .AT_POS_OFFSET_FROM_READ_POS => @as(i128, @intCast(self.local_read_pos)) + @as(i128, @intCast(offset_or_void)),
                 .AT_NEG_OFFSET_FROM_READ_POS => blk: {
                     const abs_off: IDX = @intCast(offset_or_void);
                     if (abs_off > self.local_read_pos) {
-                        return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_read(self, -num_cast(abs_off, SIDX))), .{}, RESULT);
+                        if (comptime !IS_CLAMPED) {
+                            return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_read(self, -num_cast(abs_off, SIDX))), .{}, RESULT);
+                        }
                     }
-                    break :blk self.local_read_pos - abs_off;
+                    break :blk @as(i128, @intCast(self.local_read_pos)) - @as(i128, @intCast(abs_off));
                 },
                 .AT_DATA_START => 0,
-                .AT_OFFSET_FROM_DATA_START => @intCast(offset_or_void),
-                .AT_WRITE_POS => self.local_write_pos,
+                .AT_OFFSET_FROM_DATA_START => @as(i128, @intCast(offset_or_void)),
+                .AT_WRITE_POS => @as(i128, @intCast(self.local_write_pos)),
                 .AT_OFFSET_FROM_WRITE_POS => blk: {
                     const off: isize = offset_or_void;
                     if (off < 0) {
                         const abs_off: IDX = @intCast(@abs(off));
                         if (abs_off > self.local_write_pos) {
-                            return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_write(self, num_cast(off, SIDX))), .{}, RESULT);
+                            if (comptime !IS_CLAMPED) {
+                                return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_write(self, num_cast(off, SIDX))), .{}, RESULT);
+                            }
                         }
-                        break :blk self.local_write_pos - abs_off;
                     }
-                    break :blk self.local_write_pos + @as(IDX, @intCast(off));
+                    break :blk @as(i128, @intCast(self.local_write_pos)) + @as(i128, @intCast(off));
                 },
-                .AT_POS_OFFSET_FROM_WRITE_POS => self.local_write_pos + @as(IDX, @intCast(offset_or_void)),
+                .AT_POS_OFFSET_FROM_WRITE_POS => @as(i128, @intCast(self.local_write_pos)) + @as(i128, @intCast(offset_or_void)),
                 .AT_NEG_OFFSET_FROM_WRITE_POS => blk: {
                     const abs_off: IDX = @intCast(offset_or_void);
                     if (abs_off > self.local_write_pos) {
-                        return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_write(self, -num_cast(abs_off, SIDX))), .{}, RESULT);
+                        if (comptime !IS_CLAMPED) {
+                            return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_write(self, -num_cast(abs_off, SIDX))), .{}, RESULT);
+                        }
                     }
-                    break :blk self.local_write_pos - abs_off;
+                    break :blk @as(i128, @intCast(self.local_write_pos)) - @as(i128, @intCast(abs_off));
                 },
-                .AT_DATA_END => @intCast(self.list.get_len()),
+                .AT_DATA_END => @as(i128, @intCast(self.list.get_len())),
                 .AT_OFFSET_FROM_DATA_END => blk: {
                     const list_len_now: IDX = @intCast(self.list.get_len());
                     const off: isize = offset_or_void;
                     if (off < 0) {
                         const abs_off: IDX = @intCast(@abs(off));
                         if (abs_off > list_len_now) {
-                            return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_end(self, num_cast(off, SIDX))), .{}, RESULT);
+                            if (comptime !IS_CLAMPED) {
+                                return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_end(self, num_cast(off, SIDX))), .{}, RESULT);
+                            }
                         }
-                        break :blk list_len_now - abs_off;
                     }
-                    break :blk list_len_now + @as(IDX, @intCast(off));
+                    break :blk @as(i128, @intCast(list_len_now)) + @as(i128, @intCast(off));
                 },
                 .AT_POS_OFFSET_FROM_DATA_END => blk: {
                     const list_len_now: IDX = @intCast(self.list.get_len());
-                    break :blk list_len_now + @as(IDX, @intCast(offset_or_void));
+                    break :blk @as(i128, @intCast(list_len_now)) + @as(i128, @intCast(offset_or_void));
                 },
                 .AT_NEG_OFFSET_FROM_DATA_END => blk: {
                     const list_len_now: IDX = @intCast(self.list.get_len());
                     const abs_off: IDX = @intCast(offset_or_void);
                     if (abs_off > list_len_now) {
-                        return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_end(self, -num_cast(abs_off, SIDX))), .{}, RESULT);
+                        if (comptime !IS_CLAMPED) {
+                            return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_end(self, -num_cast(abs_off, SIDX))), .{}, RESULT);
+                        }
                     }
-                    break :blk list_len_now - abs_off;
+                    break :blk @as(i128, @intCast(list_len_now)) - @as(i128, @intCast(abs_off));
                 },
+                else => comptime unreachable,
             };
 
+            var start_pos_i: i128 = requested_start_pos;
+            if (comptime IS_CLAMPED) {
+                if (start_pos_i < 0) start_pos_i = 0;
+            }
+
             if (comptime FORCE_READ_BEFORE_WRITE) {
-                if (start_pos > self.local_write_pos) {
-                    return self.make_error(OP, Error.BYTE_READER_READ_BEYOND_WRITE_POS, .read_beyond_write_position(self.read_beyond_write_info(start_pos, 0, 0)), .{}, RESULT);
+                const write_pos_i: i128 = @intCast(self.local_write_pos);
+                if (start_pos_i > write_pos_i) {
+                    if (comptime IS_CLAMPED) {
+                        start_pos_i = write_pos_i;
+                    } else {
+                        const bad_start_pos: IDX = @intCast(start_pos_i);
+                        if (comptime IS_SEEK_OP) {
+                            const seek_base_i: i128 = switch (comptime LOC_BASE) {
+                                .AT_ABSOLUTE_INDEX, .AT_DATA_START, .AT_OFFSET_FROM_DATA_START => 0,
+                                .AT_READ_POS, .AT_OFFSET_FROM_READ_POS, .AT_POS_OFFSET_FROM_READ_POS, .AT_NEG_OFFSET_FROM_READ_POS => @intCast(original_read_pos),
+                                .AT_WRITE_POS, .AT_OFFSET_FROM_WRITE_POS, .AT_POS_OFFSET_FROM_WRITE_POS, .AT_NEG_OFFSET_FROM_WRITE_POS => @intCast(self.local_write_pos),
+                                .AT_DATA_END, .AT_OFFSET_FROM_DATA_END, .AT_POS_OFFSET_FROM_DATA_END, .AT_NEG_OFFSET_FROM_DATA_END => @intCast(self.list.get_len()),
+                                else => 0,
+                            };
+                            const seek_origin: SeekOrigin = switch (comptime LOC_BASE) {
+                                .AT_ABSOLUTE_INDEX, .AT_DATA_START, .AT_OFFSET_FROM_DATA_START => .FROM_START_OF_DATA,
+                                .AT_READ_POS, .AT_OFFSET_FROM_READ_POS, .AT_POS_OFFSET_FROM_READ_POS, .AT_NEG_OFFSET_FROM_READ_POS => .FROM_READ_POS,
+                                .AT_WRITE_POS, .AT_OFFSET_FROM_WRITE_POS, .AT_POS_OFFSET_FROM_WRITE_POS, .AT_NEG_OFFSET_FROM_WRITE_POS => .FROM_WRITE_POS,
+                                .AT_DATA_END, .AT_OFFSET_FROM_DATA_END, .AT_POS_OFFSET_FROM_DATA_END, .AT_NEG_OFFSET_FROM_DATA_END => .FROM_END_OF_DATA,
+                                else => .FROM_START_OF_DATA,
+                            };
+                            const seek_delta: SIDX = @intCast(@as(i128, @intCast(bad_start_pos)) - seek_base_i);
+                            return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEYOND_WRITE_POS, .seek_read_after_write(self.seek_info_rw(seek_origin, seek_delta)), .{}, RESULT);
+                        }
+                        return self.make_error(OP, Error.BYTE_READER_READ_BEYOND_WRITE_POS, .read_beyond_write_position(self.read_beyond_write_info(bad_start_pos, 0, 0)), .{}, RESULT);
+                    }
                 }
             }
 
             const initial_len: IDX = @intCast(self.list.get_len());
-            if (start_pos > initial_len) {
+            if (start_pos_i > @as(i128, @intCast(initial_len))) {
                 if (comptime HAS_SOURCE_STREAM and STREAM_IN) {
-                    const need = start_pos - initial_len;
+                    const max_idx_i: i128 = @intCast(math.maxInt(IDX));
+                    const wanted: IDX = @intCast(@min(start_pos_i, max_idx_i));
+                    const need = wanted - initial_len;
                     const fill_result = self.fill_from_stream_bounded(need);
                     if (fill_result.err) |e| {
                         return self.make_error(OP, Error.BYTE_READER_STREAM_ERROR, .stream_read_error(e), .{}, RESULT);
                     }
                     if (fill_result.count < need) {
-                        return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, .seek_read_beyond_data_end(.seek_from_absolute(self, self.absolute_base_pos + start_pos, 0)), .{}, RESULT);
+                        if (comptime IS_CLAMPED) {
+                            start_pos_i = @as(i128, @intCast(initial_len)) + @as(i128, @intCast(fill_result.count));
+                        } else {
+                            const bad_start_pos: IDX = @intCast(start_pos_i);
+                            return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, .seek_read_beyond_data_end(.seek_from_absolute(self, self.absolute_base_pos + bad_start_pos, 0)), .{}, RESULT);
+                        }
                     }
                 } else {
-                    return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, .seek_read_beyond_data_end(.seek_from_absolute(self, self.absolute_base_pos + start_pos, 0)), .{}, RESULT);
+                    if (comptime IS_CLAMPED) {
+                        start_pos_i = @intCast(initial_len);
+                    } else {
+                        const bad_start_pos: IDX = @intCast(start_pos_i);
+                        return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, .seek_read_beyond_data_end(.seek_from_absolute(self, self.absolute_base_pos + bad_start_pos, 0)), .{}, RESULT);
+                    }
                 }
             }
+            const start_pos: IDX = @intCast(start_pos_i);
+            const offset_from_original_pos_to_start_pos: SIDX = num_cast(start_pos, SIDX) - num_cast(original_read_pos, SIDX);
 
             var limit_pos: IDX = undefined;
             if (comptime QUANT == .UNTIL_ABSOLUTE_POSITION) {
@@ -1744,7 +1925,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             };
 
             if (is_zero_length) {
-                const result = self.build_read_op_result(USAGE, ELEM, ENC, start_pos, 0, 0);
+                const result = self.build_read_op_result(USAGE, ELEM, ENC, start_pos, 0, 0, offset_from_original_pos_to_start_pos);
                 if (comptime ADVANCE == .AND_ADVANCE_READ_POS) self.apply_read_op_advance(start_pos, 0);
                 return result;
             }
@@ -2068,7 +2249,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 }
             }
 
-            const result = self.build_read_op_result(USAGE, ELEM, ENC, start_pos, total_bytes, total_elems);
+            const result = self.build_read_op_result(USAGE, ELEM, ENC, start_pos, total_bytes, total_elems, offset_from_original_pos_to_start_pos);
             if (comptime ADVANCE == .AND_ADVANCE_READ_POS) self.apply_read_op_advance(start_pos, total_bytes);
             return result;
         }
@@ -2158,16 +2339,10 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// origin wasn't the read position and/or the seek was clamped
         pub inline fn seek_read_absolute(self: *Self, absolute_position: IDX, comptime CLAMP: SeekClamp) anyerror!SIDX {
             assert_read(@src());
-            self.err_info = null;
-            const safe_abs_position = if (self.absolute_base_pos > absolute_position) blk: {
-                if (comptime CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) {
-                    break :blk self.absolute_base_pos;
-                } else {
-                    return self.make_error(.SEEK_READ_ABSOLUTE, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_absolute(self, absolute_position, 0)), .{}, SIDX);
-                }
-            } else absolute_position;
-            const offset = safe_abs_position - self.absolute_base_pos;
-            return self.seek_read_forward_internal(.SEEK_READ_ABSOLUTE, .FROM_START_OF_DATA, offset, CLAMP);
+            const BASE_LOC: ReadOpLocation = .AT_ABSOLUTE_INDEX;
+            const LOC: ReadOpLocation = comptime if (CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) BASE_LOC.clamped() else BASE_LOC;
+            const res = try self.read_op_impl(.SEEK_READ_ABSOLUTE, .IGNORE, .bytes(), .EXACTLY, 0, LOC, @as(usize, @intCast(absolute_position)), .WITH_NO_ENCODING, .AND_ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
+            return res.offset_from_original_pos_to_start_pos;
         }
 
         /// Seeks the read position to the specified offset from the designated origin. Direction can be
@@ -2193,56 +2368,15 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         }
 
         fn seek_read_forward_internal(self: *Self, comptime OP: Op, comptime ORIGIN: SeekOrigin, offset: IDX, comptime CLAMP: SeekClamp) anyerror!SIDX {
-            self.err_info = null;
-            const list_len: IDX = @intCast(self.list.get_len());
-            const origin = switch (comptime ORIGIN) {
-                .ABSOLUTE_POS => 0,
-                .FROM_START_OF_DATA => 0,
-                .FROM_READ_POS => self.local_read_pos,
-                .FROM_WRITE_POS => self.local_write_pos,
-                .FROM_END_OF_DATA => list_len,
+            const BASE_LOC: ReadOpLocation = comptime switch (ORIGIN) {
+                .ABSOLUTE_POS, .FROM_START_OF_DATA => .AT_OFFSET_FROM_DATA_START,
+                .FROM_READ_POS => .AT_POS_OFFSET_FROM_READ_POS,
+                .FROM_WRITE_POS => .AT_POS_OFFSET_FROM_WRITE_POS,
+                .FROM_END_OF_DATA => .AT_POS_OFFSET_FROM_DATA_END,
             };
-            const signed_old_read_pos = num_cast(self.local_read_pos, SIDX);
-            var target: IDX = origin + offset;
-            if (target == self.local_read_pos) return 0;
-            if (comptime FORCE_READ_BEFORE_WRITE) {
-                if (target > self.local_write_pos) {
-                    if (comptime CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) {
-                        target = self.local_write_pos;
-                    } else {
-                        return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEYOND_WRITE_POS, .seek_read_after_write(self.seek_info_rw(ORIGIN, num_cast(offset, SIDX))), .{}, SIDX);
-                    }
-                }
-            } else if (target > list_len) {
-                if (comptime HAS_SOURCE_STREAM) {
-                    const extra_needed = target - list_len;
-                    const result = self.fill_from_stream_bounded(extra_needed);
-                    if (result.err) |e| {
-                        return self.make_error(OP, Error.BYTE_READER_STREAM_ERROR, .stream_read_error(e), .{}, SIDX);
-                    }
-                    if (result.count < extra_needed) {
-                        if (comptime CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) {
-                            target = list_len + result.count;
-                        } else {
-                            return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, .seek_read_beyond_data_end(self.seek_info_r(ORIGIN, num_cast(offset, SIDX))), .{}, SIDX);
-                        }
-                    }
-                } else {
-                    if (comptime CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) {
-                        target = list_len;
-                    } else {
-                        return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, .seek_read_beyond_data_end(self.seek_info_r(ORIGIN, num_cast(offset, SIDX))), .{}, SIDX);
-                    }
-                }
-            }
-            if (comptime READS_REMOVE_BYTES) {
-                const delta_to_target = target - self.local_read_pos;
-                self.advance_read_pos(delta_to_target);
-            } else {
-                self.local_read_pos = target;
-            }
-            const final_delta = num_cast(target, SIDX) - signed_old_read_pos;
-            return final_delta;
+            const LOC: ReadOpLocation = comptime if (CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) BASE_LOC.clamped() else BASE_LOC;
+            const res = try self.read_op_impl(OP, .IGNORE, .bytes(), .EXACTLY, 0, LOC, @as(usize, @intCast(offset)), .WITH_NO_ENCODING, .AND_ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
+            return res.offset_from_original_pos_to_start_pos;
         }
 
         /// Seeks the read position to the specified offset backward from the designated origin.
@@ -2254,42 +2388,18 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         }
 
         fn seek_read_backward_internal(self: *Self, comptime OP: Op, comptime ORIGIN: SeekOrigin, offset: IDX, comptime CLAMP: SeekClamp) anyerror!SIDX {
-            self.err_info = null;
-            const list_len: IDX = @intCast(self.list.get_len());
-            const origin = switch (comptime ORIGIN) {
-                .ABSOLUTE_POS => 0,
-                .FROM_START_OF_DATA => 0,
-                .FROM_READ_POS => self.local_read_pos,
-                .FROM_WRITE_POS => self.local_write_pos,
-                .FROM_END_OF_DATA => list_len,
+            const BASE_LOC: ReadOpLocation = comptime switch (ORIGIN) {
+                .ABSOLUTE_POS, .FROM_START_OF_DATA, .FROM_READ_POS => .AT_NEG_OFFSET_FROM_READ_POS,
+                .FROM_WRITE_POS => .AT_NEG_OFFSET_FROM_WRITE_POS,
+                .FROM_END_OF_DATA => .AT_NEG_OFFSET_FROM_DATA_END,
             };
-            const safe_offset = if (offset > origin) blk: {
-                if (comptime CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) {
-                    break :blk origin;
-                } else {
-                    return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(self.seek_info_r(ORIGIN, -num_cast(offset, SIDX))), .{}, SIDX);
-                }
-            } else offset;
-            const signed_old_read_pos = num_cast(self.local_read_pos, SIDX);
-            var target: IDX = origin - safe_offset;
-            if (target == self.local_read_pos) return 0;
-            if (comptime FORCE_READ_BEFORE_WRITE) {
-                if (target > self.local_write_pos) {
-                    if (comptime CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) {
-                        target = self.local_write_pos;
-                    } else {
-                        return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEYOND_WRITE_POS, .seek_read_after_write(self.seek_info_rw(ORIGIN, -num_cast(offset, SIDX))), .{}, SIDX);
-                    }
-                }
-            }
-            if (comptime READS_REMOVE_BYTES) {
-                const delta_to_target = target - self.local_read_pos;
-                self.advance_read_pos(delta_to_target);
-            } else {
-                self.local_read_pos = target;
-            }
-            const final_delta = num_cast(target, SIDX) - signed_old_read_pos;
-            return final_delta;
+            const LOC: ReadOpLocation = comptime if (CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) BASE_LOC.clamped() else BASE_LOC;
+            const loc_offset: usize = if (comptime (ORIGIN == .ABSOLUTE_POS or ORIGIN == .FROM_START_OF_DATA)) blk: {
+                const local_read_pos: usize = @intCast(self.local_read_pos);
+                break :blk local_read_pos +| @as(usize, @intCast(offset));
+            } else @as(usize, @intCast(offset));
+            const res = try self.read_op_impl(OP, .IGNORE, .bytes(), .EXACTLY, 0, LOC, loc_offset, .WITH_NO_ENCODING, .AND_ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
+            return res.offset_from_original_pos_to_start_pos;
         }
 
         /// Reads exactly `count` bytes from the data into the destination, and advances the
@@ -2354,7 +2464,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .VARINT_ZIGZAG => .WITH_VARINT_ZIGZAG_ENCODING,
             };
             const res = try self.read_op_impl(.READ_UP_TO_N_TYPES_VARINT, .COPY, .types(T), .UP_TO, count, .AT_READ_POS, {}, ENC, .AND_ADVANCE_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest(dest));
-            return BytesElements{ .bytes = res.bytes, .elems = res.elems };
+            return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
         }
         /// Reads exactly `count` varint-encoded elements of type `T` from the data into the destination, and
         /// advances the read position by that amount. Never performs partial reads of individual elements and
@@ -2366,7 +2476,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .VARINT_ZIGZAG => .WITH_VARINT_ZIGZAG_ENCODING,
             };
             const res = try self.read_op_impl(.READ_N_TYPES_VARINT, .COPY, .types(T), .EXACTLY, count, .AT_READ_POS, {}, ENC, .AND_ADVANCE_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest(dest));
-            return BytesElements{ .bytes = res.bytes, .elems = res.elems };
+            return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
         }
         /// Reads exactly `count` bytes from the data into the destination, without advancing
         /// the read position. Never performs partial reads. Endianness is ignored.
@@ -2419,7 +2529,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .VARINT_ZIGZAG => .WITH_VARINT_ZIGZAG_ENCODING,
             };
             const res = try self.read_op_impl(.PEEK_N_TYPES_VARINT, .COPY, .types(T), .EXACTLY, count, .AT_READ_POS, {}, ENC, .BUT_KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest(dest));
-            return BytesElements{ .bytes = res.bytes, .elems = res.elems };
+            return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
         }
         /// Reads up to `count * @sizeOf(T)` bytes from the data into the destination, without advancing
         /// the read position. Never performs partial reads of individual elements, and stops before `count`
@@ -2442,7 +2552,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .VARINT_ZIGZAG => .WITH_VARINT_ZIGZAG_ENCODING,
             };
             const res = try self.read_op_impl(.PEEK_UP_TO_N_TYPES_VARINT, .COPY, .types(T), .UP_TO, count, .AT_READ_POS, {}, ENC, .BUT_KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest(dest));
-            return BytesElements{ .bytes = res.bytes, .elems = res.elems };
+            return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
         }
         /// Skips exactly `count` bytes to read in the data, and advances the
         /// read position. Never performs partial skips.
@@ -2486,7 +2596,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         pub inline fn skip_read_up_to_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!BytesElements {
             assert_read(@src());
             const res = try self.read_op_impl(.SKIP_READ_UP_TO_N_TYPES_VARINT, .IGNORE, .types(T), .UP_TO, count, .AT_READ_POS, {}, .WITH_VARINT_ENCODING, .AND_ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return BytesElements{ .bytes = res.bytes, .elems = res.elems };
+            return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
         }
         /// Skips exactly `count * @sizeOf(T)` bytes in the data, and advances the read position by that amount.
         /// Never performs partial skips of individual elements and does not advance the read position on error.
@@ -2502,7 +2612,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         pub inline fn skip_read_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!BytesElements {
             assert_read(@src());
             const res = try self.read_op_impl(.SKIP_READ_N_TYPES_VARINT, .IGNORE, .types(T), .EXACTLY, count, .AT_READ_POS, {}, .WITH_VARINT_ENCODING, .AND_ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return BytesElements{ .bytes = res.bytes, .elems = res.elems };
+            return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
         }
         /// Starts a sub-reader that can read exactly `count` bytes from a sub-slice of the data, and advances the
         /// read position. Never makes partial sub-readers.
@@ -2552,7 +2662,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             assert_read(@src());
             assert_no_read_remove(@src());
             const res = try self.read_op_impl(.SUB_READ_UP_TO_N_TYPES_VARINT, .MAKE_SUB_READER_FOR, .types(T), .UP_TO, count, .AT_READ_POS, {}, .WITH_VARINT_ENCODING, .AND_ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return .{ res.sub_reader, BytesElements{ .bytes = res.bytes, .elems = res.elems } };
+            return .{ res.sub_reader, BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos } };
         }
         /// Starts a sub-reader that can read exactly `count` elements of type `T` from a sub-slice of the data, and
         /// advances the read position. Never makes partial sub-readers and does not advance the read position on
@@ -2570,7 +2680,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             assert_read(@src());
             assert_no_read_remove(@src());
             const res = try self.read_op_impl(.SUB_READ_N_TYPES_VARINT, .MAKE_SUB_READER_FOR, .types(T), .EXACTLY, count, .AT_READ_POS, {}, .WITH_VARINT_ENCODING, .AND_ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return .{ res.sub_reader, BytesElements{ .bytes = res.bytes, .elems = res.elems } };
+            return .{ res.sub_reader, BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos } };
         }
         /// Starts a sub-reader-writer that can read/write exactly `count` bytes from a sub-slice of the data, starting from the current read position,
         /// and advances the read position. Never makes partial sub-reader-writers. Write position and read position both
@@ -2613,7 +2723,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             assert_write(@src());
             assert_no_read_remove(@src());
             const res = try self.read_op_impl(.SUB_READ_WRITE_UP_TO_N_TYPES_VARINT_FROM_READ_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .UP_TO, count, .AT_READ_POS, {}, .WITH_VARINT_ENCODING, .AND_ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return .{ res.sub_reader_writer, BytesElements{ .bytes = res.bytes, .elems = res.elems } };
+            return .{ res.sub_reader_writer, BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos } };
         }
         /// Starts a sub-reader-writer that can read/write exactly `count` elements of type `T` from a sub-slice of
         /// the data, starting from the current read position, and advances the read position. Never makes partial
@@ -2636,7 +2746,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             assert_write(@src());
             assert_no_read_remove(@src());
             const res = try self.read_op_impl(.SUB_READ_WRITE_N_TYPES_VARINT_FROM_READ_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .EXACTLY, count, .AT_READ_POS, {}, .WITH_VARINT_ENCODING, .AND_ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return .{ res.sub_reader_writer, BytesElements{ .bytes = res.bytes, .elems = res.elems } };
+            return .{ res.sub_reader_writer, BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos } };
         }
         /// Starts a sub-reader-writer that can read/write exactly `@sizeOf(T)` bytes in the data, starting from the current read position, and advances the
         /// read position. Never makes partial sub-readers.

@@ -1450,3 +1450,104 @@ test "ByteReaderWriter -> generic read_op with source stream and remove mode" {
     try Test.expect_equal_src(list.get(0), 6, @src(), "remove-mode read_op second remaining data", .{});
     try Test.expect_equal_src(rw.absolute_base_pos, 5, @src(), "remove-mode read_op second base advanced", .{});
 }
+
+test "ByteReaderWriter -> generic read_op clamped locations and start offset" {
+    const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const RW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_FIXED });
+    const RWRW = ByteReaderWriter(L.LIST_DEF, .{
+        .MODE = .READER_WRITER_FIXED,
+        .ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR = true,
+    });
+
+    const data = [_]u8{ 0, 1, 2, 3, 4, 5, 6, 7 };
+    var buf: [16]u8 = undefined;
+    var list = L.from_slice_set_empty(buf[0..]);
+    for (data) |b| list.append_one_assume_cap(b);
+
+    {
+        var rw = RW.init(&list, {}, {}, .{});
+        var out: [8]u8 = @splat(0);
+        rw.local_read_pos = 5;
+
+        const back = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_NEG_OFFSET_FROM_DATA_END_CLAMPED, 100, .WITH_NO_ENCODING, .AND_ADVANCE_READ_POS, {}, .{ .dest = &out });
+        try Test.expect_slices_equal_t_src(u8, out[0..2], data[0..2], @src(), "clamped backward read data", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 2, @src(), "clamped backward read advances from clamped start", .{});
+        try Test.expect_equal_src(@as(i64, @intCast(back.offset_from_original_pos_to_start_pos)), -5, @src(), "clamped backward start offset", .{});
+
+        rw.local_read_pos = 1;
+        const back2 = try rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_OFFSET_FROM_READ_POS_CLAMPED, -10, .WITH_NO_ENCODING, .AND_ADVANCE_READ_POS, {}, .{ .dest = &out });
+        try Test.expect_equal_src(out[0], data[0], @src(), "clamped signed backward read data", .{});
+        try Test.expect_equal_src(@as(i64, @intCast(back2.offset_from_original_pos_to_start_pos)), -1, @src(), "clamped signed backward start offset", .{});
+
+        rw.local_read_pos = 3;
+        const fwd = try rw.read_op(.COPY, .bytes(), .UP_TO, 2, .AT_ABSOLUTE_INDEX_CLAMPED, 100, .WITH_NO_ENCODING, .AND_ADVANCE_READ_POS, {}, .{ .dest = &out });
+        try Test.expect_equal_src(fwd.bytes, 0, @src(), "clamped forward at data end bytes", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 8, @src(), "clamped forward advances to data end", .{});
+        try Test.expect_equal_src(@as(i64, @intCast(fwd.offset_from_original_pos_to_start_pos)), 5, @src(), "clamped forward start offset", .{});
+    }
+
+    {
+        var rw = RWRW.init(&list, {}, {}, .{});
+        var out: [8]u8 = @splat(0);
+        rw.local_write_pos = 6;
+        rw.local_read_pos = 2;
+
+        const fwd = try rw.read_op(.COPY, .bytes(), .UP_TO, 2, .AT_ABSOLUTE_INDEX_CLAMPED, 100, .WITH_NO_ENCODING, .AND_ADVANCE_READ_POS, {}, .{ .dest = &out });
+        try Test.expect_equal_src(fwd.bytes, 0, @src(), "clamped to write pos bytes", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 6, @src(), "clamped to write pos advances", .{});
+        try Test.expect_equal_src(@as(i64, @intCast(fwd.offset_from_original_pos_to_start_pos)), 4, @src(), "clamped to write pos offset", .{});
+
+        rw.local_write_pos = 3;
+        rw.local_read_pos = 2;
+        const back = try rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_OFFSET_FROM_WRITE_POS_CLAMPED, -10, .WITH_NO_ENCODING, .AND_ADVANCE_READ_POS, {}, .{ .dest = &out });
+        try Test.expect_equal_src(out[0], data[0], @src(), "clamped write-relative backward data", .{});
+        try Test.expect_equal_src(@as(i64, @intCast(back.offset_from_original_pos_to_start_pos)), -2, @src(), "clamped write-relative backward offset", .{});
+    }
+
+    {
+        const LA = ListAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+        const RW_STREAM = ByteReaderWriter(LA.LIST_DEF, .{
+            .MODE = .READER_WITH_SOURCE_STREAM,
+            .GROWTH_CHUNK_SIZE = 4,
+        });
+        const alloc = std.testing.allocator;
+
+        const source = [_]u8{ 3, 4, 5, 6 };
+        var source_reader = std.Io.Reader.fixed(&source);
+        var stream_list = LA.allocate_new(2, alloc);
+        defer stream_list.free(alloc);
+        stream_list.append_one(1, alloc);
+        stream_list.append_one(2, alloc);
+        var rw = RW_STREAM.init(&stream_list, alloc, &source_reader, .{});
+        var out: [8]u8 = @splat(0);
+
+        const reached = try rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_OFFSET_FROM_DATA_END_CLAMPED, 2, .WITH_NO_ENCODING, .AND_ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
+        try Test.expect_equal_src(out[0], 5, @src(), "clamped streamed start data", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "clamped streamed start advances", .{});
+        try Test.expect_equal_src(@as(i64, @intCast(reached.offset_from_original_pos_to_start_pos)), 4, @src(), "clamped streamed start offset", .{});
+    }
+
+    {
+        const LA = ListAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+        const RW_STREAM = ByteReaderWriter(LA.LIST_DEF, .{
+            .MODE = .READER_WITH_SOURCE_STREAM,
+            .GROWTH_CHUNK_SIZE = 4,
+        });
+        const alloc = std.testing.allocator;
+
+        const source = [_]u8{ 3, 4 };
+        var source_reader = std.Io.Reader.fixed(&source);
+        var stream_list = LA.allocate_new(2, alloc);
+        defer stream_list.free(alloc);
+        stream_list.append_one(1, alloc);
+        stream_list.append_one(2, alloc);
+        var rw = RW_STREAM.init(&stream_list, alloc, &source_reader, .{});
+        var out: [8]u8 = @splat(0);
+
+        const partial = try rw.read_op(.COPY, .bytes(), .UP_TO, 1, .AT_OFFSET_FROM_DATA_END_CLAMPED, 10, .WITH_NO_ENCODING, .AND_ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
+        try Test.expect_equal_src(partial.bytes, 0, @src(), "clamped partial stream bytes", .{});
+        try Test.expect_equal_src(stream_list.get_len(), 4, @src(), "clamped partial stream filled list", .{});
+        try Test.expect_equal_src(rw.local_read_pos, 4, @src(), "clamped partial stream clamps to reached end", .{});
+        try Test.expect_equal_src(@as(i64, @intCast(partial.offset_from_original_pos_to_start_pos)), 4, @src(), "clamped partial stream start offset", .{});
+    }
+}
