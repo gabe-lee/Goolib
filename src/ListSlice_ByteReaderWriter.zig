@@ -53,9 +53,12 @@ const AllocAdapter = Root.Allocator.AllocatorAdapter;
 const Endian = std.lang.Endian;
 const SourceLoc = std.lang.SourceLocation;
 
+pub const Serial = @import("./ListSlice_Serializer.zig");
+
 comptime {
     if (build.is_test) {
         _ = @import("./ListSlice_ByteReaderWriter_Tests.zig");
+        _ = @import("./ListSlice_Serializer.zig");
     }
 }
 
@@ -240,6 +243,11 @@ pub const Op = enum(u8) {
     VIEW_ADVANCE_WRITE_UP_TO_N_TYPES,
     VIEW_ADVANCE_WRITE_UP_TO_N_TYPES_VARINT,
 };
+
+pub const SerializerError = Serial.SerializerError;
+pub const SerialError = Serial.SerialError;
+pub const SerializeOptions = Serial.SerializeOptions;
+pub const DeserializeOptions = Serial.DeserializeOptions;
 
 pub const Error = error{
     BYTE_READER_WRITER_UNKNOWN_ERROR,
@@ -642,7 +650,7 @@ pub const OpElem = union(enum) {
         return OpElem{ .TYPES = T };
     }
 
-    inline fn Type(comptime self: OpElem) type {
+    pub inline fn Type(comptime self: OpElem) type {
         return switch (comptime self) {
             .BYTES => u8,
             .TYPES => |T| T,
@@ -783,6 +791,61 @@ pub const ReaderWriterDef = struct {
     }
 };
 
+fn rawByteReaderWriterType(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWriterDef) type {
+    return ByteReaderWriter(LIST_DEF, RW_DEF);
+}
+
+pub const ListSliceByteReaderWriterDef = struct {
+    LIST_DEF: ListDef,
+    RW_DEF: ReaderWriterDef,
+
+    pub fn ByteReaderWriter(comptime self: @This()) type {
+        return rawByteReaderWriterType(self.LIST_DEF, self.RW_DEF);
+    }
+
+    pub fn Serializer(comptime self: @This()) type {
+        return Serial.SerializerFor(self);
+    }
+
+    pub fn with_alloc_source(comptime self: @This(), comptime alloc_source: AllocSource) ListSliceByteReaderWriterDeserializerDef {
+        return .{
+            .LIST_DEF = self.LIST_DEF,
+            .RW_DEF = self.RW_DEF,
+            .ALLOC_SOURCE = alloc_source,
+        };
+    }
+};
+
+pub const ListSliceByteReaderWriterDeserializerDef = struct {
+    LIST_DEF: ListDef,
+    RW_DEF: ReaderWriterDef,
+    ALLOC_SOURCE: AllocSource,
+
+    pub fn asSerializerDef(comptime self: @This()) ListSliceByteReaderWriterDef {
+        return .{ .LIST_DEF = self.LIST_DEF, .RW_DEF = self.RW_DEF };
+    }
+
+    pub fn ByteReaderWriter(comptime self: @This()) type {
+        return rawByteReaderWriterType(self.LIST_DEF, self.RW_DEF);
+    }
+
+    pub fn Serializer(comptime self: @This()) type {
+        return Serial.SerializerFor(self.asSerializerDef());
+    }
+
+    pub fn Deserializer(comptime self: @This()) type {
+        return Serial.DeserializerFor(self);
+    }
+
+    pub fn with_alloc_source(comptime self: @This(), comptime alloc_source: AllocSource) ListSliceByteReaderWriterDeserializerDef {
+        return .{
+            .LIST_DEF = self.LIST_DEF,
+            .RW_DEF = self.RW_DEF,
+            .ALLOC_SOURCE = alloc_source,
+        };
+    }
+};
+
 pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWriterDef) type {
     ct_assert_with_reason(LIST_DEF.ELEM == u8, @src(), "ByteReaderWriter is not compatible with any element type that is not `u8`, got `{s}`", .{@typeName(LIST_DEF.ELEM)});
     ct_assert_with_reason(LIST_DEF.OWNERSHIP == .OWNED_ALLOCATED or (RW_DEF.MODE != .READER_WITH_SOURCE_STREAM and RW_DEF.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and RW_DEF.MODE != .WRITER_WITH_GROW_ALLOCATOR), @src(), "cannot use a mode that grows the backing list when the backing list is not `.OWNED_ALLOCATED`, got mode `{s}` with ownership `{s}`", .{ @tagName(RW_DEF.MODE), @tagName(LIST_DEF.OWNERSHIP) });
@@ -824,6 +887,39 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         }
         const PassedAlloc = if (CAN_GROW) List.Alloc.PassedAlloc else void;
         const PASSED_ALLOC_NIL: PassedAlloc = if (CAN_GROW) List.Alloc.NilPassedAlloc else {};
+
+        pub const SERIALIZER_DEF: ListSliceByteReaderWriterDef = .{
+            .LIST_DEF = LIST_DEF,
+            .RW_DEF = RW_DEF,
+        };
+        pub const LIST_SLICE_DEF: ListDef = LIST_DEF;
+        pub const DefEndianAlias = EndianAlias;
+        pub const DefSeekClamp = SeekClamp;
+        pub const DefSeekOrigin = SeekOrigin;
+        pub const DefReadOpUsage = ReadOpUsage;
+        pub const DefWriteOpUsage = WriteOpUsage;
+        pub const DefOpElem = OpElem;
+        pub const DefReadOpQuantity = ReadOpQuantity;
+        pub const DefWriteOpQuantity = WriteOpQuantity;
+        pub const DefOpLocation = OpLocation;
+        pub const DefOpEncoding = OpEncoding;
+        pub const DefReadOpAdvance = ReadOpAdvance;
+        pub const DefWriteOpAdvance = WriteOpAdvance;
+        pub const DefReadOpStreamIn = ReadOpStreamIn(HAS_SOURCE_STREAM);
+        pub const DefWriteOpGrow = WriteOpGrow(CAN_GROW);
+        pub const DefReadVarintMode = ReadVarintMode;
+        pub const DefReadOpDelimOrCount = ReadOpDelimOrCount;
+        pub const DefWriteOpCountOrVoid = WriteOpCountOrVoid;
+        pub const DefOpOffset = OpOffset;
+        pub const Serializer = Serial.SerializerFor(SERIALIZER_DEF);
+
+        pub fn DESERIALIZER_DEF(comptime alloc_source: AllocSource) ListSliceByteReaderWriterDeserializerDef {
+            return SERIALIZER_DEF.with_alloc_source(alloc_source);
+        }
+
+        pub fn Deserializer(comptime ALLOC_SOURCE: AllocSource) type {
+            return Serial.DeserializerFor(SERIALIZER_DEF.with_alloc_source(ALLOC_SOURCE));
+        }
 
         /// The backing data itself. This may be the original data or a sub-slice of the original data.
         list: if (List.IS_REFERENCE) List else *List,
@@ -1412,6 +1508,33 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             };
         }
 
+        /// Serializes `value` (a pointer to the root value) into this writer using the
+        /// canonical deterministic format. The root object address is registered as pointer node 0.
+        /// Pointer targets are deep-copied; shared references and cycles are preserved in the format.
+        /// `options.scratch_allocator` is used only for internal traversal tables when they outgrow
+        /// their small inline buffers.
+        pub fn serialize(self: *Self, value: anytype, options: SerializeOptions) anyerror!void {
+            if (comptime !WRITE) @compileError("serialize requires a ByteReaderWriter mode with write support");
+            try Serial.serializeRoot(SERIALIZER_DEF, self, value, options);
+        }
+
+        /// Deserializes directly into `dest` (a pointer to the destination value) so object and
+        /// root addresses stay stable for self-referential pointers. Default pointer/slice
+        /// allocations use `allocator` with `passed_alloc`; on error all context-tracked
+        /// allocations are freed. On success, ownership of decoded allocations is left to the caller.
+        pub fn deserialize(
+            self: *Self,
+            comptime ALLOC_SOURCE: AllocSource,
+            allocator: AllocAdapter(ALLOC_SOURCE),
+            passed_alloc: AllocAdapter(ALLOC_SOURCE).PassedAlloc,
+            dest: anytype,
+            options: DeserializeOptions,
+        ) anyerror!void {
+            if (comptime !READ) @compileError("deserialize requires a ByteReaderWriter mode with read support");
+            const ddef = SERIALIZER_DEF.with_alloc_source(ALLOC_SOURCE);
+            try Serial.deserializeRoot(ddef, self, allocator, passed_alloc, dest, options);
+        }
+
         pub inline fn make_error(self: *Self, op: Op, err: anyerror, info: ErrInfoExtra, counts: ErrInfoBytesElems, comptime PAYLOAD: type) anyerror!PAYLOAD {
             if (self.err_info == null) {
                 self.err_info = ErrorInfo{
@@ -1598,7 +1721,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             }
         }
 
-        inline fn ReadOpDest(comptime USAGE: ReadOpUsage, comptime T: type) type {
+        pub inline fn ReadOpDest(comptime USAGE: ReadOpUsage, comptime T: type) type {
             return switch (comptime USAGE) {
                 .COPY => struct {
                     const SelfReadOpDest = @This();
@@ -1615,7 +1738,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             };
         }
 
-        inline fn ReadOpResult(comptime USAGE: ReadOpUsage, comptime ELEM: OpElem, comptime ENC: OpEncoding) type {
+        pub inline fn ReadOpResult(comptime USAGE: ReadOpUsage, comptime ELEM: OpElem, comptime ENC: OpEncoding) type {
             return switch (comptime USAGE) {
                 .COPY, .IGNORE => BytesElements,
                 .VIEW => switch (comptime ELEM) {
@@ -1629,7 +1752,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .MAKE_SUB_READER_WRITER_FOR => BytesElementsSubReaderWriter,
             };
         }
-        inline fn WriteOpResult(comptime USAGE: WriteOpUsage, comptime ELEM: OpElem, comptime ENC: OpEncoding) type {
+        pub inline fn WriteOpResult(comptime USAGE: WriteOpUsage, comptime ELEM: OpElem, comptime ENC: OpEncoding) type {
             return switch (comptime USAGE) {
                 .COPY, .IGNORE => BytesElements,
                 .VIEW => switch (comptime ELEM) {
@@ -1644,7 +1767,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             };
         }
 
-        inline fn WriteOpSrc(comptime USAGE: WriteOpUsage, comptime T: type) type {
+        pub inline fn WriteOpSrc(comptime USAGE: WriteOpUsage, comptime T: type) type {
             return switch (comptime USAGE) {
                 .COPY => struct {
                     const SelfWriteOpDest = @This();
