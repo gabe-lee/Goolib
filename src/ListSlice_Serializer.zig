@@ -41,9 +41,6 @@ pub const SerializeOptions = struct {
     max_pointer_nodes: usize = 65536,
     max_slice_elements: usize = 16 * 1024 * 1024,
     max_alloc_bytes: usize = std.math.maxInt(usize),
-    scratch_allocator: ?std.mem.Allocator = null,
-    /// Alias for `scratch_allocator`.
-    scratch: ?std.mem.Allocator = null,
 };
 
 pub const DeserializeOptions = struct {
@@ -51,9 +48,6 @@ pub const DeserializeOptions = struct {
     max_pointer_nodes: usize = 65536,
     max_slice_elements: usize = 16 * 1024 * 1024,
     max_alloc_bytes: usize = std.math.maxInt(usize),
-    scratch_allocator: ?std.mem.Allocator = null,
-    /// Alias for `scratch_allocator`.
-    scratch: ?std.mem.Allocator = null,
 };
 
 fn opaque_value_ptr(value: anytype) *anyopaque {
@@ -487,21 +481,29 @@ pub fn read_error_value(comptime E: type, state: anytype, out: *E) anyerror!void
     return error.SERIALIZER_INVALID_ERROR_NAME;
 }
 
-fn grow_array(comptime T: type, comptime INLINE_CAP: usize) type {
+fn grow_array(comptime T: type, comptime INLINE_CAP: usize, comptime ALLOC_SOURCE: AllocSource) type {
     return struct {
         const Self = @This();
+        const Alloc = AllocAdapter(ALLOC_SOURCE);
+        const ALIGN = PowerOf2.align_of_type(T);
         inline_buf: [INLINE_CAP]T = undefined,
         len: usize = 0,
         heap: ?[]T = null,
-        allocator: ?std.mem.Allocator = null,
+        allocator: Alloc = .{},
+        passed_alloc: Alloc.PassedAlloc = Alloc.NilPassedAlloc,
 
-        fn init(allocator: ?std.mem.Allocator) Self {
-            return .{ .allocator = allocator };
+        fn init(allocator: Alloc, passed_alloc: Alloc.PassedAlloc) Self {
+            return .{ .allocator = allocator, .passed_alloc = passed_alloc };
+        }
+
+        fn free_heap(self: *Self, h: []T) void {
+            const bytes: []u8 = @as([*]u8, @ptrCast(h.ptr))[0 .. h.len * @sizeOf(T)];
+            self.allocator.free_raw_native(bytes, ALIGN, self.passed_alloc);
         }
 
         fn deinit(self: *Self) void {
             if (self.heap) |h| {
-                if (self.allocator) |a| a.free(h);
+                self.free_heap(h);
                 self.heap = null;
             }
             self.len = 0;
@@ -528,19 +530,21 @@ fn grow_array(comptime T: type, comptime INLINE_CAP: usize) type {
 
         fn ensure_capacity(self: *Self, need: usize) anyerror!void {
             if (need <= self.capacity()) return;
-            const alloc = self.allocator orelse return error.SERIALIZER_SCRATCH_ALLOCATOR_REQUIRED;
+            if (comptime ALLOC_SOURCE.CAN_NEVER_ALLOCATE()) return error.SERIALIZER_SCRATCH_ALLOCATOR_REQUIRED;
             var new_cap: usize = if (self.heap) |h| h.len * 2 else INLINE_CAP * 2;
             if (new_cap == 0) new_cap = 1;
             while (new_cap < need) {
                 if (new_cap > std.math.maxInt(usize) / 2) return error.OutOfMemory;
                 new_cap *= 2;
             }
-            const new_mem = alloc.alloc(T, new_cap) catch return error.OutOfMemory;
+            const byte_len = std.math.mul(usize, new_cap, @sizeOf(T)) catch return error.OutOfMemory;
+            const raw = self.allocator.alloc_raw_native(byte_len, ALIGN, self.passed_alloc) orelse return error.OutOfMemory;
+            const new_mem: []T = @as([*]T, @ptrCast(@alignCast(raw)))[0..new_cap];
             const old_len = self.len;
             if (old_len > 0) {
                 @memcpy(new_mem[0..old_len], self.items_const());
             }
-            if (self.heap) |h| alloc.free(h);
+            if (self.heap) |h| self.free_heap(h);
             self.heap = new_mem;
         }
 
@@ -590,27 +594,47 @@ const AllocRecord = struct {
     alignment_bytes: usize,
 };
 
-pub fn serialize_root(comptime DEF: anytype, rw: *DEF.ByteReaderWriter(), value: anytype, options: SerializeOptions) anyerror!void {
-    const State = ser_state_for(DEF);
+pub fn serialize_root(
+    comptime DEF: anytype,
+    rw: *DEF.ByteReaderWriter(),
+    value: anytype,
+    options: SerializeOptions,
+    comptime TEMP_ALLOC_SOURCE: AllocSource,
+    temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE),
+    passed_temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE).PassedAlloc,
+) anyerror!void {
+    const SER_DEF = DEF.with_temp_alloc_source(TEMP_ALLOC_SOURCE);
+    const State = ser_state_for(SER_DEF);
     const info = @typeInfo(@TypeOf(value));
     if (info != .pointer or info.pointer.size != .one) {
         @compileError("serialize expects a pointer to the root value (for example `&value` or `ptr`), got `" ++ @typeName(@TypeOf(value)) ++ "`");
     }
     const RootT = info.pointer.child;
-    var state = State.init(rw, options);
+    var state = State.init(rw, temp_alloc, passed_temp_alloc, options);
     defer state.deinit();
     try state.run_root(RootT, opaque_value_ptr(value));
 }
 
-pub fn deserialize_root(comptime DDEF: anytype, rw: *DDEF.ByteReaderWriter(), allocator: AllocAdapter(DDEF.ALLOC_SOURCE), passed_alloc: AllocAdapter(DDEF.ALLOC_SOURCE).PassedAlloc, dest: anytype, options: DeserializeOptions) anyerror!void {
-    const State = deser_state_for(DDEF);
+pub fn deserialize_root(
+    comptime DDEF: anytype,
+    rw: *DDEF.ByteReaderWriter(),
+    dest: anytype,
+    options: DeserializeOptions,
+    comptime DATA_ALLOC_SOURCE: AllocSource,
+    data_alloc: AllocAdapter(DATA_ALLOC_SOURCE),
+    passed_data_alloc: AllocAdapter(DATA_ALLOC_SOURCE).PassedAlloc,
+    comptime TEMP_ALLOC_SOURCE: AllocSource,
+    temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE),
+    passed_temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE).PassedAlloc,
+) anyerror!void {
+    const DES_DEF = DDEF.with_alloc_source(DATA_ALLOC_SOURCE).with_temp_alloc_source(TEMP_ALLOC_SOURCE);
+    const State = deser_state_for(DES_DEF);
     const info = @typeInfo(@TypeOf(dest));
     if (info != .pointer or info.pointer.size != .one) {
         @compileError("deserialize expects a pointer to the destination value (for example `&value`), got `" ++ @typeName(@TypeOf(dest)) ++ "`");
     }
     const RootT = info.pointer.child;
-    var state = State.init(rw, allocator, passed_alloc, options);
-    state.setup_internal_allocator();
+    var state = State.init(rw, data_alloc, passed_data_alloc, temp_alloc, passed_temp_alloc, options);
     defer state.deinit();
     state.run_root_result(RootT, @ptrCast(@alignCast(dest))) catch |err| {
         state.rollback_allocations();
@@ -811,14 +835,17 @@ pub fn serializer_for(comptime DEF: anytype) type {
 
 pub fn ser_state_for(comptime DEF: anytype) type {
     const RW = DEF.ByteReaderWriter();
+    const TempAlloc = AllocAdapter(DEF.TEMP_ALLOC_SOURCE);
     return struct {
         const Self = @This();
         const Serializer = serializer_for(DEF);
-        const NodeList = grow_array(SerNode, 64);
-        const ExtentList = grow_array(Extent, 64);
-        const FrameStack = grow_array(Frame, 128);
+        const NodeList = grow_array(SerNode, 64, DEF.TEMP_ALLOC_SOURCE);
+        const ExtentList = grow_array(Extent, 64, DEF.TEMP_ALLOC_SOURCE);
+        const FrameStack = grow_array(Frame, 128, DEF.TEMP_ALLOC_SOURCE);
 
         rw: *RW,
+        temp_alloc: TempAlloc,
+        passed_temp_alloc: TempAlloc.PassedAlloc,
         options: SerializeOptions,
         nodes: NodeList,
         extents: ExtentList,
@@ -826,13 +853,15 @@ pub fn ser_state_for(comptime DEF: anytype) type {
         next_node_id: usize = 1,
         custom_depth: usize = 0,
 
-        fn init(rw: *RW, options: SerializeOptions) Self {
+        fn init(rw: *RW, temp_alloc: TempAlloc, passed_temp_alloc: TempAlloc.PassedAlloc, options: SerializeOptions) Self {
             return .{
                 .rw = rw,
+                .temp_alloc = temp_alloc,
+                .passed_temp_alloc = passed_temp_alloc,
                 .options = options,
-                .nodes = NodeList.init(options.scratch_allocator orelse options.scratch),
-                .extents = ExtentList.init(options.scratch_allocator orelse options.scratch),
-                .stack = FrameStack.init(options.scratch_allocator orelse options.scratch),
+                .nodes = NodeList.init(temp_alloc, passed_temp_alloc),
+                .extents = ExtentList.init(temp_alloc, passed_temp_alloc),
+                .stack = FrameStack.init(temp_alloc, passed_temp_alloc),
             };
         }
 
@@ -1408,16 +1437,19 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
     const RW = DDEF.ByteReaderWriter();
     const ALLOC = DDEF.ALLOC_SOURCE;
     const Adapter = AllocAdapter(ALLOC);
+    const TempAlloc = AllocAdapter(DDEF.TEMP_ALLOC_SOURCE);
     return struct {
         const Self = @This();
         const Deserializer = deserializer_for(DDEF);
-        const NodeList = grow_array(DeserNode, 64);
-        const AllocList = grow_array(AllocRecord, 64);
-        const FrameStack = grow_array(Frame, 128);
+        const NodeList = grow_array(DeserNode, 64, DDEF.TEMP_ALLOC_SOURCE);
+        const AllocList = grow_array(AllocRecord, 64, DDEF.TEMP_ALLOC_SOURCE);
+        const FrameStack = grow_array(Frame, 128, DDEF.TEMP_ALLOC_SOURCE);
 
         rw: *RW,
         alloc_adapter: Adapter,
         passed_alloc: Adapter.PassedAlloc,
+        temp_alloc: TempAlloc,
+        passed_temp_alloc: TempAlloc.PassedAlloc,
         options: DeserializeOptions,
         nodes: NodeList,
         allocs: AllocList,
@@ -1425,17 +1457,18 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
         next_node_id: usize = 1,
         custom_depth: usize = 0,
         allocated_bytes: usize = 0,
-        internal_alloc: ?std.mem.Allocator = null,
 
-        fn init(rw: *RW, adapter: Adapter, passed_alloc: Adapter.PassedAlloc, options: DeserializeOptions) Self {
+        fn init(rw: *RW, adapter: Adapter, passed_alloc: Adapter.PassedAlloc, temp_alloc: TempAlloc, passed_temp_alloc: TempAlloc.PassedAlloc, options: DeserializeOptions) Self {
             return .{
                 .rw = rw,
                 .alloc_adapter = adapter,
                 .passed_alloc = passed_alloc,
+                .temp_alloc = temp_alloc,
+                .passed_temp_alloc = passed_temp_alloc,
                 .options = options,
-                .nodes = NodeList.init(options.scratch_allocator orelse options.scratch),
-                .allocs = AllocList.init(options.scratch_allocator orelse options.scratch),
-                .stack = FrameStack.init(options.scratch_allocator orelse options.scratch),
+                .nodes = NodeList.init(temp_alloc, passed_temp_alloc),
+                .allocs = AllocList.init(temp_alloc, passed_temp_alloc),
+                .stack = FrameStack.init(temp_alloc, passed_temp_alloc),
             };
         }
 
@@ -1443,49 +1476,6 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
             self.nodes.deinit();
             self.allocs.deinit();
             self.stack.deinit();
-        }
-
-        const InternalVTable = struct {
-            fn alloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
-                _ = ret_addr;
-                const self: *Self = @ptrCast(@alignCast(ctx));
-                return self.alloc_adapter.alloc_raw_native(len, PowerOf2.from_std_align(alignment), self.passed_alloc);
-            }
-            fn resize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
-                _ = ret_addr;
-                const self: *Self = @ptrCast(@alignCast(ctx));
-                return self.alloc_adapter.resize_raw_native(memory, new_len, PowerOf2.from_std_align(alignment), self.passed_alloc);
-            }
-            fn remap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
-                _ = ret_addr;
-                const self: *Self = @ptrCast(@alignCast(ctx));
-                return self.alloc_adapter.remap_raw_native(memory, new_len, PowerOf2.from_std_align(alignment), self.passed_alloc);
-            }
-            fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
-                _ = ret_addr;
-                const self: *Self = @ptrCast(@alignCast(ctx));
-                self.alloc_adapter.free_raw_native(memory, PowerOf2.from_std_align(alignment), self.passed_alloc);
-            }
-            const VTABLE: std.mem.Allocator.VTable = .{
-                .alloc = alloc,
-                .resize = resize,
-                .remap = remap,
-                .free = free,
-            };
-        };
-
-        fn setup_internal_allocator(self: *Self) void {
-            if ((self.options.scratch_allocator orelse self.options.scratch) != null) return;
-            if (comptime Adapter.ACCEPTS_NATIVE_POINTERS) {
-                const iface = std.mem.Allocator{
-                    .ptr = @ptrCast(self),
-                    .vtable = &InternalVTable.VTABLE,
-                };
-                self.internal_alloc = iface;
-                self.nodes.allocator = iface;
-                self.allocs.allocator = iface;
-                self.stack.allocator = iface;
-            }
         }
 
         pub fn deserializer(self: *Self) Deserializer {

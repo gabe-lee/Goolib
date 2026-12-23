@@ -245,7 +245,6 @@ pub const Op = enum(u8) {
 };
 
 pub const SerializerError = Serial.SerializerError;
-pub const SerialError = Serial.SerialError;
 pub const SerializeOptions = Serial.SerializeOptions;
 pub const DeserializeOptions = Serial.DeserializeOptions;
 
@@ -798,6 +797,7 @@ fn rawByteReaderWriterType(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWr
 pub const ListSliceByteReaderWriterDef = struct {
     LIST_DEF: ListDef,
     RW_DEF: ReaderWriterDef,
+    TEMP_ALLOC_SOURCE: AllocSource,
 
     pub fn ByteReaderWriter(comptime self: @This()) type {
         return rawByteReaderWriterType(self.LIST_DEF, self.RW_DEF);
@@ -807,11 +807,20 @@ pub const ListSliceByteReaderWriterDef = struct {
         return Serial.serializer_for(self);
     }
 
+    pub fn with_temp_alloc_source(comptime self: @This(), comptime temp_alloc_source: AllocSource) ListSliceByteReaderWriterDef {
+        return .{
+            .LIST_DEF = self.LIST_DEF,
+            .RW_DEF = self.RW_DEF,
+            .TEMP_ALLOC_SOURCE = temp_alloc_source,
+        };
+    }
+
     pub fn with_alloc_source(comptime self: @This(), comptime alloc_source: AllocSource) ListSliceByteReaderWriterDeserializerDef {
         return .{
             .LIST_DEF = self.LIST_DEF,
             .RW_DEF = self.RW_DEF,
             .ALLOC_SOURCE = alloc_source,
+            .TEMP_ALLOC_SOURCE = self.TEMP_ALLOC_SOURCE,
         };
     }
 };
@@ -820,9 +829,14 @@ pub const ListSliceByteReaderWriterDeserializerDef = struct {
     LIST_DEF: ListDef,
     RW_DEF: ReaderWriterDef,
     ALLOC_SOURCE: AllocSource,
+    TEMP_ALLOC_SOURCE: AllocSource,
 
     pub fn asSerializerDef(comptime self: @This()) ListSliceByteReaderWriterDef {
-        return .{ .LIST_DEF = self.LIST_DEF, .RW_DEF = self.RW_DEF };
+        return .{
+            .LIST_DEF = self.LIST_DEF,
+            .RW_DEF = self.RW_DEF,
+            .TEMP_ALLOC_SOURCE = self.TEMP_ALLOC_SOURCE,
+        };
     }
 
     pub fn ByteReaderWriter(comptime self: @This()) type {
@@ -837,11 +851,21 @@ pub const ListSliceByteReaderWriterDeserializerDef = struct {
         return Serial.deserializer_for(self);
     }
 
+    pub fn with_temp_alloc_source(comptime self: @This(), comptime temp_alloc_source: AllocSource) ListSliceByteReaderWriterDeserializerDef {
+        return .{
+            .LIST_DEF = self.LIST_DEF,
+            .RW_DEF = self.RW_DEF,
+            .ALLOC_SOURCE = self.ALLOC_SOURCE,
+            .TEMP_ALLOC_SOURCE = temp_alloc_source,
+        };
+    }
+
     pub fn with_alloc_source(comptime self: @This(), comptime alloc_source: AllocSource) ListSliceByteReaderWriterDeserializerDef {
         return .{
             .LIST_DEF = self.LIST_DEF,
             .RW_DEF = self.RW_DEF,
             .ALLOC_SOURCE = alloc_source,
+            .TEMP_ALLOC_SOURCE = self.TEMP_ALLOC_SOURCE,
         };
     }
 };
@@ -888,10 +912,13 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         const PassedAlloc = if (CAN_GROW) List.Alloc.PassedAlloc else void;
         const PASSED_ALLOC_NIL: PassedAlloc = if (CAN_GROW) List.Alloc.NilPassedAlloc else {};
 
-        pub const SERIALIZER_DEF: ListSliceByteReaderWriterDef = .{
-            .LIST_DEF = LIST_DEF,
-            .RW_DEF = RW_DEF,
-        };
+        pub fn SERIALIZER_DEF(comptime temp_alloc_source: AllocSource) ListSliceByteReaderWriterDef {
+            return .{
+                .LIST_DEF = LIST_DEF,
+                .RW_DEF = RW_DEF,
+                .TEMP_ALLOC_SOURCE = temp_alloc_source,
+            };
+        }
         pub const LIST_SLICE_DEF: ListDef = LIST_DEF;
         pub const DefEndianAlias = EndianAlias;
         pub const DefSeekClamp = SeekClamp;
@@ -911,14 +938,17 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         pub const DefReadOpDelimOrCount = ReadOpDelimOrCount;
         pub const DefWriteOpCountOrVoid = WriteOpCountOrVoid;
         pub const DefOpOffset = OpOffset;
-        pub const Serializer = Serial.serializer_for(SERIALIZER_DEF);
 
-        pub fn DESERIALIZER_DEF(comptime alloc_source: AllocSource) ListSliceByteReaderWriterDeserializerDef {
-            return SERIALIZER_DEF.with_alloc_source(alloc_source);
+        pub fn Serializer(comptime TEMP_ALLOC_SOURCE: AllocSource) type {
+            return Serial.serializer_for(SERIALIZER_DEF(TEMP_ALLOC_SOURCE));
         }
 
-        pub fn Deserializer(comptime ALLOC_SOURCE: AllocSource) type {
-            return Serial.deserializer_for(SERIALIZER_DEF.with_alloc_source(ALLOC_SOURCE));
+        pub fn DESERIALIZER_DEF(comptime alloc_source: AllocSource, comptime temp_alloc_source: AllocSource) ListSliceByteReaderWriterDeserializerDef {
+            return SERIALIZER_DEF(temp_alloc_source).with_alloc_source(alloc_source);
+        }
+
+        pub fn Deserializer(comptime ALLOC_SOURCE: AllocSource, comptime TEMP_ALLOC_SOURCE: AllocSource) type {
+            return Serial.deserializer_for(SERIALIZER_DEF(TEMP_ALLOC_SOURCE).with_alloc_source(ALLOC_SOURCE));
         }
 
         /// The backing data itself. This may be the original data or a sub-slice of the original data.
@@ -1511,28 +1541,37 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// Serializes `value` (a pointer to the root value) into this writer using the
         /// canonical deterministic format. The root object address is registered as pointer node 0.
         /// Pointer targets are deep-copied; shared references and cycles are preserved in the format.
-        /// `options.scratch_allocator` is used only for internal traversal tables when they outgrow
-        /// their small inline buffers.
-        pub fn serialize(self: *Self, value: anytype, options: SerializeOptions) anyerror!void {
+        /// Internal traversal tables use the supplied temporary allocator.
+        pub fn serialize(
+            self: *Self,
+            value: anytype,
+            options: SerializeOptions,
+            comptime TEMP_ALLOC_SOURCE: AllocSource,
+            temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE),
+            passed_temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE).PassedAlloc,
+        ) anyerror!void {
             if (comptime !WRITE) @compileError("serialize requires a ByteReaderWriter mode with write support");
-            try Serial.serialize_root(SERIALIZER_DEF, self, value, options);
+            try Serial.serialize_root(SERIALIZER_DEF(TEMP_ALLOC_SOURCE), self, value, options, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
         }
 
         /// Deserializes directly into `dest` (a pointer to the destination value) so object and
         /// root addresses stay stable for self-referential pointers. Default pointer/slice
-        /// allocations use `allocator` with `passed_alloc`; on error all context-tracked
-        /// allocations are freed. On success, ownership of decoded allocations is left to the caller.
+        /// allocations use `data_alloc` with `passed_data_alloc`; internal traversal tables use
+        /// `temp_alloc` with `passed_temp_alloc`. On error all context-tracked allocations are
+        /// freed. On success, ownership of decoded allocations is left to the caller.
         pub fn deserialize(
             self: *Self,
-            comptime ALLOC_SOURCE: AllocSource,
-            allocator: AllocAdapter(ALLOC_SOURCE),
-            passed_alloc: AllocAdapter(ALLOC_SOURCE).PassedAlloc,
             dest: anytype,
             options: DeserializeOptions,
+            comptime DATA_ALLOC_SOURCE: AllocSource,
+            data_alloc: AllocAdapter(DATA_ALLOC_SOURCE),
+            passed_data_alloc: AllocAdapter(DATA_ALLOC_SOURCE).PassedAlloc,
+            comptime TEMP_ALLOC_SOURCE: AllocSource,
+            temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE),
+            passed_temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE).PassedAlloc,
         ) anyerror!void {
             if (comptime !READ) @compileError("deserialize requires a ByteReaderWriter mode with read support");
-            const ddef = SERIALIZER_DEF.with_alloc_source(ALLOC_SOURCE);
-            try Serial.deserialize_root(ddef, self, allocator, passed_alloc, dest, options);
+            try Serial.deserialize_root(SERIALIZER_DEF(TEMP_ALLOC_SOURCE), self, dest, options, DATA_ALLOC_SOURCE, data_alloc, passed_data_alloc, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
         }
 
         pub inline fn make_error(self: *Self, op: Op, err: anyerror, info: ErrInfoExtra, counts: ErrInfoBytesElems, comptime PAYLOAD: type) anyerror!PAYLOAD {
