@@ -280,6 +280,15 @@ const Exact = enum {
     UP_TO_N_BYTES,
 };
 
+const LowerLimit = enum {
+    WITH_LOWER_LIMIT,
+    INHERIT_LOWER_LIMIT,
+};
+const UpperLimit = enum {
+    WITH_UPPER_LIMIT,
+    INHERIT_UPPER_LIMIT,
+};
+
 const ReadUsage = enum {
     CHECK_BYTES,
     COPY_BYTES,
@@ -755,37 +764,96 @@ pub const ReaderWriterDef = struct {
     READS_REMOVE_BYTES_FROM_START_OF_LIST: bool = false,
     /// Override the index type from the ListSlice with a different index type for the ByteReaderWriter
     INDEX_TYPE_OVERRIDE: ?type = null,
+    /// If non-null, in writer modes that can grow the list, newly allocated bytes will be filled
+    /// with this byte value before any writes occur. This is ignored in modes that cannot allocate to grow the backing
+    /// list for writing, and readers with a stream-in source.
+    FILL_NEWLY_ALLOCATED_BYTES: ?u8 = null,
+    /// If `true`, the ByteReaderWriter contains an additional lower-limit position, below which no operations can access for either reads or writes.
+    /// This limit is separate from the `absolute_base_pos`, which is also a limit, and instead represents a lower bound of a slice of a reader-writer
+    HAS_LOWER_LIMIT: bool = false,
+    /// If `true`, the ByteReaderWriter contains an additional upper-limit position, above which no operations can access for either reads or writes.
+    /// This limit is separate from any other limits such as the write position (in some modes) or end of data,
+    ///  and instead represents an upper bound of a slice of a reader-writer
+    HAS_UPPER_LIMIT: bool = false,
 
-    pub fn to_sub_reader(comptime self: ReaderWriterDef) ReaderWriterDef {
+    /// Check if invalid comptime options need to be fixed/normalized to prevent specialization bloat
+    pub fn needs_fix(comptime self: ReaderWriterDef) bool {
+        if (comptime self.MODE == .READER_FIXED or self.MODE == .READER_WRITER_FIXED or self.MODE == .WRITER_FIXED and self.GROWTH_CHUNK_SIZE > 0) return true;
+        if (comptime self.MODE != .READER_FIXED and self.MODE != .READER_WITH_SOURCE_STREAM and self.MODE != .READER_WRITER_FIXED and self.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and self.READS_REMOVE_BYTES_FROM_START_OF_LIST) return true;
+        if (comptime self.MODE != .WRITER_WITH_GROW_ALLOCATOR and self.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and self.FILL_NEWLY_ALLOCATED_BYTES != null) return true;
+        const is_reader = switch (comptime self.MODE) {
+            .READER_FIXED, .READER_WITH_SOURCE_STREAM, .READER_WRITER_FIXED, .READER_WRITER_WITH_GROW_ALLOCATOR => true,
+            else => false,
+        };
+        const is_writer = switch (comptime self.MODE) {
+            .WRITER_FIXED, .WRITER_WITH_GROW_ALLOCATOR, .READER_WRITER_FIXED, .READER_WRITER_WITH_GROW_ALLOCATOR => true,
+            else => false,
+        };
+        if (comptime !(is_reader and is_writer) and self.ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR) return true;
+        return false;
+    }
+    /// Normalize invalid comptime options to prevent specialization bloat
+    pub fn fix(comptime self: ReaderWriterDef) ReaderWriterDef {
+        var out = self;
+        if (comptime self.MODE == .READER_FIXED or self.MODE == .READER_WRITER_FIXED or self.MODE == .WRITER_FIXED and self.GROWTH_CHUNK_SIZE > 0) {
+            out.GROWTH_CHUNK_SIZE = 0;
+        }
+        if (comptime self.MODE != .READER_FIXED and self.MODE != .READER_WITH_SOURCE_STREAM and self.MODE != .READER_WRITER_FIXED and self.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and self.READS_REMOVE_BYTES_FROM_START_OF_LIST) {
+            out.READS_REMOVE_BYTES_FROM_START_OF_LIST = false;
+        }
+        if (comptime self.MODE != .WRITER_WITH_GROW_ALLOCATOR and self.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and self.FILL_NEWLY_ALLOCATED_BYTES != null) {
+            out.FILL_NEWLY_ALLOCATED_BYTES = null;
+        }
+        const is_reader = switch (comptime self.MODE) {
+            .READER_FIXED, .READER_WITH_SOURCE_STREAM, .READER_WRITER_FIXED, .READER_WRITER_WITH_GROW_ALLOCATOR => true,
+            else => false,
+        };
+        const is_writer = switch (comptime self.MODE) {
+            .WRITER_FIXED, .WRITER_WITH_GROW_ALLOCATOR, .READER_WRITER_FIXED, .READER_WRITER_WITH_GROW_ALLOCATOR => true,
+            else => false,
+        };
+        if (comptime !(is_reader and is_writer) and self.ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR) {
+            out.ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR = false;
+        }
+        return out;
+    }
+
+    pub fn to_sub_reader(comptime self: ReaderWriterDef, comptime LOWER_LIMIT: LowerLimit, comptime UPPER_LIMIT: UpperLimit) ReaderWriterDef {
         return ReaderWriterDef{
-            .MODE = .READER_FIXED,
+            .MODE = self.MODE,
             .ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR = false,
             .GROWTH_CHUNK_SIZE = 0,
             .ERROR_INFO_SAVED_BYTES = self.ERROR_INFO_SAVED_BYTES,
             .READS_REMOVE_BYTES_FROM_START_OF_LIST = false,
             .INDEX_TYPE_OVERRIDE = self.INDEX_TYPE_OVERRIDE,
+            .HAS_LOWER_LIMIT = if (LOWER_LIMIT == .INHERIT_LOWER_LIMIT) self.HAS_LOWER_LIMIT else true,
+            .HAS_UPPER_LIMIT = if (UPPER_LIMIT == .INHERIT_UPPER_LIMIT) self.HAS_UPPER_LIMIT else true,
         };
     }
 
-    pub fn to_sub_writer(comptime self: ReaderWriterDef) ReaderWriterDef {
+    pub fn to_sub_writer(comptime self: ReaderWriterDef, comptime LOWER_LIMIT: LowerLimit, comptime UPPER_LIMIT: UpperLimit) ReaderWriterDef {
         return ReaderWriterDef{
-            .MODE = .WRITER_FIXED,
+            .MODE = self.MODE,
             .ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR = false,
             .GROWTH_CHUNK_SIZE = 0,
             .ERROR_INFO_SAVED_BYTES = self.ERROR_INFO_SAVED_BYTES,
             .READS_REMOVE_BYTES_FROM_START_OF_LIST = false,
             .INDEX_TYPE_OVERRIDE = self.INDEX_TYPE_OVERRIDE,
+            .HAS_LOWER_LIMIT = if (LOWER_LIMIT == .INHERIT_LOWER_LIMIT) self.HAS_LOWER_LIMIT else true,
+            .HAS_UPPER_LIMIT = if (UPPER_LIMIT == .INHERIT_UPPER_LIMIT) self.HAS_UPPER_LIMIT else true,
         };
     }
 
-    pub fn to_sub_reader_writer(comptime self: ReaderWriterDef) ReaderWriterDef {
+    pub fn to_sub_reader_writer(comptime self: ReaderWriterDef, comptime LOWER_LIMIT: LowerLimit, comptime UPPER_LIMIT: UpperLimit) ReaderWriterDef {
         return ReaderWriterDef{
-            .MODE = .READER_WRITER_FIXED,
+            .MODE = self.MODE,
             .ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR = self.ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR,
             .GROWTH_CHUNK_SIZE = 0,
             .ERROR_INFO_SAVED_BYTES = self.ERROR_INFO_SAVED_BYTES,
             .READS_REMOVE_BYTES_FROM_START_OF_LIST = false,
             .INDEX_TYPE_OVERRIDE = self.INDEX_TYPE_OVERRIDE,
+            .HAS_LOWER_LIMIT = if (LOWER_LIMIT == .INHERIT_LOWER_LIMIT) self.HAS_LOWER_LIMIT else true,
+            .HAS_UPPER_LIMIT = if (UPPER_LIMIT == .INHERIT_UPPER_LIMIT) self.HAS_UPPER_LIMIT else true,
         };
     }
 };
@@ -871,6 +939,7 @@ pub const ListSliceByteReaderWriterDeserializerDef = struct {
 };
 
 pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWriterDef) type {
+    if (comptime RW_DEF.needs_fix()) return ByteReaderWriter(LIST_DEF, RW_DEF.fix());
     ct_assert_with_reason(LIST_DEF.ELEM == u8, @src(), "ByteReaderWriter is not compatible with any element type that is not `u8`, got `{s}`", .{@typeName(LIST_DEF.ELEM)});
     ct_assert_with_reason(LIST_DEF.OWNERSHIP == .OWNED_ALLOCATED or (RW_DEF.MODE != .READER_WITH_SOURCE_STREAM and RW_DEF.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and RW_DEF.MODE != .WRITER_WITH_GROW_ALLOCATOR), @src(), "cannot use a mode that grows the backing list when the backing list is not `.OWNED_ALLOCATED`, got mode `{s}` with ownership `{s}`", .{ @tagName(RW_DEF.MODE), @tagName(LIST_DEF.OWNERSHIP) });
     ct_assert_with_reason((RW_DEF.MODE != .READER_WRITER_FIXED and RW_DEF.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and RW_DEF.MODE != .WRITER_FIXED and RW_DEF.MODE != .WRITER_WITH_GROW_ALLOCATOR) or (LIST_DEF.OWNERSHIP != .REFERENCED_IMMUTABLE), @src(), "cannot use a mode that writes to the list when the backing list is `.REFERENCED_IMMUTABLE`, got mode `{s}`", .{@tagName(RW_DEF.MODE)});
