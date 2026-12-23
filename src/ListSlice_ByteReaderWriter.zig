@@ -804,7 +804,7 @@ pub const ListSliceByteReaderWriterDef = struct {
     }
 
     pub fn Serializer(comptime self: @This()) type {
-        return Serial.SerializerFor(self);
+        return Serial.serializer_for(self);
     }
 
     pub fn with_alloc_source(comptime self: @This(), comptime alloc_source: AllocSource) ListSliceByteReaderWriterDeserializerDef {
@@ -830,11 +830,11 @@ pub const ListSliceByteReaderWriterDeserializerDef = struct {
     }
 
     pub fn Serializer(comptime self: @This()) type {
-        return Serial.SerializerFor(self.asSerializerDef());
+        return Serial.serializer_for(self.asSerializerDef());
     }
 
     pub fn Deserializer(comptime self: @This()) type {
-        return Serial.DeserializerFor(self);
+        return Serial.deserializer_for(self);
     }
 
     pub fn with_alloc_source(comptime self: @This(), comptime alloc_source: AllocSource) ListSliceByteReaderWriterDeserializerDef {
@@ -911,14 +911,14 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         pub const DefReadOpDelimOrCount = ReadOpDelimOrCount;
         pub const DefWriteOpCountOrVoid = WriteOpCountOrVoid;
         pub const DefOpOffset = OpOffset;
-        pub const Serializer = Serial.SerializerFor(SERIALIZER_DEF);
+        pub const Serializer = Serial.serializer_for(SERIALIZER_DEF);
 
         pub fn DESERIALIZER_DEF(comptime alloc_source: AllocSource) ListSliceByteReaderWriterDeserializerDef {
             return SERIALIZER_DEF.with_alloc_source(alloc_source);
         }
 
         pub fn Deserializer(comptime ALLOC_SOURCE: AllocSource) type {
-            return Serial.DeserializerFor(SERIALIZER_DEF.with_alloc_source(ALLOC_SOURCE));
+            return Serial.deserializer_for(SERIALIZER_DEF.with_alloc_source(ALLOC_SOURCE));
         }
 
         /// The backing data itself. This may be the original data or a sub-slice of the original data.
@@ -1515,7 +1515,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// their small inline buffers.
         pub fn serialize(self: *Self, value: anytype, options: SerializeOptions) anyerror!void {
             if (comptime !WRITE) @compileError("serialize requires a ByteReaderWriter mode with write support");
-            try Serial.serializeRoot(SERIALIZER_DEF, self, value, options);
+            try Serial.serialize_root(SERIALIZER_DEF, self, value, options);
         }
 
         /// Deserializes directly into `dest` (a pointer to the destination value) so object and
@@ -1532,7 +1532,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         ) anyerror!void {
             if (comptime !READ) @compileError("deserialize requires a ByteReaderWriter mode with read support");
             const ddef = SERIALIZER_DEF.with_alloc_source(ALLOC_SOURCE);
-            try Serial.deserializeRoot(ddef, self, allocator, passed_alloc, dest, options);
+            try Serial.deserialize_root(ddef, self, allocator, passed_alloc, dest, options);
         }
 
         pub inline fn make_error(self: *Self, op: Op, err: anyerror, info: ErrInfoExtra, counts: ErrInfoBytesElems, comptime PAYLOAD: type) anyerror!PAYLOAD {

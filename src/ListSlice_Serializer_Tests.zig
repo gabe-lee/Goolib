@@ -36,10 +36,10 @@ const CustomWhole = struct {
     hidden: u32,
     pub const SERIAL = struct {
         pub fn serialize(self: *const CustomWhole, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
-            try ser.writeU16(self.x + self.y);
+            try ser.write_u16(self.x + self.y);
         }
         pub fn deserialize(self: *CustomWhole, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
-            const sum = try de.readU16();
+            const sum = try de.read_u16();
             self.x = sum;
             self.y = 0;
             self.hidden = 99;
@@ -55,11 +55,11 @@ const CustomFieldParent = struct {
             pub const manual_b = struct {
                 pub fn serialize(self: *const u16, parent: *const CustomFieldParent, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
                     _ = parent;
-                    try ser.writeU16(self.* + 1);
+                    try ser.write_u16(self.* + 1);
                 }
                 pub fn deserialize(self: *u16, parent: *CustomFieldParent, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
                     _ = parent;
-                    self.* = (try de.readU16()) - 1;
+                    self.* = (try de.read_u16()) - 1;
                 }
             };
         };
@@ -181,7 +181,7 @@ test "Serializer -> pointers, cycles, sharing, interior error" {
     wa.ptr = &wa.arr[2];
     var t3 = TestBuf(256){};
     t3.init();
-    try std.testing.expectError(error.InteriorPointerNotSupported, t3.rw.serialize(&wa, .{}));
+    try std.testing.expectError(error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED, t3.rw.serialize(&wa, .{}));
 }
 
 test "Serializer -> custom SERIAL whole type and fields" {
@@ -226,13 +226,13 @@ test "Serializer -> error handling and limits" {
     list2.append_one_assume_cap(2);
     var r2 = RW.init(&list2, {}, {}, .{});
     var b: bool = false;
-    try std.testing.expectError(error.InvalidBoolByte, r2.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, &b, .{}));
+    try std.testing.expectError(error.SERIALIZER_INVALID_BOOL_BYTE, r2.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, &b, .{}));
 
     // Max depth limit on nested optional chain.
     var t3 = TestBuf(128){};
     t3.init();
     var x: ?u8 = 1;
-    try std.testing.expectError(error.DepthLimitExceeded, t3.rw.serialize(&x, .{ .max_depth = 1 }));
+    try std.testing.expectError(error.SERIALIZER_DEPTH_LIMIT_EXCEEDED, t3.rw.serialize(&x, .{ .max_depth = 1 }));
 }
 
 const TestErr = error{ Foo, Bar };
@@ -301,13 +301,13 @@ test "Serializer -> non-byte ints, floats, bool, enum, optional, errors" {
     list_bad.append_one_assume_cap(0xFF);
     var rbad = RW.init(&list_bad, {}, {}, .{});
     var u3out: u3 = 0;
-    try std.testing.expectError(error.NonCanonicalInteger, rbad.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, &u3out, .{}));
+    try std.testing.expectError(error.SERIALIZER_NON_CANONICAL_INTEGER, rbad.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, &u3out, .{}));
 
     // Invalid bool, optional, enum bytes.
     inline for (.{
-        .{ bool, @as(u8, 2), "InvalidBoolByte" },
-        .{ ?u8, @as(u8, 2), "InvalidOptionalByte" },
-        .{ TestEnum, @as(u8, 3), "InvalidEnumValue" },
+        .{ bool, @as(u8, 2), "SERIALIZER_INVALID_BOOL_BYTE" },
+        .{ ?u8, @as(u8, 2), "SERIALIZER_INVALID_OPTIONAL_BYTE" },
+        .{ TestEnum, @as(u8, 3), "SERIALIZER_INVALID_ENUM_VALUE" },
     }) |case| {
         _ = case[2];
         var tb = TestBuf(8){};
@@ -416,7 +416,7 @@ test "Serializer -> error sets, unions, custom union field, error union invalid"
     l3.append_one_assume_cap(2);
     var r3 = RW.init(&l3, {}, {}, .{});
     var eu_out: TestErr!u8 = undefined;
-    try std.testing.expectError(error.InvalidErrorUnionTag, r3.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, &eu_out, .{}));
+    try std.testing.expectError(error.SERIALIZER_INVALID_ERROR_UNION_TAG, r3.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, &eu_out, .{}));
 
     // Unknown error name.
     var t4 = TestBuf(16){};
@@ -426,7 +426,7 @@ test "Serializer -> error sets, unions, custom union field, error union invalid"
     for ("Baz") |b| l4.append_one_assume_cap(b);
     var r4 = RW.init(&l4, {}, {}, .{});
     var e4: TestErr = error.Bar;
-    try std.testing.expectError(error.InvalidErrorName, r4.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, &e4, .{}));
+    try std.testing.expectError(error.SERIALIZER_INVALID_ERROR_NAME, r4.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, &e4, .{}));
 }
 
 test "Serializer -> pointer validation, alignment, rollback, limits, deep stack" {
@@ -457,7 +457,7 @@ test "Serializer -> pointer validation, alignment, rollback, limits, deep stack"
         for (wire) |b| lb.append_one_assume_cap(b);
         var rb = RW.init(&lb, {}, {}, .{});
         var p_out: *u32 = undefined;
-        try std.testing.expectError(if (wire.len == 2) error.InvalidPointerId else error.InvalidPointerMarker, rb.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, &p_out, .{}));
+        try std.testing.expectError(if (wire.len == 2) error.SERIALIZER_INVALID_POINTER_ID else error.SERIALIZER_INVALID_POINTER_MARKER, rb.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, &p_out, .{}));
     }
 
     // Type mismatch on SEEN id created with a different pointer type.
@@ -469,7 +469,7 @@ test "Serializer -> pointer validation, alignment, rollback, limits, deep stack"
     try tbad.rw.serialize(&am, .{});
     var rbad = RW.init(&tbad.list, {}, {}, .{});
     var dec_am: AliasMismatch = undefined;
-    try std.testing.expectError(error.PointerTypeMismatch, rbad.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, &dec_am, .{}));
+    try std.testing.expectError(error.SERIALIZER_POINTER_TYPE_MISMATCH, rbad.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, &dec_am, .{}));
 
     // Rollback on max allocation bytes exceeded leaves no leaks.
     const Data = struct { a: *u32, b: []u32 };
@@ -481,7 +481,7 @@ test "Serializer -> pointer validation, alignment, rollback, limits, deep stack"
     try tr.rw.serialize(&data, .{});
     var rr = RW.init(&tr.list, {}, {}, .{});
     var dec_data: Data = undefined;
-    try std.testing.expectError(error.AllocationLimitExceeded, rr.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, &dec_data, .{ .max_alloc_bytes = 4 }));
+    try std.testing.expectError(error.SERIALIZER_ALLOCATION_LIMIT_EXCEEDED, rr.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, &dec_data, .{ .max_alloc_bytes = 4 }));
 
     // Deep linked list with depth and scratch limits.
     var nodes: [100]Node = undefined;
@@ -490,7 +490,7 @@ test "Serializer -> pointer validation, alignment, rollback, limits, deep stack"
     }
     var td_fail = TestBuf(4096){};
     td_fail.init();
-    try std.testing.expectError(error.DepthLimitExceeded, td_fail.rw.serialize(&nodes[0], .{ .max_depth = 20 }));
+    try std.testing.expectError(error.SERIALIZER_DEPTH_LIMIT_EXCEEDED, td_fail.rw.serialize(&nodes[0], .{ .max_depth = 20 }));
     var td = TestBuf(4096){};
     td.init();
     var scratch_buf = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -514,7 +514,7 @@ test "Serializer -> pointer validation, alignment, rollback, limits, deep stack"
     }
     var ts = TestBuf(4096){};
     ts.init();
-    try std.testing.expectError(error.ScratchAllocatorRequired, ts.rw.serialize(&small_nodes[0], .{ .max_depth = 500, .max_pointer_nodes = 200 }));
+    try std.testing.expectError(error.SERIALIZER_SCRATCH_ALLOCATOR_REQUIRED, ts.rw.serialize(&small_nodes[0], .{ .max_depth = 500, .max_pointer_nodes = 200 }));
 }
 
 test "Serializer -> READS_REMOVE mode and growth mode determinism" {
@@ -588,7 +588,7 @@ test "Serializer -> zst, empty, max slice, allocator sources, never allocates" {
     var dec_s: []const u8 = undefined;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    try std.testing.expectError(error.SliceElementLimitExceeded, rs.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), &dec_s, .{ .max_slice_elements = 3 }));
+    try std.testing.expectError(error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED, rs.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), &dec_s, .{ .max_slice_elements = 3 }));
 
     // Never allocates works for no-allocation values and fails for pointer allocation.
     const NeverAdapter = AllocAdapter(AllocSource.never_allocates());
@@ -631,11 +631,11 @@ const CustomTaggedUnion = union(enum) {
             pub const special = struct {
                 pub fn serialize(self: *const u16, parent: *const CustomTaggedUnion, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
                     _ = parent;
-                    try ser.writeU16(self.* ^ 0xFFFF);
+                    try ser.write_u16(self.* ^ 0xFFFF);
                 }
                 pub fn deserialize(self: *u16, parent: *CustomTaggedUnion, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
                     _ = parent;
-                    self.* = (try de.readU16()) ^ 0xFFFF;
+                    self.* = (try de.read_u16()) ^ 0xFFFF;
                 }
             };
         };
@@ -653,12 +653,12 @@ const GroupedFields = struct {
         pub const fields = struct {
             pub const a = struct {
                 pub fn serialize(self: *const u16, parent: *const GroupedFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
-                    try ser.writeU16(self.*);
-                    try ser.writeU16(parent.b);
+                    try ser.write_u16(self.*);
+                    try ser.write_u16(parent.b);
                 }
                 pub fn deserialize(self: *u16, parent: *GroupedFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
-                    self.* = try de.readU16();
-                    parent.b = try de.readU16();
+                    self.* = try de.read_u16();
+                    parent.b = try de.read_u16();
                 }
             };
             pub const b = struct {
@@ -784,7 +784,7 @@ test "Serializer -> defs, custom union/group/self-cycle, recursive slices, wrapp
     try ta.rw.serialize(&am, .{});
     var ra = RW.init(&ta.list, {}, {}, .{});
     var dec_am: AlignMismatch = undefined;
-    try std.testing.expectError(error.PointerAlignmentMismatch, ra.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), &dec_am, .{}));
+    try std.testing.expectError(error.SERIALIZER_POINTER_ALIGNMENT_MISMATCH, ra.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), &dec_am, .{}));
 
     // Overlong length varint.
     var tl = TestBuf(8){};
@@ -794,7 +794,7 @@ test "Serializer -> defs, custom union/group/self-cycle, recursive slices, wrapp
     ll.append_one_assume_cap(0x00);
     var rl = RW.init(&ll, {}, {}, .{});
     var slice_out: []const u8 = undefined;
-    try std.testing.expectError(error.InvalidLengthVarint, rl.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), &slice_out, .{}));
+    try std.testing.expectError(error.SERIALIZER_INVALID_LENGTH_VARINT, rl.deserialize(AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), &slice_out, .{}));
 
     const wc = WrapperCustom{ .x = 0x2211 };
     var tw = TestBuf(64){};
@@ -939,7 +939,7 @@ test "Serializer -> slice backing interior and pointer to array" {
     var hold = Hold{ .data = arr[0..], .p = &arr[1] };
     var t = TestBuf(128){};
     t.init();
-    try std.testing.expectError(error.InteriorPointerNotSupported, t.rw.serialize(&hold, .{}));
+    try std.testing.expectError(error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED, t.rw.serialize(&hold, .{}));
 
     var arr2 = [_]u32{ 5, 6 };
     var ptr: *[2]u32 = &arr2;

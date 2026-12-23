@@ -15,28 +15,26 @@ comptime {
 }
 
 pub const SerializerError = error{
-    InvalidBoolByte,
-    InvalidOptionalByte,
-    InvalidEnumValue,
-    InvalidUnionTag,
-    InvalidErrorUnionTag,
-    InvalidErrorName,
-    InvalidPointerId,
-    InvalidPointerMarker,
-    InvalidLengthVarint,
-    NonCanonicalInteger,
-    DepthLimitExceeded,
-    PointerNodeLimitExceeded,
-    SliceElementLimitExceeded,
-    AllocationLimitExceeded,
-    InteriorPointerNotSupported,
-    PointerTypeMismatch,
-    PointerAlignmentMismatch,
-    ScratchAllocatorRequired,
-    UnsupportedType,
+    SERIALIZER_INVALID_BOOL_BYTE,
+    SERIALIZER_INVALID_OPTIONAL_BYTE,
+    SERIALIZER_INVALID_ENUM_VALUE,
+    SERIALIZER_INVALID_UNION_TAG,
+    SERIALIZER_INVALID_ERROR_UNION_TAG,
+    SERIALIZER_INVALID_ERROR_NAME,
+    SERIALIZER_INVALID_POINTER_ID,
+    SERIALIZER_INVALID_POINTER_MARKER,
+    SERIALIZER_INVALID_LENGTH_VARINT,
+    SERIALIZER_NON_CANONICAL_INTEGER,
+    SERIALIZER_DEPTH_LIMIT_EXCEEDED,
+    SERIALIZER_POINTER_NODE_LIMIT_EXCEEDED,
+    SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED,
+    SERIALIZER_ALLOCATION_LIMIT_EXCEEDED,
+    SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED,
+    SERIALIZER_POINTER_TYPE_MISMATCH,
+    SERIALIZER_POINTER_ALIGNMENT_MISMATCH,
+    SERIALIZER_SCRATCH_ALLOCATOR_REQUIRED,
+    SERIALIZER_UNSUPPORTED_TYPE,
 };
-
-pub const SerialError = SerializerError;
 
 pub const SerializeOptions = struct {
     max_depth: usize = 1024,
@@ -58,19 +56,19 @@ pub const DeserializeOptions = struct {
     scratch: ?std.mem.Allocator = null,
 };
 
-fn opaqueValuePtr(value: anytype) *anyopaque {
+fn opaque_value_ptr(value: anytype) *anyopaque {
     const raw: *const anyopaque = @ptrCast(@alignCast(value));
     return @constCast(raw);
 }
 
-fn SliceChild(comptime S: type) type {
+fn slice_child(comptime S: type) type {
     return @typeInfo(S).pointer.child;
 }
 
 const SER_BYTE_NEW: u8 = 1;
 const SER_BYTE_SEEN: u8 = 0;
 
-fn hasTypeDecl(comptime T: type, comptime name: []const u8) bool {
+fn has_type_decl(comptime T: type, comptime name: []const u8) bool {
     return switch (@typeInfo(T)) {
         .@"struct", .@"union", .@"enum", .@"opaque" => @hasDecl(T, name),
         else => false,
@@ -88,7 +86,7 @@ const SerialInfo = struct {
     field_names: []const [:0]const u8 = &.{},
 };
 
-fn findStructFieldIndex(comptime T: type, comptime name: []const u8) ?usize {
+fn find_struct_field_index(comptime T: type, comptime name: []const u8) ?usize {
     const info = @typeInfo(T).@"struct";
     inline for (info.field_names, 0..) |fname, i| {
         if (std.mem.eql(u8, fname, name)) return i;
@@ -96,7 +94,7 @@ fn findStructFieldIndex(comptime T: type, comptime name: []const u8) ?usize {
     return null;
 }
 
-fn findUnionFieldIndex(comptime T: type, comptime name: []const u8) ?usize {
+fn find_union_field_index(comptime T: type, comptime name: []const u8) ?usize {
     const info = @typeInfo(T).@"union";
     inline for (info.field_names, 0..) |fname, i| {
         if (std.mem.eql(u8, fname, name)) return i;
@@ -104,7 +102,7 @@ fn findUnionFieldIndex(comptime T: type, comptime name: []const u8) ?usize {
     return null;
 }
 
-fn validateSerialNamespace(comptime S: type, comptime owner: type) void {
+fn validate_serial_namespace(comptime S: type, comptime owner: type) void {
     const s_info = @typeInfo(S);
     if (s_info != .@"struct") {
         @compileError("`SERIAL` on type `" ++ @typeName(owner) ++ "` must be a struct namespace type, got `" ++ @typeName(S) ++ "`");
@@ -114,13 +112,13 @@ fn validateSerialNamespace(comptime S: type, comptime owner: type) void {
     }
 }
 
-fn getSerialInfo(comptime T: type) SerialInfo {
-    if (comptime !hasTypeDecl(T, "SERIAL")) return .{};
+fn get_serial_info(comptime T: type) SerialInfo {
+    if (comptime !has_type_decl(T, "SERIAL")) return .{};
     const S = @field(T, "SERIAL");
     if (@TypeOf(S) != type) {
         @compileError("`SERIAL` declaration on type `" ++ @typeName(T) ++ "` must be a type namespace (a struct of declarations)");
     }
-    comptime validateSerialNamespace(S, T);
+    comptime validate_serial_namespace(S, T);
 
     const has_ser = @hasDecl(S, "serialize");
     const has_deser = @hasDecl(S, "deserialize");
@@ -155,7 +153,7 @@ fn getSerialInfo(comptime T: type) SerialInfo {
         if (@TypeOf(H) != type) {
             @compileError("`SERIAL.fields." ++ name ++ "` on type `" ++ @typeName(T) ++ "` must be a handler namespace type");
         }
-        comptime validateSerialNamespace(H, T);
+        comptime validate_serial_namespace(H, T);
         const has_hs = @hasDecl(H, "serialize");
         const has_hd = @hasDecl(H, "deserialize");
         if (has_hs != has_hd or !has_hs) {
@@ -163,7 +161,7 @@ fn getSerialInfo(comptime T: type) SerialInfo {
         }
         switch (@typeInfo(T)) {
             .@"struct" => |si| {
-                const idx = findStructFieldIndex(T, name) orelse @compileError("`SERIAL.fields` on type `" ++ @typeName(T) ++ "` references unknown or non-runtime field `" ++ name ++ "`");
+                const idx = find_struct_field_index(T, name) orelse @compileError("`SERIAL.fields` on type `" ++ @typeName(T) ++ "` references unknown or non-runtime field `" ++ name ++ "`");
                 if (si.field_attrs[idx].@"comptime") {
                     @compileError("`SERIAL.fields` on type `" ++ @typeName(T) ++ "` references comptime field `" ++ name ++ "`");
                 }
@@ -175,7 +173,7 @@ fn getSerialInfo(comptime T: type) SerialInfo {
                 if (ui.layout != .auto or ui.tag_type == null) {
                     @compileError("union `" ++ @typeName(T) ++ "` can only use `SERIAL.fields` when it is a tagged auto union");
                 }
-                _ = findUnionFieldIndex(T, name) orelse @compileError("`SERIAL.fields` on union `" ++ @typeName(T) ++ "` references unknown variant `" ++ name ++ "`");
+                _ = find_union_field_index(T, name) orelse @compileError("`SERIAL.fields` on union `" ++ @typeName(T) ++ "` references unknown variant `" ++ name ++ "`");
             },
             else => @compileError("`SERIAL.fields` is not supported for type `" ++ @typeName(T) ++ "`; use a whole-type `SERIAL` override"),
         }
@@ -183,12 +181,12 @@ fn getSerialInfo(comptime T: type) SerialInfo {
     return .{ .kind = .fields, .field_names = names };
 }
 
-fn hasCustomWholeSerial(comptime T: type) bool {
-    return comptime getSerialInfo(T).kind == .whole;
+fn has_custom_whole_serial(comptime T: type) bool {
+    return comptime get_serial_info(T).kind == .whole;
 }
 
-fn serialInfoFor(comptime T: type) SerialInfo {
-    return comptime getSerialInfo(T);
+fn serial_info_for(comptime T: type) SerialInfo {
+    return comptime get_serial_info(T);
 }
 
 const FieldPlan = struct {
@@ -197,9 +195,9 @@ const FieldPlan = struct {
     custom: bool,
 };
 
-fn structFieldPlanCount(comptime T: type) usize {
+fn struct_field_plan_count(comptime T: type) usize {
     const si = @typeInfo(T).@"struct";
-    const ser = serialInfoFor(T);
+    const ser = serial_info_for(T);
     var count: usize = 0;
     inline for (si.field_names, si.field_attrs, 0..) |fname, attr, i| {
         if (attr.@"comptime") continue;
@@ -213,10 +211,10 @@ fn structFieldPlanCount(comptime T: type) usize {
     return count + ser.field_names.len;
 }
 
-fn structFieldPlan(comptime T: type) [structFieldPlanCount(T)]FieldPlan {
+fn struct_field_plan(comptime T: type) [struct_field_plan_count(T)]FieldPlan {
     const si = @typeInfo(T).@"struct";
-    const ser = serialInfoFor(T);
-    const total = comptime structFieldPlanCount(T);
+    const ser = serial_info_for(T);
+    const total = comptime struct_field_plan_count(T);
     var result: [total]FieldPlan = undefined;
     comptime var out_idx: usize = 0;
     inline for (si.field_names, si.field_types, si.field_attrs) |fname, ftype, attr| {
@@ -231,22 +229,22 @@ fn structFieldPlan(comptime T: type) [structFieldPlanCount(T)]FieldPlan {
         }
     }
     inline for (ser.field_names) |cname| {
-        const fi = findStructFieldIndex(T, cname).?;
+        const fi = find_struct_field_index(T, cname).?;
         result[out_idx] = .{ .name = cname, .typ = si.field_types[fi], .custom = true };
         out_idx += 1;
     }
     return result;
 }
 
-fn hasCustomFieldHandler(comptime T: type, comptime field_name: [:0]const u8) bool {
-    const ser = serialInfoFor(T);
+fn has_custom_field_handler(comptime T: type, comptime field_name: [:0]const u8) bool {
+    const ser = serial_info_for(T);
     inline for (ser.field_names) |cname| {
         if (std.mem.eql(u8, cname, field_name)) return true;
     }
     return false;
 }
 
-fn typeToken(comptime T: type) u64 {
+fn type_token(comptime T: type) u64 {
     comptime var h: u64 = 14695981039346656037;
     const name = @typeName(T);
     for (name) |c| {
@@ -256,14 +254,14 @@ fn typeToken(comptime T: type) u64 {
     return h;
 }
 
-fn intCanonicalBits(comptime T: type) struct { bits: u16, bytes: usize } {
+fn int_canonical_bits(comptime T: type) struct { bits: u16, bytes: usize } {
     if (comptime T == usize) return .{ .bits = 64, .bytes = 8 };
     if (comptime T == isize) return .{ .bits = 64, .bytes = 8 };
     const bits = @typeInfo(T).int.bits;
     return .{ .bits = bits, .bytes = (@as(usize, bits) + 7) / 8 };
 }
 
-fn writeRawLittle(comptime bits: u16, state: anytype, raw: anytype) anyerror!void {
+fn write_raw_little(comptime bits: u16, state: anytype, raw: anytype) anyerror!void {
     const nbytes = (@as(usize, bits) + 7) / 8;
     if (nbytes == 0) return;
     if (nbytes <= 16) {
@@ -272,7 +270,7 @@ fn writeRawLittle(comptime bits: u16, state: anytype, raw: anytype) anyerror!voi
         while (i < nbytes) : (i += 1) {
             buf[i] = @truncate(raw >> @intCast(i * 8));
         }
-        try state.writeBytes(buf[0..nbytes]);
+        try state.write_bytes(buf[0..nbytes]);
         return;
     }
     var i: usize = 0;
@@ -283,17 +281,17 @@ fn writeRawLittle(comptime bits: u16, state: anytype, raw: anytype) anyerror!voi
         while (j < chunk) : (j += 1) {
             tmp[j] = @truncate(raw >> @intCast((i + j) * 8));
         }
-        try state.writeBytes(tmp[0..chunk]);
+        try state.write_bytes(tmp[0..chunk]);
         i += chunk;
     }
 }
 
-fn readRawLittle(comptime bits: u16, comptime U: type, state: anytype) anyerror!U {
+fn read_raw_little(comptime bits: u16, comptime U: type, state: anytype) anyerror!U {
     const nbytes = (@as(usize, bits) + 7) / 8;
     if (nbytes == 0) return 0;
     if (nbytes <= 16) {
         var buf: [16]u8 = undefined;
-        try state.readBytes(buf[0..nbytes]);
+        try state.read_bytes(buf[0..nbytes]);
         var raw: U = 0;
         var i: usize = 0;
         while (i < nbytes) : (i += 1) {
@@ -306,7 +304,7 @@ fn readRawLittle(comptime bits: u16, comptime U: type, state: anytype) anyerror!
     while (i < nbytes) {
         var tmp: [16]u8 = undefined;
         const chunk = @min(@as(usize, 16), nbytes - i);
-        try state.readBytes(tmp[0..chunk]);
+        try state.read_bytes(tmp[0..chunk]);
         var j: usize = 0;
         while (j < chunk) : (j += 1) {
             raw |= @as(U, @truncate(tmp[j])) << @intCast((i + j) * 8);
@@ -316,15 +314,15 @@ fn readRawLittle(comptime bits: u16, comptime U: type, state: anytype) anyerror!
     return raw;
 }
 
-pub fn writeIntCanonical(comptime T: type, state: anytype, value: T) anyerror!void {
+pub fn write_int_canonical(comptime T: type, state: anytype, value: T) anyerror!void {
     if (comptime T == usize) {
         const raw: u64 = @intCast(value);
-        try writeRawLittle(64, state, raw);
+        try write_raw_little(64, state, raw);
         return;
     }
     if (comptime T == isize) {
         const raw: u64 = @bitCast(@as(i64, @intCast(value)));
-        try writeRawLittle(64, state, raw);
+        try write_raw_little(64, state, raw);
         return;
     }
     const ii = @typeInfo(T).int;
@@ -332,26 +330,26 @@ pub fn writeIntCanonical(comptime T: type, state: anytype, value: T) anyerror!vo
     if (bits == 0) return;
     const U = @Int(.unsigned, bits);
     const raw: U = if (ii.signedness == .signed) @bitCast(value) else value;
-    try writeRawLittle(bits, state, raw);
+    try write_raw_little(bits, state, raw);
 }
 
-pub fn readIntCanonical(comptime T: type, state: anytype) anyerror!T {
+pub fn read_int_canonical(comptime T: type, state: anytype) anyerror!T {
     if (comptime T == usize) {
-        const raw = try readRawLittle(64, u64, state);
-        if (raw > std.math.maxInt(usize)) return error.NonCanonicalInteger;
+        const raw = try read_raw_little(64, u64, state);
+        if (raw > std.math.maxInt(usize)) return error.SERIALIZER_NON_CANONICAL_INTEGER;
         return @intCast(raw);
     }
     if (comptime T == isize) {
-        const raw = try readRawLittle(64, u64, state);
+        const raw = try read_raw_little(64, u64, state);
         const signed: i64 = @bitCast(raw);
-        if (signed < std.math.minInt(isize) or signed > std.math.maxInt(isize)) return error.NonCanonicalInteger;
+        if (signed < std.math.minInt(isize) or signed > std.math.maxInt(isize)) return error.SERIALIZER_NON_CANONICAL_INTEGER;
         return @intCast(signed);
     }
     const ii = @typeInfo(T).int;
     const bits = ii.bits;
     if (bits == 0) return 0;
     const U = @Int(.unsigned, bits);
-    const raw = try readRawLittle(bits, U, state);
+    const raw = try read_raw_little(bits, U, state);
     if (ii.signedness == .signed) {
         return @bitCast(raw);
     }
@@ -360,19 +358,19 @@ pub fn readIntCanonical(comptime T: type, state: anytype) anyerror!T {
 
 // Non-byte-width integer decoding needs access to the raw last byte. This variant
 // is used by the state readers so the high-bit canonical check can be performed.
-pub fn readIntCanonicalChecked(comptime T: type, state: anytype) anyerror!T {
-    if (comptime T == usize or T == isize) return readIntCanonical(T, state);
+pub fn read_int_canonical_checked(comptime T: type, state: anytype) anyerror!T {
+    if (comptime T == usize or T == isize) return read_int_canonical(T, state);
     const ii = @typeInfo(T).int;
     const bits = ii.bits;
     if (bits == 0) return 0;
-    if (bits % 8 == 0) return readIntCanonical(T, state);
+    if (bits % 8 == 0) return read_int_canonical(T, state);
     const nbytes = (@as(usize, bits) + 7) / 8;
     var buf: [16]u8 = undefined;
-    if (nbytes > 16) return error.UnsupportedType;
-    try state.readBytes(buf[0..nbytes]);
+    if (nbytes > 16) return error.SERIALIZER_UNSUPPORTED_TYPE;
+    try state.read_bytes(buf[0..nbytes]);
     const rem: usize = bits % 8;
     const mask: u8 = @intCast((@as(usize, 1) << @intCast(rem)) - 1);
-    if ((buf[nbytes - 1] & ~mask) != 0) return error.NonCanonicalInteger;
+    if ((buf[nbytes - 1] & ~mask) != 0) return error.SERIALIZER_NON_CANONICAL_INTEGER;
     const U = @Int(.unsigned, bits);
     var raw: U = 0;
     var i: usize = 0;
@@ -383,51 +381,51 @@ pub fn readIntCanonicalChecked(comptime T: type, state: anytype) anyerror!T {
     return raw;
 }
 
-pub fn writeFloatCanonical(comptime T: type, state: anytype, value: T) anyerror!void {
+pub fn write_float_canonical(comptime T: type, state: anytype, value: T) anyerror!void {
     const bits = @typeInfo(T).float.bits;
     const U = @Int(.unsigned, bits);
     const raw: U = @bitCast(value);
-    try writeRawLittle(bits, state, raw);
+    try write_raw_little(bits, state, raw);
 }
 
-pub fn readFloatCanonical(comptime T: type, state: anytype) anyerror!T {
+pub fn read_float_canonical(comptime T: type, state: anytype) anyerror!T {
     const bits = @typeInfo(T).float.bits;
     const U = @Int(.unsigned, bits);
-    const raw = try readRawLittle(bits, U, state);
+    const raw = try read_raw_little(bits, U, state);
     return @bitCast(raw);
 }
 
-pub fn writeBoolCanonical(state: anytype, value: bool) anyerror!void {
-    try state.writeByte(if (value) 1 else 0);
+pub fn write_bool_canonical(state: anytype, value: bool) anyerror!void {
+    try state.write_byte(if (value) 1 else 0);
 }
 
-pub fn readBoolCanonical(state: anytype) anyerror!bool {
-    const b = try state.readByte();
+pub fn read_bool_canonical(state: anytype) anyerror!bool {
+    const b = try state.read_byte();
     return switch (b) {
         0 => false,
         1 => true,
-        else => error.InvalidBoolByte,
+        else => error.SERIALIZER_INVALID_BOOL_BYTE,
     };
 }
 
-pub fn writeEnumCanonical(comptime E: type, state: anytype, value: E) anyerror!void {
+pub fn write_enum_canonical(comptime E: type, state: anytype, value: E) anyerror!void {
     const tag_type = @typeInfo(E).@"enum".tag_type;
     const raw: tag_type = @intCast(@backingInt(value));
-    try writeIntCanonical(tag_type, state, raw);
+    try write_int_canonical(tag_type, state, raw);
 }
 
-pub fn readEnumCanonical(comptime E: type, state: anytype) anyerror!E {
+pub fn read_enum_canonical(comptime E: type, state: anytype) anyerror!E {
     const info = @typeInfo(E).@"enum";
     const tag_type = info.tag_type;
-    const raw = try readIntCanonicalChecked(tag_type, state);
+    const raw = try read_int_canonical_checked(tag_type, state);
     inline for (info.field_names, info.field_values) |fname, fval| {
         const fv: tag_type = @intCast(fval);
         if (raw == fv) return @field(E, fname);
     }
-    return error.InvalidEnumValue;
+    return error.SERIALIZER_INVALID_ENUM_VALUE;
 }
 
-pub fn writeUleb128(state: anytype, value_in: usize) anyerror!void {
+pub fn write_uleb128(state: anytype, value_in: usize) anyerror!void {
     var value: u64 = @intCast(value_in);
     var buf: [10]u8 = undefined;
     var len: usize = 0;
@@ -439,46 +437,46 @@ pub fn writeUleb128(state: anytype, value_in: usize) anyerror!void {
         len += 1;
         if (value == 0) break;
     }
-    try state.writeBytes(buf[0..len]);
+    try state.write_bytes(buf[0..len]);
 }
 
-pub fn readUleb128(state: anytype) anyerror!usize {
+pub fn read_uleb128(state: anytype) anyerror!usize {
     var result: u64 = 0;
     var count: usize = 0;
     var shift: u6 = 0;
     while (true) {
-        const b = try state.readByte();
-        if (count >= 10) return error.InvalidLengthVarint;
+        const b = try state.read_byte();
+        if (count >= 10) return error.SERIALIZER_INVALID_LENGTH_VARINT;
         const data: u64 = b & 0x7f;
-        if (count == 9 and data > 1) return error.InvalidLengthVarint;
+        if (count == 9 and data > 1) return error.SERIALIZER_INVALID_LENGTH_VARINT;
         result |= data << shift;
         count += 1;
         if ((b & 0x80) == 0) {
-            if (count > 1 and data == 0) return error.InvalidLengthVarint;
-            if (result > std.math.maxInt(usize)) return error.InvalidLengthVarint;
+            if (count > 1 and data == 0) return error.SERIALIZER_INVALID_LENGTH_VARINT;
+            if (result > std.math.maxInt(usize)) return error.SERIALIZER_INVALID_LENGTH_VARINT;
             return @intCast(result);
         }
-        if (count >= 10) return error.InvalidLengthVarint;
+        if (count >= 10) return error.SERIALIZER_INVALID_LENGTH_VARINT;
         shift += 7;
     }
 }
 
-pub fn writeErrorValue(state: anytype, err: anyerror) anyerror!void {
+pub fn write_error_value(state: anytype, err: anyerror) anyerror!void {
     const name = @errorName(err);
-    try writeUleb128(state, name.len);
-    try state.writeBytes(name);
+    try write_uleb128(state, name.len);
+    try state.write_bytes(name);
 }
 
-pub fn readErrorValue(comptime E: type, state: anytype, out: *E) anyerror!void {
+pub fn read_error_value(comptime E: type, state: anytype, out: *E) anyerror!void {
     if (comptime E == anyerror) {
         @compileError("cannot automatically deserialize `anyerror`; use a custom `SERIAL` handler with an explicit error set");
     }
     const info = @typeInfo(E).error_set;
     const names = info.error_names orelse @compileError("cannot automatically deserialize `anyerror`; use a custom `SERIAL` handler with an explicit error set");
-    const len = try state.readLengthChecked();
-    if (len > 1024) return error.InvalidErrorName;
+    const len = try state.read_length_checked();
+    if (len > 1024) return error.SERIALIZER_INVALID_ERROR_NAME;
     var buf: [1024]u8 = undefined;
-    try state.readBytes(buf[0..len]);
+    try state.read_bytes(buf[0..len]);
     const name = buf[0..len];
     inline for (names) |ename| {
         if (std.mem.eql(u8, name, ename)) {
@@ -486,10 +484,10 @@ pub fn readErrorValue(comptime E: type, state: anytype, out: *E) anyerror!void {
             return;
         }
     }
-    return error.InvalidErrorName;
+    return error.SERIALIZER_INVALID_ERROR_NAME;
 }
 
-fn GrowArray(comptime T: type, comptime INLINE_CAP: usize) type {
+fn grow_array(comptime T: type, comptime INLINE_CAP: usize) type {
     return struct {
         const Self = @This();
         inline_buf: [INLINE_CAP]T = undefined,
@@ -514,23 +512,23 @@ fn GrowArray(comptime T: type, comptime INLINE_CAP: usize) type {
             return INLINE_CAP;
         }
 
-        fn allPtr(self: *Self) [*]T {
+        fn all_ptr(self: *Self) [*]T {
             if (self.heap) |h| return h.ptr;
             return &self.inline_buf;
         }
 
         fn items(self: *Self) []T {
-            return self.allPtr()[0..self.len];
+            return self.all_ptr()[0..self.len];
         }
 
-        fn itemsConst(self: *const Self) []const T {
+        fn items_const(self: *const Self) []const T {
             if (self.heap) |h| return h[0..self.len];
             return self.inline_buf[0..self.len];
         }
 
-        fn ensureCapacity(self: *Self, need: usize) anyerror!void {
+        fn ensure_capacity(self: *Self, need: usize) anyerror!void {
             if (need <= self.capacity()) return;
-            const alloc = self.allocator orelse return error.ScratchAllocatorRequired;
+            const alloc = self.allocator orelse return error.SERIALIZER_SCRATCH_ALLOCATOR_REQUIRED;
             var new_cap: usize = if (self.heap) |h| h.len * 2 else INLINE_CAP * 2;
             if (new_cap == 0) new_cap = 1;
             while (new_cap < need) {
@@ -540,22 +538,22 @@ fn GrowArray(comptime T: type, comptime INLINE_CAP: usize) type {
             const new_mem = alloc.alloc(T, new_cap) catch return error.OutOfMemory;
             const old_len = self.len;
             if (old_len > 0) {
-                @memcpy(new_mem[0..old_len], self.itemsConst());
+                @memcpy(new_mem[0..old_len], self.items_const());
             }
             if (self.heap) |h| alloc.free(h);
             self.heap = new_mem;
         }
 
         fn append(self: *Self, item: T) anyerror!void {
-            try self.ensureCapacity(self.len + 1);
-            const p = self.allPtr();
+            try self.ensure_capacity(self.len + 1);
+            const p = self.all_ptr();
             p[self.len] = item;
             self.len += 1;
         }
 
         fn pop(self: *Self) T {
             self.len -= 1;
-            return self.allPtr()[self.len];
+            return self.all_ptr()[self.len];
         }
     };
 }
@@ -592,8 +590,8 @@ const AllocRecord = struct {
     alignment_bytes: usize,
 };
 
-pub fn serializeRoot(comptime DEF: anytype, rw: *DEF.ByteReaderWriter(), value: anytype, options: SerializeOptions) anyerror!void {
-    const State = SerStateFor(DEF);
+pub fn serialize_root(comptime DEF: anytype, rw: *DEF.ByteReaderWriter(), value: anytype, options: SerializeOptions) anyerror!void {
+    const State = ser_state_for(DEF);
     const info = @typeInfo(@TypeOf(value));
     if (info != .pointer or info.pointer.size != .one) {
         @compileError("serialize expects a pointer to the root value (for example `&value` or `ptr`), got `" ++ @typeName(@TypeOf(value)) ++ "`");
@@ -601,27 +599,27 @@ pub fn serializeRoot(comptime DEF: anytype, rw: *DEF.ByteReaderWriter(), value: 
     const RootT = info.pointer.child;
     var state = State.init(rw, options);
     defer state.deinit();
-    try state.runRoot(RootT, opaqueValuePtr(value));
+    try state.run_root(RootT, opaque_value_ptr(value));
 }
 
-pub fn deserializeRoot(comptime DDEF: anytype, rw: *DDEF.ByteReaderWriter(), allocator: AllocAdapter(DDEF.ALLOC_SOURCE), passed_alloc: AllocAdapter(DDEF.ALLOC_SOURCE).PassedAlloc, dest: anytype, options: DeserializeOptions) anyerror!void {
-    const State = DeserStateFor(DDEF);
+pub fn deserialize_root(comptime DDEF: anytype, rw: *DDEF.ByteReaderWriter(), allocator: AllocAdapter(DDEF.ALLOC_SOURCE), passed_alloc: AllocAdapter(DDEF.ALLOC_SOURCE).PassedAlloc, dest: anytype, options: DeserializeOptions) anyerror!void {
+    const State = deser_state_for(DDEF);
     const info = @typeInfo(@TypeOf(dest));
     if (info != .pointer or info.pointer.size != .one) {
         @compileError("deserialize expects a pointer to the destination value (for example `&value`), got `" ++ @typeName(@TypeOf(dest)) ++ "`");
     }
     const RootT = info.pointer.child;
     var state = State.init(rw, allocator, passed_alloc, options);
-    state.setupInternalAllocator();
+    state.setup_internal_allocator();
     defer state.deinit();
-    state.runRootResult(RootT, @ptrCast(@alignCast(dest))) catch |err| {
-        state.rollbackAllocations();
+    state.run_root_result(RootT, @ptrCast(@alignCast(dest))) catch |err| {
+        state.rollback_allocations();
         return err;
     };
 }
 
-pub fn SerializerFor(comptime DEF: anytype) type {
-    const State = SerStateFor(DEF);
+pub fn serializer_for(comptime DEF: anytype) type {
+    const State = ser_state_for(DEF);
     const RW = DEF.ByteReaderWriter();
     return struct {
         const Self = @This();
@@ -631,7 +629,7 @@ pub fn SerializerFor(comptime DEF: anytype) type {
         pub fn rw(self: Self) *RW {
             return self.state.rw;
         }
-        pub fn byteReaderWriter(self: Self) *RW {
+        pub fn byte_reader_writer(self: Self) *RW {
             return self.state.rw;
         }
         pub fn writer(self: Self) *RW {
@@ -646,155 +644,83 @@ pub fn SerializerFor(comptime DEF: anytype) type {
                 @compileError("Serializer.serialize expects a pointer to a value, got `" ++ @typeName(@TypeOf(value)) ++ "`");
             }
             const T = info.pointer.child;
-            try self.state.runValue(T, opaqueValuePtr(value));
+            try self.state.run_value(T, opaque_value_ptr(value));
         }
 
-        pub fn writeByte(self: Self, v: u8) anyerror!void {
-            try self.state.writeByte(v);
-        }
-        pub fn writeBytes(self: Self, bytes: []const u8) anyerror!void {
-            try self.state.writeBytes(bytes);
-        }
-        pub fn writeBool(self: Self, v: bool) anyerror!void {
-            try writeBoolCanonical(self.state, v);
-        }
-        pub fn writeInt(self: Self, comptime T: type, v: T) anyerror!void {
-            try writeIntCanonical(T, self.state, v);
-        }
-        pub fn writeU8(self: Self, v: u8) anyerror!void {
-            try writeIntCanonical(u8, self.state, v);
-        }
-        pub fn writeU16(self: Self, v: u16) anyerror!void {
-            try writeIntCanonical(u16, self.state, v);
-        }
-        pub fn writeU32(self: Self, v: u32) anyerror!void {
-            try writeIntCanonical(u32, self.state, v);
-        }
-        pub fn writeU64(self: Self, v: u64) anyerror!void {
-            try writeIntCanonical(u64, self.state, v);
-        }
-        pub fn writeI8(self: Self, v: i8) anyerror!void {
-            try writeIntCanonical(i8, self.state, v);
-        }
-        pub fn writeI16(self: Self, v: i16) anyerror!void {
-            try writeIntCanonical(i16, self.state, v);
-        }
-        pub fn writeI32(self: Self, v: i32) anyerror!void {
-            try writeIntCanonical(i32, self.state, v);
-        }
-        pub fn writeI64(self: Self, v: i64) anyerror!void {
-            try writeIntCanonical(i64, self.state, v);
-        }
-        pub fn writeFloat(self: Self, comptime T: type, v: T) anyerror!void {
-            try writeFloatCanonical(T, self.state, v);
-        }
-        pub fn writeF32(self: Self, v: f32) anyerror!void {
-            try writeFloatCanonical(f32, self.state, v);
-        }
-        pub fn writeF64(self: Self, v: f64) anyerror!void {
-            try writeFloatCanonical(f64, self.state, v);
-        }
-        pub fn writeEnum(self: Self, comptime E: type, v: E) anyerror!void {
-            try writeEnumCanonical(E, self.state, v);
-        }
-        pub fn writeVarint(self: Self, v: u64) anyerror!void {
-            try writeUleb128(self.state, @intCast(v));
-        }
-        pub fn writeLength(self: Self, v: usize) anyerror!void {
-            try writeUleb128(self.state, v);
-        }
-        pub fn writeString(self: Self, s: []const u8) anyerror!void {
-            try writeUleb128(self.state, s.len);
-            try self.state.writeBytes(s);
-        }
         pub fn write_string(self: Self, s: []const u8) anyerror!void {
-            try self.writeString(s);
+            try write_uleb128(self.state, s.len);
+            try self.state.write_bytes(s);
         }
         pub fn write_bool(self: Self, v: bool) anyerror!void {
-            try writeBoolCanonical(self.state, v);
+            try write_bool_canonical(self.state, v);
         }
         pub fn write_enum(self: Self, comptime E: type, v: E) anyerror!void {
-            try writeEnumCanonical(E, self.state, v);
+            try write_enum_canonical(E, self.state, v);
         }
         pub fn write_float(self: Self, comptime T: type, v: T) anyerror!void {
-            try writeFloatCanonical(T, self.state, v);
+            try write_float_canonical(T, self.state, v);
         }
         pub fn write_bytes(self: Self, bytes: []const u8) anyerror!void {
-            try self.state.writeBytes(bytes);
+            try self.state.write_bytes(bytes);
         }
         pub fn write_byte(self: Self, v: u8) anyerror!void {
-            try self.state.writeByte(v);
+            try self.state.write_byte(v);
         }
         pub fn write_u8(self: Self, v: u8) anyerror!void {
-            try writeIntCanonical(u8, self.state, v);
+            try write_int_canonical(u8, self.state, v);
         }
         pub fn write_u16(self: Self, v: u16) anyerror!void {
-            try writeIntCanonical(u16, self.state, v);
+            try write_int_canonical(u16, self.state, v);
         }
         pub fn write_u32(self: Self, v: u32) anyerror!void {
-            try writeIntCanonical(u32, self.state, v);
+            try write_int_canonical(u32, self.state, v);
         }
         pub fn write_u64(self: Self, v: u64) anyerror!void {
-            try writeIntCanonical(u64, self.state, v);
+            try write_int_canonical(u64, self.state, v);
         }
         pub fn write_i8(self: Self, v: i8) anyerror!void {
-            try writeIntCanonical(i8, self.state, v);
+            try write_int_canonical(i8, self.state, v);
         }
         pub fn write_i16(self: Self, v: i16) anyerror!void {
-            try writeIntCanonical(i16, self.state, v);
+            try write_int_canonical(i16, self.state, v);
         }
         pub fn write_i32(self: Self, v: i32) anyerror!void {
-            try writeIntCanonical(i32, self.state, v);
+            try write_int_canonical(i32, self.state, v);
         }
         pub fn write_i64(self: Self, v: i64) anyerror!void {
-            try writeIntCanonical(i64, self.state, v);
+            try write_int_canonical(i64, self.state, v);
         }
         pub fn write_f32(self: Self, v: f32) anyerror!void {
-            try writeFloatCanonical(f32, self.state, v);
+            try write_float_canonical(f32, self.state, v);
         }
         pub fn write_f64(self: Self, v: f64) anyerror!void {
-            try writeFloatCanonical(f64, self.state, v);
+            try write_float_canonical(f64, self.state, v);
         }
 
         pub fn write_op(self: Self, comptime USAGE: RW.DefWriteOpUsage, comptime ELEM: RW.DefOpElem, comptime QUANT: RW.DefWriteOpQuantity, count: RW.DefWriteOpCountOrVoid(QUANT), comptime LOC: RW.DefOpLocation, offset: RW.DefOpOffset(LOC), comptime ENC: RW.DefOpEncoding, comptime ADV: RW.DefWriteOpAdvance, comptime GROW: RW.DefWriteOpGrow, src: RW.WriteOpSrc(USAGE, ELEM.Type())) anyerror!RW.WriteOpResult(USAGE, ELEM, ENC) {
             return self.rw().write_op(USAGE, ELEM, QUANT, count, LOC, offset, ENC, ADV, GROW, src);
         }
-        pub fn writeOp(self: Self, comptime USAGE: RW.DefWriteOpUsage, comptime ELEM: RW.DefOpElem, comptime QUANT: RW.DefWriteOpQuantity, count: RW.DefWriteOpCountOrVoid(QUANT), comptime LOC: RW.DefOpLocation, offset: RW.DefOpOffset(LOC), comptime ENC: RW.DefOpEncoding, comptime ADV: RW.DefWriteOpAdvance, comptime GROW: RW.DefWriteOpGrow, src: RW.WriteOpSrc(USAGE, ELEM.Type())) anyerror!RW.WriteOpResult(USAGE, ELEM, ENC) {
-            return self.write_op(USAGE, ELEM, QUANT, count, LOC, offset, ENC, ADV, GROW, src);
-        }
-        pub fn writeN(self: Self, count: anytype, src: [*]const u8) anyerror!void {
-            return self.rw().write_n(count, src);
-        }
-        pub fn writeUpToN(self: Self, count: anytype, src: [*]const u8) @TypeOf(self.rw().write_up_to_n(count, src)) {
-            return self.rw().write_up_to_n(count, src);
-        }
-        pub fn writeType(self: Self, comptime T: type, comptime ENDIAN: RW.DefEndianAlias, src: *const T) anyerror!void {
-            return self.rw().write_type(T, ENDIAN, src);
-        }
-        pub fn writePos(self: Self) @TypeOf(self.rw().local_write_pos) {
+        pub fn write_pos(self: Self) @TypeOf(self.rw().local_write_pos) {
             return self.rw().local_write_pos;
         }
-        pub fn readPos(self: Self) @TypeOf(self.rw().local_read_pos) {
+        pub fn read_pos(self: Self) @TypeOf(self.rw().local_read_pos) {
             return self.rw().local_read_pos;
         }
-        pub fn errInfo(self: Self) ?RW.ErrorInfo {
-            return self.rw().err_info;
-        }
-        pub fn writeSeekAbsolute(self: Self, pos: anytype, comptime CLAMP: RW.DefSeekClamp) @TypeOf(self.rw().seek_write_absolute(pos, CLAMP)) {
+        pub fn write_seek_absolute(self: Self, pos: anytype, comptime CLAMP: RW.DefSeekClamp) @TypeOf(self.rw().seek_write_absolute(pos, CLAMP)) {
             return self.rw().seek_write_absolute(pos, CLAMP);
         }
-        pub fn writeSeek(self: Self, comptime ORIGIN: RW.DefSeekOrigin, offset: anytype, comptime CLAMP: RW.DefSeekClamp) @TypeOf(self.rw().seek_write(ORIGIN, offset, CLAMP)) {
+        pub fn write_seek(self: Self, comptime ORIGIN: RW.DefSeekOrigin, offset: anytype, comptime CLAMP: RW.DefSeekClamp) @TypeOf(self.rw().seek_write(ORIGIN, offset, CLAMP)) {
             return self.rw().seek_write(ORIGIN, offset, CLAMP);
         }
 
         pub fn write_int(self: Self, comptime T: type, v: T) anyerror!void {
-            try writeIntCanonical(T, self.state, v);
+            try write_int_canonical(T, self.state, v);
         }
         pub fn write_varint(self: Self, v: u64) anyerror!void {
-            try writeUleb128(self.state, @intCast(v));
+            try write_uleb128(self.state, @intCast(v));
         }
         pub fn write_length(self: Self, v: usize) anyerror!void {
-            try writeUleb128(self.state, v);
+            try write_uleb128(self.state, v);
         }
         pub fn err_info(self: Self) ?RW.ErrorInfo {
             return self.rw().err_info;
@@ -883,14 +809,14 @@ pub fn SerializerFor(comptime DEF: anytype) type {
     };
 }
 
-pub fn SerStateFor(comptime DEF: anytype) type {
+pub fn ser_state_for(comptime DEF: anytype) type {
     const RW = DEF.ByteReaderWriter();
     return struct {
         const Self = @This();
-        const Serializer = SerializerFor(DEF);
-        const NodeList = GrowArray(SerNode, 64);
-        const ExtentList = GrowArray(Extent, 64);
-        const FrameStack = GrowArray(Frame, 128);
+        const Serializer = serializer_for(DEF);
+        const NodeList = grow_array(SerNode, 64);
+        const ExtentList = grow_array(Extent, 64);
+        const FrameStack = grow_array(Frame, 128);
 
         rw: *RW,
         options: SerializeOptions,
@@ -920,50 +846,50 @@ pub fn SerStateFor(comptime DEF: anytype) type {
             return .{ .state = self };
         }
 
-        pub fn writeByte(self: *Self, b: u8) anyerror!void {
+        pub fn write_byte(self: *Self, b: u8) anyerror!void {
             var buf: [1]u8 = .{b};
             try self.rw.write_n(1, &buf);
         }
 
-        pub fn writeBytes(self: *Self, bytes: []const u8) anyerror!void {
+        pub fn write_bytes(self: *Self, bytes: []const u8) anyerror!void {
             if (bytes.len == 0) return;
             try self.rw.write_n(@intCast(bytes.len), bytes.ptr);
         }
 
-        fn checkDepth(self: *Self) anyerror!void {
-            if (self.stack.len + self.custom_depth >= self.options.max_depth) return error.DepthLimitExceeded;
+        fn check_depth(self: *Self) anyerror!void {
+            if (self.stack.len + self.custom_depth >= self.options.max_depth) return error.SERIALIZER_DEPTH_LIMIT_EXCEEDED;
         }
 
-        fn lookupNode(self: *Self, addr: usize) ?usize {
-            for (self.nodes.itemsConst()) |n| {
+        fn lookup_node(self: *Self, addr: usize) ?usize {
+            for (self.nodes.items_const()) |n| {
                 if (n.addr == addr) return n.id;
             }
             return null;
         }
 
-        fn isInsideExtent(self: *Self, addr: usize) bool {
-            for (self.extents.itemsConst()) |e| {
+        fn is_inside_extent(self: *Self, addr: usize) bool {
+            for (self.extents.items_const()) |e| {
                 if (addr >= e.start and addr < e.end) return true;
             }
             return false;
         }
 
-        fn addNode(self: *Self, addr: usize) anyerror!usize {
-            if (self.nodes.len >= self.options.max_pointer_nodes) return error.PointerNodeLimitExceeded;
+        fn add_node(self: *Self, addr: usize) anyerror!usize {
+            if (self.nodes.len >= self.options.max_pointer_nodes) return error.SERIALIZER_POINTER_NODE_LIMIT_EXCEEDED;
             const id = self.next_node_id;
             try self.nodes.append(.{ .addr = addr, .id = id });
             self.next_node_id += 1;
             return id;
         }
 
-        fn addExtentFor(self: *Self, addr: usize, size: usize) anyerror!void {
+        fn add_extent_for(self: *Self, addr: usize, size: usize) anyerror!void {
             if (size == 0) return;
             const end = std.math.add(usize, addr, size) catch return;
             try self.extents.append(.{ .start = addr, .end = end });
         }
 
-        fn invokeCustomWhole(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
-            try self.checkDepth();
+        fn invoke_custom_whole(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
+            try self.check_depth();
             self.custom_depth += 1;
             defer self.custom_depth -= 1;
             const S = @field(T, "SERIAL");
@@ -971,8 +897,8 @@ pub fn SerStateFor(comptime DEF: anytype) type {
             try S.serialize(p, DEF, self.serializer());
         }
 
-        fn invokeCustomField(self: *Self, comptime ParentT: type, comptime FieldT: type, comptime field_name: [:0]const u8, field_ptr: *const FieldT, parent_ptr: *const ParentT) anyerror!void {
-            try self.checkDepth();
+        fn invoke_custom_field(self: *Self, comptime ParentT: type, comptime FieldT: type, comptime field_name: [:0]const u8, field_ptr: *const FieldT, parent_ptr: *const ParentT) anyerror!void {
+            try self.check_depth();
             self.custom_depth += 1;
             defer self.custom_depth -= 1;
             const F = @field(@field(ParentT, "SERIAL"), "fields");
@@ -980,25 +906,25 @@ pub fn SerStateFor(comptime DEF: anytype) type {
             try H.serialize(field_ptr, parent_ptr, DEF, self.serializer());
         }
 
-        fn pushValue(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
-            if (comptime hasCustomWholeSerial(T)) {
-                try self.invokeCustomWhole(T, ptr);
+        fn push_value(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
+            if (comptime has_custom_whole_serial(T)) {
+                try self.invoke_custom_whole(T, ptr);
                 return;
             }
-            try self.checkDepth();
+            try self.check_depth();
             try self.stack.append(.{
-                .step = stepFor(T),
+                .step = step_for(T),
                 .ptr = ptr,
             });
         }
 
-        fn runValue(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
+        fn run_value(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
             const base = self.stack.len;
-            try self.pushValue(T, ptr);
-            try self.runStack(base);
+            try self.push_value(T, ptr);
+            try self.run_stack(base);
         }
 
-        fn runStack(self: *Self, base: usize) anyerror!void {
+        fn run_stack(self: *Self, base: usize) anyerror!void {
             while (self.stack.len > base) {
                 const top_idx = self.stack.len - 1;
                 var frame_ptr = &self.stack.items()[top_idx];
@@ -1009,63 +935,63 @@ pub fn SerStateFor(comptime DEF: anytype) type {
             }
         }
 
-        fn runRoot(self: *Self, comptime RootT: type, root_ptr: *anyopaque) anyerror!void {
-            if (self.options.max_pointer_nodes == 0) return error.PointerNodeLimitExceeded;
+        fn run_root(self: *Self, comptime RootT: type, root_ptr: *anyopaque) anyerror!void {
+            if (self.options.max_pointer_nodes == 0) return error.SERIALIZER_POINTER_NODE_LIMIT_EXCEEDED;
             try self.nodes.append(.{ .addr = @intFromPtr(root_ptr), .id = 0 });
-            try self.addExtentFor(@intFromPtr(root_ptr), @sizeOf(RootT));
-            try self.runValue(RootT, root_ptr);
+            try self.add_extent_for(@intFromPtr(root_ptr), @sizeOf(RootT));
+            try self.run_value(RootT, root_ptr);
         }
 
-        fn stepFor(comptime T: type) *const fn (state: *anyopaque, frame: *Frame) anyerror!bool {
+        fn step_for(comptime T: type) *const fn (state: *anyopaque, frame: *Frame) anyerror!bool {
             return &struct {
                 fn step(state_opaque: *anyopaque, frame: *Frame) anyerror!bool {
                     const state: *Self = @ptrCast(@alignCast(state_opaque));
-                    return stepImpl(T, state, frame);
+                    return step_impl(T, state, frame);
                 }
             }.step;
         }
 
-        fn constPtr(comptime T: type, frame: *Frame) *const T {
+        fn const_ptr(comptime T: type, frame: *Frame) *const T {
             return @ptrCast(@alignCast(frame.ptr));
         }
 
-        fn mutPtr(comptime T: type, frame: *Frame) *T {
+        fn mut_ptr(comptime T: type, frame: *Frame) *T {
             return @ptrCast(@alignCast(frame.ptr));
         }
 
-        fn stepImpl(comptime T: type, state: *Self, frame: *Frame) anyerror!bool {
+        fn step_impl(comptime T: type, state: *Self, frame: *Frame) anyerror!bool {
             switch (@typeInfo(T)) {
                 .void => return true,
                 .bool => {
-                    const p = constPtr(T, frame);
-                    try writeBoolCanonical(state, p.*);
+                    const p = const_ptr(T, frame);
+                    try write_bool_canonical(state, p.*);
                     return true;
                 },
                 .int => {
-                    const p = constPtr(T, frame);
-                    try writeIntCanonical(T, state, p.*);
+                    const p = const_ptr(T, frame);
+                    try write_int_canonical(T, state, p.*);
                     return true;
                 },
                 .float => {
-                    const p = constPtr(T, frame);
-                    try writeFloatCanonical(T, state, p.*);
+                    const p = const_ptr(T, frame);
+                    try write_float_canonical(T, state, p.*);
                     return true;
                 },
                 .@"enum" => {
-                    const p = constPtr(T, frame);
-                    try writeEnumCanonical(T, state, p.*);
+                    const p = const_ptr(T, frame);
+                    try write_enum_canonical(T, state, p.*);
                     return true;
                 },
                 .optional => |opt| {
                     if (frame.index == 0) {
-                        const p = constPtr(T, frame);
+                        const p = const_ptr(T, frame);
                         if (p.*) |*payload| {
-                            try state.writeByte(1);
+                            try state.write_byte(1);
                             frame.index = 1;
-                            try state.pushValue(opt.child, @ptrCast(@constCast(payload)));
+                            try state.push_value(opt.child, @ptrCast(@constCast(payload)));
                             return false;
                         } else {
-                            try state.writeByte(0);
+                            try state.write_byte(0);
                             return true;
                         }
                     }
@@ -1073,68 +999,68 @@ pub fn SerStateFor(comptime DEF: anytype) type {
                 },
                 .error_union => |eu| {
                     if (frame.index == 0) {
-                        const p = constPtr(T, frame);
+                        const p = const_ptr(T, frame);
                         if (p.*) |*payload| {
-                            try state.writeByte(0);
+                            try state.write_byte(0);
                             frame.index = 1;
-                            try state.pushValue(eu.payload, @ptrCast(@constCast(payload)));
+                            try state.push_value(eu.payload, @ptrCast(@constCast(payload)));
                             return false;
                         } else |err| {
-                            try state.writeByte(1);
-                            try writeErrorValue(state, err);
+                            try state.write_byte(1);
+                            try write_error_value(state, err);
                             return true;
                         }
                     }
                     return frame.index == 1;
                 },
                 .error_set => {
-                    const p = constPtr(T, frame);
+                    const p = const_ptr(T, frame);
                     const err: anyerror = p.*;
-                    try writeErrorValue(state, err);
+                    try write_error_value(state, err);
                     return true;
                 },
                 .array => |arr| {
                     if (frame.index >= arr.len) return true;
-                    const p = constPtr(T, frame);
+                    const p = const_ptr(T, frame);
                     const idx = frame.index;
                     frame.index = idx + 1;
-                    try state.pushValue(arr.child, @ptrCast(@constCast(&p.*[idx])));
+                    try state.push_value(arr.child, @ptrCast(@constCast(&p.*[idx])));
                     return false;
                 },
                 .vector => |vec| {
-                    const p = constPtr(T, frame);
+                    const p = const_ptr(T, frame);
                     const v = p.*;
                     inline for (0..vec.len) |i| {
                         var lane = v[i];
-                        try state.runValue(vec.child, @ptrCast(&lane));
+                        try state.run_value(vec.child, @ptrCast(&lane));
                     }
                     return true;
                 },
                 .@"struct" => |si| {
                     if (si.layout == .@"packed") {
-                        const p = constPtr(T, frame);
+                        const p = const_ptr(T, frame);
                         inline for (si.field_names, si.field_attrs) |fname, attr| {
                             if (attr.@"comptime") continue;
                             const fval = @field(p.*, fname);
                             const F = @TypeOf(fval);
                             var tmp: F = fval;
-                            try state.runValue(F, @ptrCast(&tmp));
+                            try state.run_value(F, @ptrCast(&tmp));
                         }
                         return true;
                     }
-                    const plan = comptime structFieldPlan(T);
+                    const plan = comptime struct_field_plan(T);
                     const idx = frame.index;
                     if (idx >= plan.len) return true;
-                    const p = constPtr(T, frame);
+                    const p = const_ptr(T, frame);
                     frame.index = idx + 1;
                     inline for (plan, 0..) |fp, i| {
                         if (idx == i) {
                             if (fp.custom) {
                                 const field_ptr: *const fp.typ = &@field(p.*, fp.name);
-                                try state.invokeCustomField(T, fp.typ, fp.name, field_ptr, p);
+                                try state.invoke_custom_field(T, fp.typ, fp.name, field_ptr, p);
                             } else {
                                 const field_ptr: *const fp.typ = &@field(p.*, fp.name);
-                                try state.pushValue(fp.typ, @ptrCast(@constCast(field_ptr)));
+                                try state.push_value(fp.typ, @ptrCast(@constCast(field_ptr)));
                             }
                             return false;
                         }
@@ -1147,21 +1073,21 @@ pub fn SerStateFor(comptime DEF: anytype) type {
                     }
                     if (frame.index == 1) return true;
                     const tag_type = ui.tag_type.?;
-                    const p = constPtr(T, frame);
+                    const p = const_ptr(T, frame);
                     const active = std.meta.activeTag(p.*);
                     const active_int = @backingInt(active);
                     // Encode tag value using enum codec.
-                    try writeEnumCanonical(tag_type, state, active);
+                    try write_enum_canonical(tag_type, state, active);
                     inline for (ui.field_names, ui.field_types) |fname, ftype| {
                         const variant_tag = @field(tag_type, fname);
                         if (active_int == @backingInt(variant_tag)) {
                             const field_ptr: *const ftype = &@field(p.*, fname);
-                            if (comptime hasCustomFieldHandler(T, fname)) {
-                                try state.invokeCustomField(T, ftype, fname, field_ptr, p);
+                            if (comptime has_custom_field_handler(T, fname)) {
+                                try state.invoke_custom_field(T, ftype, fname, field_ptr, p);
                                 return true;
                             }
                             frame.index = 1;
-                            try state.pushValue(ftype, @ptrCast(@constCast(field_ptr)));
+                            try state.push_value(ftype, @ptrCast(@constCast(field_ptr)));
                             return false;
                         }
                     }
@@ -1174,33 +1100,33 @@ pub fn SerStateFor(comptime DEF: anytype) type {
                     switch (ptr.size) {
                         .one => {
                             if (frame.index == 1) return true;
-                            const p = constPtr(T, frame);
+                            const p = const_ptr(T, frame);
                             const target = p.*;
                             const addr = @intFromPtr(target);
-                            if (state.lookupNode(addr)) |id| {
-                                try state.writeByte(SER_BYTE_SEEN);
-                                try writeUleb128(state, id);
+                            if (state.lookup_node(addr)) |id| {
+                                try state.write_byte(SER_BYTE_SEEN);
+                                try write_uleb128(state, id);
                                 return true;
                             }
-                            if (state.isInsideExtent(addr)) return error.InteriorPointerNotSupported;
-                            _ = try state.addNode(addr);
-                            try state.addExtentFor(addr, @sizeOf(ptr.child));
-                            try state.writeByte(SER_BYTE_NEW);
+                            if (state.is_inside_extent(addr)) return error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED;
+                            _ = try state.add_node(addr);
+                            try state.add_extent_for(addr, @sizeOf(ptr.child));
+                            try state.write_byte(SER_BYTE_NEW);
                             frame.index = 1;
-                            try state.pushValue(ptr.child, @ptrCast(@constCast(target)));
+                            try state.push_value(ptr.child, @ptrCast(@constCast(target)));
                             return false;
                         },
                         .slice => {
-                            const p = constPtr(T, frame);
+                            const p = const_ptr(T, frame);
                             if (frame.index == 0) {
                                 const slice_val = p.*;
-                                if (slice_val.len > state.options.max_slice_elements) return error.SliceElementLimitExceeded;
-                                try writeUleb128(state, slice_val.len);
+                                if (slice_val.len > state.options.max_slice_elements) return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
+                                try write_uleb128(state, slice_val.len);
                                 if (slice_val.len > 0) {
                                     const elem_size = @sizeOf(ptr.child);
                                     if (elem_size > 0) {
-                                        const total = std.math.mul(usize, slice_val.len, elem_size) catch return error.SliceElementLimitExceeded;
-                                        try state.addExtentFor(@intFromPtr(slice_val.ptr), total);
+                                        const total = std.math.mul(usize, slice_val.len, elem_size) catch return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
+                                        try state.add_extent_for(@intFromPtr(slice_val.ptr), total);
                                     }
                                 }
                                 frame.aux = slice_val.len;
@@ -1213,23 +1139,23 @@ pub fn SerStateFor(comptime DEF: anytype) type {
                             const idx = frame.index;
                             frame.index = idx + 1;
                             const slice_val = p.*;
-                            try state.pushValue(ptr.child, @ptrCast(@constCast(&slice_val[idx])));
+                            try state.push_value(ptr.child, @ptrCast(@constCast(&slice_val[idx])));
                             return false;
                         },
                         .many => {
                             if (ptr.sentinel_ptr == null) {
                                 @compileError("automatic serialization does not support unsized many-pointer type `" ++ @typeName(T) ++ "`; use a slice or define a custom `SERIAL` handler");
                             }
-                            const p = constPtr(T, frame);
+                            const p = const_ptr(T, frame);
                             const sentinel = comptime ptr.sentinel().?;
                             if (frame.index == 0 and (frame.flags & 1) == 0) {
                                 const mp = p.*;
                                 var len: usize = 0;
                                 while (len <= state.options.max_slice_elements) : (len += 1) {
                                     if (mp[len] == sentinel) break;
-                                } else return error.SliceElementLimitExceeded;
-                                if (len > state.options.max_slice_elements) return error.SliceElementLimitExceeded;
-                                try writeUleb128(state, len);
+                                } else return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
+                                if (len > state.options.max_slice_elements) return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
+                                try write_uleb128(state, len);
                                 frame.aux = len;
                                 frame.index = 0;
                                 frame.flags |= 1;
@@ -1239,7 +1165,7 @@ pub fn SerStateFor(comptime DEF: anytype) type {
                             const idx = frame.index;
                             frame.index = idx + 1;
                             const mp = p.*;
-                            try state.pushValue(ptr.child, @ptrCast(@constCast(&mp[idx])));
+                            try state.push_value(ptr.child, @ptrCast(@constCast(&mp[idx])));
                             return false;
                         },
                         .c => @compileError("automatic serialization does not support C pointer type `" ++ @typeName(T) ++ "`; define a custom `SERIAL` handler"),
@@ -1253,8 +1179,8 @@ pub fn SerStateFor(comptime DEF: anytype) type {
     };
 }
 
-pub fn DeserializerFor(comptime DDEF: anytype) type {
-    const State = DeserStateFor(DDEF);
+pub fn deserializer_for(comptime DDEF: anytype) type {
+    const State = deser_state_for(DDEF);
     const RW = DDEF.ByteReaderWriter();
     const ALLOC = DDEF.ALLOC_SOURCE;
     const Adapter = AllocAdapter(ALLOC);
@@ -1266,7 +1192,7 @@ pub fn DeserializerFor(comptime DDEF: anytype) type {
         pub fn rw(self: Self) *RW {
             return self.state.rw;
         }
-        pub fn byteReaderWriter(self: Self) *RW {
+        pub fn byte_reader_writer(self: Self) *RW {
             return self.state.rw;
         }
         pub fn reader(self: Self) *RW {
@@ -1275,48 +1201,26 @@ pub fn DeserializerFor(comptime DDEF: anytype) type {
         pub fn options(self: Self) *const DeserializeOptions {
             return &self.state.options;
         }
-        pub fn allocatorAdapter(self: Self) Adapter {
-            return self.state.alloc_adapter;
-        }
-        pub fn passedAlloc(self: Self) Adapter.PassedAlloc {
-            return self.state.passed_alloc;
-        }
         pub fn deserialize(self: Self, value: anytype) anyerror!void {
             const info = @typeInfo(@TypeOf(value));
             if (info != .pointer or info.pointer.size != .one) {
                 @compileError("Deserializer.deserialize expects a pointer to a value, got `" ++ @typeName(@TypeOf(value)) ++ "`");
             }
             const T = info.pointer.child;
-            try self.state.runValue(T, @ptrCast(@alignCast(value)));
+            try self.state.run_value(T, @ptrCast(@alignCast(value)));
         }
 
-        pub fn allocRaw(self: Self, comptime align_bytes: usize, byte_len: usize) anyerror![]u8 {
-            return self.state.allocTracked(align_bytes, byte_len);
-        }
-        pub fn allocBytes(self: Self, byte_len: usize) anyerror![]u8 {
-            return self.state.allocTracked(1, byte_len);
-        }
-        pub fn allocTypes(self: Self, comptime T: type, count: usize) anyerror![]T {
-            return self.state.allocTypesAligned(T, count, @alignOf(T));
-        }
-        pub fn allocTypesWithAlign(self: Self, comptime T: type, count: usize, comptime align_bytes: usize) anyerror![]T {
-            return self.state.allocTypesAligned(T, count, align_bytes);
+        pub fn alloc_raw(self: Self, comptime align_bytes: usize, byte_len: usize) anyerror![]u8 {
+            return self.state.alloc_tracked(align_bytes, byte_len);
         }
         pub fn create(self: Self, comptime T: type) anyerror!*T {
             const align_bytes = comptime @max(@alignOf(T), 1);
-            const slice = try self.allocTypesWithAlign(T, 1, align_bytes);
+            const slice = try self.alloc_types_with_align(T, 1, align_bytes);
             return &slice[0];
-        }
-        pub fn freeBytes(self: Self, bytes: []u8) void {
-            self.state.freeTracked(@intFromPtr(bytes.ptr), bytes.len * @sizeOf(u8));
-        }
-        pub fn freeTypes(self: Self, comptime T: type, values: []T) void {
-            _ = @sizeOf(T);
-            self.state.freeTracked(@intFromPtr(values.ptr), values.len);
         }
         pub fn destroy(self: Self, comptime T: type, ptr: *T) void {
             _ = @sizeOf(T);
-            self.state.freeTracked(@intFromPtr(ptr), 1);
+            self.state.free_tracked(@intFromPtr(ptr), 1);
         }
         pub fn allocator_adapter(self: Self) Adapter {
             return self.state.alloc_adapter;
@@ -1325,184 +1229,109 @@ pub fn DeserializerFor(comptime DDEF: anytype) type {
             return self.state.passed_alloc;
         }
         pub fn alloc_bytes(self: Self, byte_len: usize) anyerror![]u8 {
-            return self.state.allocTracked(1, byte_len);
+            return self.state.alloc_tracked(1, byte_len);
         }
         pub fn alloc_types(self: Self, comptime T: type, count: usize) anyerror![]T {
-            return self.state.allocTypesAligned(T, count, @alignOf(T));
+            return self.state.alloc_types_aligned(T, count, @alignOf(T));
         }
         pub fn alloc_types_with_align(self: Self, comptime T: type, count: usize, comptime align_bytes: usize) anyerror![]T {
-            return self.state.allocTypesAligned(T, count, align_bytes);
+            return self.state.alloc_types_aligned(T, count, align_bytes);
         }
         pub fn free_bytes(self: Self, bytes: []u8) void {
-            self.state.freeTracked(@intFromPtr(bytes.ptr), bytes.len);
+            self.state.free_tracked(@intFromPtr(bytes.ptr), bytes.len);
         }
         pub fn free_types(self: Self, comptime T: type, values: []T) void {
             _ = @sizeOf(T);
-            self.state.freeTracked(@intFromPtr(values.ptr), values.len);
+            self.state.free_tracked(@intFromPtr(values.ptr), values.len);
         }
 
-        pub fn readByte(self: Self) anyerror!u8 {
-            return self.state.readByte();
-        }
-        pub fn readBytes(self: Self, buf: []u8) anyerror!void {
-            try self.state.readBytes(buf);
-        }
-        pub fn readBool(self: Self) anyerror!bool {
-            return readBoolCanonical(self.state);
-        }
-        pub fn readInt(self: Self, comptime T: type) anyerror!T {
-            return readIntCanonicalChecked(T, self.state);
-        }
-        pub fn readU8(self: Self) anyerror!u8 {
-            return readIntCanonicalChecked(u8, self.state);
-        }
-        pub fn readU16(self: Self) anyerror!u16 {
-            return readIntCanonicalChecked(u16, self.state);
-        }
-        pub fn readU32(self: Self) anyerror!u32 {
-            return readIntCanonicalChecked(u32, self.state);
-        }
-        pub fn readU64(self: Self) anyerror!u64 {
-            return readIntCanonicalChecked(u64, self.state);
-        }
-        pub fn readI8(self: Self) anyerror!i8 {
-            return readIntCanonicalChecked(i8, self.state);
-        }
-        pub fn readI16(self: Self) anyerror!i16 {
-            return readIntCanonicalChecked(i16, self.state);
-        }
-        pub fn readI32(self: Self) anyerror!i32 {
-            return readIntCanonicalChecked(i32, self.state);
-        }
-        pub fn readI64(self: Self) anyerror!i64 {
-            return readIntCanonicalChecked(i64, self.state);
-        }
-        pub fn readFloat(self: Self, comptime T: type) anyerror!T {
-            return readFloatCanonical(T, self.state);
-        }
-        pub fn readF32(self: Self) anyerror!f32 {
-            return readFloatCanonical(f32, self.state);
-        }
-        pub fn readF64(self: Self) anyerror!f64 {
-            return readFloatCanonical(f64, self.state);
-        }
-        pub fn readEnum(self: Self, comptime E: type) anyerror!E {
-            return readEnumCanonical(E, self.state);
-        }
-        pub fn readVarint(self: Self) anyerror!u64 {
-            return @intCast(try readUleb128(self.state));
-        }
-        pub fn readLength(self: Self) anyerror!usize {
-            return self.state.readLengthChecked();
-        }
-        pub fn readScalar(self: Self, comptime T: type) anyerror!T {
+        pub fn read_scalar(self: Self, comptime T: type) anyerror!T {
             switch (@typeInfo(T)) {
-                .bool => return readBoolCanonical(self.state),
-                .int => return readIntCanonicalChecked(T, self.state),
-                .float => return readFloatCanonical(T, self.state),
-                .@"enum" => return readEnumCanonical(T, self.state),
-                else => @compileError("readScalar does not support type `" ++ @typeName(T) ++ "`"),
+                .bool => return read_bool_canonical(self.state),
+                .int => return read_int_canonical_checked(T, self.state),
+                .float => return read_float_canonical(T, self.state),
+                .@"enum" => return read_enum_canonical(T, self.state),
+                else => @compileError("read_scalar does not support type `" ++ @typeName(T) ++ "`"),
             }
         }
         pub fn read_byte(self: Self) anyerror!u8 {
-            return self.state.readByte();
+            return self.state.read_byte();
         }
         pub fn read_bool(self: Self) anyerror!bool {
-            return readBoolCanonical(self.state);
+            return read_bool_canonical(self.state);
         }
         pub fn read_float(self: Self, comptime T: type) anyerror!T {
-            return readFloatCanonical(T, self.state);
+            return read_float_canonical(T, self.state);
         }
         pub fn read_enum(self: Self, comptime E: type) anyerror!E {
-            return readEnumCanonical(E, self.state);
+            return read_enum_canonical(E, self.state);
         }
         pub fn read_bytes(self: Self, buf: []u8) anyerror!void {
-            try self.state.readBytes(buf);
+            try self.state.read_bytes(buf);
         }
         pub fn read_u8(self: Self) anyerror!u8 {
-            return readIntCanonicalChecked(u8, self.state);
+            return read_int_canonical_checked(u8, self.state);
         }
         pub fn read_u16(self: Self) anyerror!u16 {
-            return readIntCanonicalChecked(u16, self.state);
+            return read_int_canonical_checked(u16, self.state);
         }
         pub fn read_u32(self: Self) anyerror!u32 {
-            return readIntCanonicalChecked(u32, self.state);
+            return read_int_canonical_checked(u32, self.state);
         }
         pub fn read_u64(self: Self) anyerror!u64 {
-            return readIntCanonicalChecked(u64, self.state);
+            return read_int_canonical_checked(u64, self.state);
         }
         pub fn read_i8(self: Self) anyerror!i8 {
-            return readIntCanonicalChecked(i8, self.state);
+            return read_int_canonical_checked(i8, self.state);
         }
         pub fn read_i16(self: Self) anyerror!i16 {
-            return readIntCanonicalChecked(i16, self.state);
+            return read_int_canonical_checked(i16, self.state);
         }
         pub fn read_i32(self: Self) anyerror!i32 {
-            return readIntCanonicalChecked(i32, self.state);
+            return read_int_canonical_checked(i32, self.state);
         }
         pub fn read_i64(self: Self) anyerror!i64 {
-            return readIntCanonicalChecked(i64, self.state);
+            return read_int_canonical_checked(i64, self.state);
         }
         pub fn read_f32(self: Self) anyerror!f32 {
-            return readFloatCanonical(f32, self.state);
+            return read_float_canonical(f32, self.state);
         }
         pub fn read_f64(self: Self) anyerror!f64 {
-            return readFloatCanonical(f64, self.state);
+            return read_float_canonical(f64, self.state);
         }
 
         pub fn read_op(self: Self, comptime USAGE: RW.DefReadOpUsage, comptime ELEM: RW.DefOpElem, comptime QUANT: RW.DefReadOpQuantity, count: RW.DefReadOpDelimOrCount(QUANT, ELEM.Type()), comptime LOC: RW.DefOpLocation, offset: RW.DefOpOffset(LOC), comptime ENC: RW.DefOpEncoding, comptime ADV: RW.DefReadOpAdvance, comptime STREAM: RW.DefReadOpStreamIn, dest: RW.ReadOpDest(USAGE, ELEM.Type())) anyerror!RW.ReadOpResult(USAGE, ELEM, ENC) {
             return self.rw().read_op(USAGE, ELEM, QUANT, count, LOC, offset, ENC, ADV, STREAM, dest);
         }
-        pub fn readOp(self: Self, comptime USAGE: RW.DefReadOpUsage, comptime ELEM: RW.DefOpElem, comptime QUANT: RW.DefReadOpQuantity, count: RW.DefReadOpDelimOrCount(QUANT, ELEM.Type()), comptime LOC: RW.DefOpLocation, offset: RW.DefOpOffset(LOC), comptime ENC: RW.DefOpEncoding, comptime ADV: RW.DefReadOpAdvance, comptime STREAM: RW.DefReadOpStreamIn, dest: RW.ReadOpDest(USAGE, ELEM.Type())) anyerror!RW.ReadOpResult(USAGE, ELEM, ENC) {
-            return self.read_op(USAGE, ELEM, QUANT, count, LOC, offset, ENC, ADV, STREAM, dest);
-        }
-        pub fn readN(self: Self, count: anytype, dest: [*]u8) anyerror!void {
-            return self.rw().read_n(count, dest);
-        }
-        pub fn readUpToN(self: Self, count: anytype, dest: [*]u8) @TypeOf(self.rw().read_up_to_n(count, dest)) {
-            return self.rw().read_up_to_n(count, dest);
-        }
-        pub fn readType(self: Self, comptime T: type, comptime ENDIAN: RW.DefEndianAlias, dest: *T) anyerror!void {
-            return self.rw().read_type(T, ENDIAN, dest);
-        }
-        pub fn peekN(self: Self, count: anytype, dest: [*]u8) anyerror!void {
-            return self.rw().peek_n(count, dest);
-        }
-        pub fn skipReadN(self: Self, count: anytype) anyerror!void {
-            return self.rw().skip_read_n(count);
-        }
-        pub fn readPos(self: Self) @TypeOf(self.rw().local_read_pos) {
+        pub fn read_pos(self: Self) @TypeOf(self.rw().local_read_pos) {
             return self.rw().local_read_pos;
         }
-        pub fn writePos(self: Self) @TypeOf(self.rw().local_write_pos) {
+        pub fn write_pos(self: Self) @TypeOf(self.rw().local_write_pos) {
             return self.rw().local_write_pos;
         }
-        pub fn errInfo(self: Self) ?RW.ErrorInfo {
-            return self.rw().err_info;
-        }
-        pub fn readSeekAbsolute(self: Self, pos: anytype, comptime CLAMP: RW.DefSeekClamp) @TypeOf(self.rw().seek_read_absolute(pos, CLAMP)) {
+        pub fn read_seek_absolute(self: Self, pos: anytype, comptime CLAMP: RW.DefSeekClamp) @TypeOf(self.rw().seek_read_absolute(pos, CLAMP)) {
             return self.rw().seek_read_absolute(pos, CLAMP);
         }
-        pub fn readSeek(self: Self, comptime ORIGIN: RW.DefSeekOrigin, offset: anytype, comptime CLAMP: RW.DefSeekClamp) @TypeOf(self.rw().seek_read(ORIGIN, offset, CLAMP)) {
+        pub fn read_seek(self: Self, comptime ORIGIN: RW.DefSeekOrigin, offset: anytype, comptime CLAMP: RW.DefSeekClamp) @TypeOf(self.rw().seek_read(ORIGIN, offset, CLAMP)) {
             return self.rw().seek_read(ORIGIN, offset, CLAMP);
         }
 
         pub fn read_int(self: Self, comptime T: type) anyerror!T {
-            return readIntCanonicalChecked(T, self.state);
+            return read_int_canonical_checked(T, self.state);
         }
         pub fn read_varint(self: Self) anyerror!u64 {
-            return @intCast(try readUleb128(self.state));
+            return @intCast(try read_uleb128(self.state));
         }
         pub fn read_length(self: Self) anyerror!usize {
-            return self.state.readLengthChecked();
+            return self.state.read_length_checked();
         }
         pub fn err_info(self: Self) ?RW.ErrorInfo {
             return self.rw().err_info;
         }
-        pub fn pointerNodeCount(self: Self) usize {
+        pub fn pointer_node_count(self: Self) usize {
             return self.state.nodes.len;
         }
-        pub fn pointerNodeAddress(self: Self, id: usize) ?usize {
+        pub fn pointer_node_address(self: Self, id: usize) ?usize {
             if (id < self.state.nodes.len) return @intFromPtr(self.state.nodes.items()[id].ptr);
             return null;
         }
@@ -1575,16 +1404,16 @@ pub fn DeserializerFor(comptime DDEF: anytype) type {
     };
 }
 
-pub fn DeserStateFor(comptime DDEF: anytype) type {
+pub fn deser_state_for(comptime DDEF: anytype) type {
     const RW = DDEF.ByteReaderWriter();
     const ALLOC = DDEF.ALLOC_SOURCE;
     const Adapter = AllocAdapter(ALLOC);
     return struct {
         const Self = @This();
-        const Deserializer = DeserializerFor(DDEF);
-        const NodeList = GrowArray(DeserNode, 64);
-        const AllocList = GrowArray(AllocRecord, 64);
-        const FrameStack = GrowArray(Frame, 128);
+        const Deserializer = deserializer_for(DDEF);
+        const NodeList = grow_array(DeserNode, 64);
+        const AllocList = grow_array(AllocRecord, 64);
+        const FrameStack = grow_array(Frame, 128);
 
         rw: *RW,
         alloc_adapter: Adapter,
@@ -1645,7 +1474,7 @@ pub fn DeserStateFor(comptime DDEF: anytype) type {
             };
         };
 
-        fn setupInternalAllocator(self: *Self) void {
+        fn setup_internal_allocator(self: *Self) void {
             if ((self.options.scratch_allocator orelse self.options.scratch) != null) return;
             if (comptime Adapter.ACCEPTS_NATIVE_POINTERS) {
                 const iface = std.mem.Allocator{
@@ -1663,31 +1492,31 @@ pub fn DeserStateFor(comptime DDEF: anytype) type {
             return .{ .state = self };
         }
 
-        pub fn readByte(self: *Self) anyerror!u8 {
+        pub fn read_byte(self: *Self) anyerror!u8 {
             var buf: [1]u8 = undefined;
             try self.rw.read_n(1, &buf);
             return buf[0];
         }
 
-        pub fn readBytes(self: *Self, buf: []u8) anyerror!void {
+        pub fn read_bytes(self: *Self, buf: []u8) anyerror!void {
             if (buf.len == 0) return;
             try self.rw.read_n(@intCast(buf.len), buf.ptr);
         }
 
-        pub fn readLengthChecked(self: *Self) anyerror!usize {
-            const len = try readUleb128(self);
-            if (len > self.options.max_slice_elements) return error.SliceElementLimitExceeded;
+        pub fn read_length_checked(self: *Self) anyerror!usize {
+            const len = try read_uleb128(self);
+            if (len > self.options.max_slice_elements) return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
             return len;
         }
 
-        fn checkDepth(self: *Self) anyerror!void {
-            if (self.stack.len + self.custom_depth >= self.options.max_depth) return error.DepthLimitExceeded;
+        fn check_depth(self: *Self) anyerror!void {
+            if (self.stack.len + self.custom_depth >= self.options.max_depth) return error.SERIALIZER_DEPTH_LIMIT_EXCEEDED;
         }
 
-        fn allocTracked(self: *Self, comptime align_bytes: usize, byte_len: usize) anyerror![]u8 {
+        fn alloc_tracked(self: *Self, comptime align_bytes: usize, byte_len: usize) anyerror![]u8 {
             if (byte_len == 0) return @as([]u8, &.{});
-            if (byte_len > self.options.max_alloc_bytes) return error.AllocationLimitExceeded;
-            if (self.allocated_bytes > self.options.max_alloc_bytes - byte_len) return error.AllocationLimitExceeded;
+            if (byte_len > self.options.max_alloc_bytes) return error.SERIALIZER_ALLOCATION_LIMIT_EXCEEDED;
+            if (self.allocated_bytes > self.options.max_alloc_bytes - byte_len) return error.SERIALIZER_ALLOCATION_LIMIT_EXCEEDED;
             const align_obj = comptime std.mem.Alignment.fromByteUnits(align_bytes);
             const pow2 = comptime PowerOf2.from_std_align(align_obj);
             const raw = self.alloc_adapter.alloc_raw_native(byte_len, pow2, self.passed_alloc) orelse return error.OutOfMemory;
@@ -1699,16 +1528,16 @@ pub fn DeserStateFor(comptime DDEF: anytype) type {
             return raw[0..byte_len];
         }
 
-        fn allocTypesAligned(self: *Self, comptime T: type, count: usize, comptime align_bytes: usize) anyerror![]T {
+        fn alloc_types_aligned(self: *Self, comptime T: type, count: usize, comptime align_bytes: usize) anyerror![]T {
             if (count == 0) return &[_]T{};
-            const byte_len = std.math.mul(usize, count, @sizeOf(T)) catch return error.AllocationLimitExceeded;
+            const byte_len = std.math.mul(usize, count, @sizeOf(T)) catch return error.SERIALIZER_ALLOCATION_LIMIT_EXCEEDED;
             const actual_len = if (byte_len == 0) @as(usize, 1) else byte_len;
-            const mem = try self.allocTracked(@max(align_bytes, @alignOf(T)), actual_len);
+            const mem = try self.alloc_tracked(@max(align_bytes, @alignOf(T)), actual_len);
             const ptr: [*]T = @ptrCast(@alignCast(mem.ptr));
             return ptr[0..count];
         }
 
-        fn freeTracked(self: *Self, ptr_addr: usize, len: usize) void {
+        fn free_tracked(self: *Self, ptr_addr: usize, len: usize) void {
             _ = len;
             const list = self.allocs.items();
             for (list, 0..) |rec, i| {
@@ -1718,7 +1547,7 @@ pub fn DeserStateFor(comptime DDEF: anytype) type {
                     if (self.allocated_bytes >= rec.len) self.allocated_bytes -= rec.len;
                     var j = i;
                     while (j + 1 < self.allocs.len) : (j += 1) {
-                        self.allocs.allPtr()[j] = self.allocs.allPtr()[j + 1];
+                        self.allocs.all_ptr()[j] = self.allocs.all_ptr()[j + 1];
                     }
                     self.allocs.len -= 1;
                     return;
@@ -1726,11 +1555,11 @@ pub fn DeserStateFor(comptime DDEF: anytype) type {
             }
         }
 
-        fn rollbackAllocations(self: *Self) void {
+        fn rollback_allocations(self: *Self) void {
             var i = self.allocs.len;
             while (i > 0) {
                 i -= 1;
-                const rec = self.allocs.itemsConst()[i];
+                const rec = self.allocs.items_const()[i];
                 const pow2 = PowerOf2.from_std_align(std.mem.Alignment.fromByteUnits(rec.alignment_bytes));
                 self.alloc_adapter.free_raw_native(rec.ptr[0..rec.len], pow2, self.passed_alloc);
             }
@@ -1738,14 +1567,14 @@ pub fn DeserStateFor(comptime DDEF: anytype) type {
             self.allocated_bytes = 0;
         }
 
-        fn lookupNode(self: *Self, id: usize) ?*DeserNode {
+        fn lookup_node(self: *Self, id: usize) ?*DeserNode {
             // Node ids are sequential starting at 0; the node table stores them in order.
             if (id < self.nodes.len) return &self.nodes.items()[id];
             return null;
         }
 
-        fn addNode(self: *Self, ptr: *anyopaque, tok: u64, alignment_bytes: usize, byte_len: usize) anyerror!usize {
-            if (self.nodes.len >= self.options.max_pointer_nodes) return error.PointerNodeLimitExceeded;
+        fn add_node(self: *Self, ptr: *anyopaque, tok: u64, alignment_bytes: usize, byte_len: usize) anyerror!usize {
+            if (self.nodes.len >= self.options.max_pointer_nodes) return error.SERIALIZER_POINTER_NODE_LIMIT_EXCEEDED;
             const id = self.next_node_id;
             try self.nodes.append(.{
                 .ptr = ptr,
@@ -1757,8 +1586,8 @@ pub fn DeserStateFor(comptime DDEF: anytype) type {
             return id;
         }
 
-        fn invokeCustomWhole(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
-            try self.checkDepth();
+        fn invoke_custom_whole(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
+            try self.check_depth();
             self.custom_depth += 1;
             defer self.custom_depth -= 1;
             const S = @field(T, "SERIAL");
@@ -1766,8 +1595,8 @@ pub fn DeserStateFor(comptime DDEF: anytype) type {
             try S.deserialize(p, DDEF, self.deserializer());
         }
 
-        fn invokeCustomField(self: *Self, comptime ParentT: type, comptime FieldT: type, comptime field_name: [:0]const u8, field_ptr: *FieldT, parent_ptr: *ParentT) anyerror!void {
-            try self.checkDepth();
+        fn invoke_custom_field(self: *Self, comptime ParentT: type, comptime FieldT: type, comptime field_name: [:0]const u8, field_ptr: *FieldT, parent_ptr: *ParentT) anyerror!void {
+            try self.check_depth();
             self.custom_depth += 1;
             defer self.custom_depth -= 1;
             const F = @field(@field(ParentT, "SERIAL"), "fields");
@@ -1775,25 +1604,25 @@ pub fn DeserStateFor(comptime DDEF: anytype) type {
             try H.deserialize(field_ptr, parent_ptr, DDEF, self.deserializer());
         }
 
-        fn pushValue(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
-            if (comptime hasCustomWholeSerial(T)) {
-                try self.invokeCustomWhole(T, ptr);
+        fn push_value(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
+            if (comptime has_custom_whole_serial(T)) {
+                try self.invoke_custom_whole(T, ptr);
                 return;
             }
-            try self.checkDepth();
+            try self.check_depth();
             try self.stack.append(.{
-                .step = stepFor(T),
+                .step = step_for(T),
                 .ptr = ptr,
             });
         }
 
-        fn runValue(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
+        fn run_value(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
             const base = self.stack.len;
-            try self.pushValue(T, ptr);
-            try self.runStack(base);
+            try self.push_value(T, ptr);
+            try self.run_stack(base);
         }
 
-        fn runStack(self: *Self, base: usize) anyerror!void {
+        fn run_stack(self: *Self, base: usize) anyerror!void {
             while (self.stack.len > base) {
                 const top_idx = self.stack.len - 1;
                 var frame_ptr = &self.stack.items()[top_idx];
@@ -1804,77 +1633,77 @@ pub fn DeserStateFor(comptime DDEF: anytype) type {
             }
         }
 
-        fn runRootResult(self: *Self, comptime RootT: type, root_ptr: *anyopaque) anyerror!void {
-            if (self.options.max_pointer_nodes == 0) return error.PointerNodeLimitExceeded;
+        fn run_root_result(self: *Self, comptime RootT: type, root_ptr: *anyopaque) anyerror!void {
+            if (self.options.max_pointer_nodes == 0) return error.SERIALIZER_POINTER_NODE_LIMIT_EXCEEDED;
             const align_bytes = comptime @alignOf(RootT);
             try self.nodes.append(.{
                 .ptr = root_ptr,
-                .type_token = comptime typeToken(RootT),
+                .type_token = comptime type_token(RootT),
                 .alignment_bytes = align_bytes,
                 .byte_len = @sizeOf(RootT),
             });
-            try self.runValue(RootT, root_ptr);
+            try self.run_value(RootT, root_ptr);
         }
 
-        fn stepFor(comptime T: type) *const fn (state: *anyopaque, frame: *Frame) anyerror!bool {
+        fn step_for(comptime T: type) *const fn (state: *anyopaque, frame: *Frame) anyerror!bool {
             return &struct {
                 fn step(state_opaque: *anyopaque, frame: *Frame) anyerror!bool {
                     const state: *Self = @ptrCast(@alignCast(state_opaque));
-                    return stepImpl(T, state, frame);
+                    return step_impl(T, state, frame);
                 }
             }.step;
         }
 
-        fn ptrMut(comptime T: type, frame: *Frame) *T {
+        fn ptr_mut(comptime T: type, frame: *Frame) *T {
             return @ptrCast(@alignCast(frame.ptr));
         }
 
-        fn ptrConst(comptime T: type, frame: *Frame) *const T {
+        fn ptr_const(comptime T: type, frame: *Frame) *const T {
             return @ptrCast(@alignCast(frame.ptr));
         }
 
-        fn currentSlicePtr(comptime SliceT: type, frame: *Frame) [*]SliceChild(SliceT) {
-            const sp = ptrMut(SliceT, frame);
+        fn current_slice_ptr(comptime SliceT: type, frame: *Frame) [*]slice_child(SliceT) {
+            const sp = ptr_mut(SliceT, frame);
             return @ptrCast(@constCast(sp.*.ptr));
         }
 
-        fn stepImpl(comptime T: type, state: *Self, frame: *Frame) anyerror!bool {
+        fn step_impl(comptime T: type, state: *Self, frame: *Frame) anyerror!bool {
             switch (@typeInfo(T)) {
                 .void => return true,
                 .bool => {
-                    const p = ptrMut(T, frame);
-                    p.* = try readBoolCanonical(state);
+                    const p = ptr_mut(T, frame);
+                    p.* = try read_bool_canonical(state);
                     return true;
                 },
                 .int => {
-                    const p = ptrMut(T, frame);
-                    p.* = try readIntCanonicalChecked(T, state);
+                    const p = ptr_mut(T, frame);
+                    p.* = try read_int_canonical_checked(T, state);
                     return true;
                 },
                 .float => {
-                    const p = ptrMut(T, frame);
-                    p.* = try readFloatCanonical(T, state);
+                    const p = ptr_mut(T, frame);
+                    p.* = try read_float_canonical(T, state);
                     return true;
                 },
                 .@"enum" => {
-                    const p = ptrMut(T, frame);
-                    p.* = try readEnumCanonical(T, state);
+                    const p = ptr_mut(T, frame);
+                    p.* = try read_enum_canonical(T, state);
                     return true;
                 },
                 .optional => |opt| {
                     if (frame.index == 0) {
-                        const b = try state.readByte();
+                        const b = try state.read_byte();
                         if (b == 0) {
-                            const p = ptrMut(T, frame);
+                            const p = ptr_mut(T, frame);
                             p.* = null;
                             return true;
                         }
-                        if (b != 1) return error.InvalidOptionalByte;
-                        const p = ptrMut(T, frame);
+                        if (b != 1) return error.SERIALIZER_INVALID_OPTIONAL_BYTE;
+                        const p = ptr_mut(T, frame);
                         p.* = @as(opt.child, undefined);
                         frame.index = 1;
                         if (p.*) |*payload| {
-                            try state.pushValue(opt.child, @ptrCast(payload));
+                            try state.push_value(opt.child, @ptrCast(payload));
                         } else unreachable;
                         return false;
                     }
@@ -1882,53 +1711,53 @@ pub fn DeserStateFor(comptime DDEF: anytype) type {
                 },
                 .error_union => |eu| {
                     if (frame.index == 0) {
-                        const tag = try state.readByte();
-                        const p = ptrMut(T, frame);
+                        const tag = try state.read_byte();
+                        const p = ptr_mut(T, frame);
                         if (tag == 0) {
                             p.* = @as(eu.payload, undefined);
                             frame.index = 1;
                             if (p.*) |*payload| {
-                                try state.pushValue(eu.payload, @ptrCast(payload));
+                                try state.push_value(eu.payload, @ptrCast(payload));
                             } else |_| unreachable;
                             return false;
                         }
-                        if (tag != 1) return error.InvalidErrorUnionTag;
+                        if (tag != 1) return error.SERIALIZER_INVALID_ERROR_UNION_TAG;
                         var err_val: eu.error_set = undefined;
-                        try readErrorValue(eu.error_set, state, &err_val);
+                        try read_error_value(eu.error_set, state, &err_val);
                         p.* = err_val;
                         return true;
                     }
                     return frame.index == 1;
                 },
                 .error_set => {
-                    const p = ptrMut(T, frame);
+                    const p = ptr_mut(T, frame);
                     var err_val: T = undefined;
-                    try readErrorValue(T, state, &err_val);
+                    try read_error_value(T, state, &err_val);
                     p.* = err_val;
                     return true;
                 },
                 .array => |arr| {
                     if (frame.index < arr.len) {
-                        const p = ptrMut(T, frame);
+                        const p = ptr_mut(T, frame);
                         const idx = frame.index;
                         frame.index = idx + 1;
-                        try state.pushValue(arr.child, @ptrCast(&p.*[idx]));
+                        try state.push_value(arr.child, @ptrCast(&p.*[idx]));
                         return false;
                     }
                     if (arr.sentinel_ptr != null) {
                         const sentinel = comptime arr.sentinel().?;
-                        const p = ptrMut(T, frame);
+                        const p = ptr_mut(T, frame);
                         const full: *[arr.len + 1]arr.child = @ptrCast(@alignCast(p));
                         full[arr.len] = sentinel;
                     }
                     return true;
                 },
                 .vector => |vec| {
-                    const p = ptrMut(T, frame);
+                    const p = ptr_mut(T, frame);
                     var v = p.*;
                     inline for (0..vec.len) |i| {
                         var lane: vec.child = undefined;
-                        try state.runValue(vec.child, @ptrCast(&lane));
+                        try state.run_value(vec.child, @ptrCast(&lane));
                         v[i] = lane;
                     }
                     p.* = v;
@@ -1936,27 +1765,27 @@ pub fn DeserStateFor(comptime DDEF: anytype) type {
                 },
                 .@"struct" => |si| {
                     if (si.layout == .@"packed") {
-                        const p = ptrMut(T, frame);
+                        const p = ptr_mut(T, frame);
                         inline for (si.field_names, si.field_types, si.field_attrs) |fname, ftype, attr| {
                             if (attr.@"comptime") continue;
                             var tmp: ftype = undefined;
-                            try state.runValue(ftype, @ptrCast(&tmp));
+                            try state.run_value(ftype, @ptrCast(&tmp));
                             @field(p.*, fname) = tmp;
                         }
                         return true;
                     }
-                    const plan = comptime structFieldPlan(T);
+                    const plan = comptime struct_field_plan(T);
                     const idx = frame.index;
                     if (idx >= plan.len) return true;
-                    const p = ptrMut(T, frame);
+                    const p = ptr_mut(T, frame);
                     frame.index = idx + 1;
                     inline for (plan, 0..) |fp, i| {
                         if (idx == i) {
                             const field_ptr: *fp.typ = &@field(p.*, fp.name);
                             if (fp.custom) {
-                                try state.invokeCustomField(T, fp.typ, fp.name, field_ptr, p);
+                                try state.invoke_custom_field(T, fp.typ, fp.name, field_ptr, p);
                             } else {
-                                try state.pushValue(fp.typ, @ptrCast(field_ptr));
+                                try state.push_value(fp.typ, @ptrCast(field_ptr));
                             }
                             return false;
                         }
@@ -1969,24 +1798,24 @@ pub fn DeserStateFor(comptime DDEF: anytype) type {
                     }
                     if (frame.index == 1) return true;
                     const tag_type = ui.tag_type.?;
-                    const tag_val = try readEnumCanonical(tag_type, state);
+                    const tag_val = try read_enum_canonical(tag_type, state);
                     const tag_int = @backingInt(tag_val);
-                    const p = ptrMut(T, frame);
+                    const p = ptr_mut(T, frame);
                     inline for (ui.field_names, ui.field_types) |fname, ftype| {
                         const variant_tag = @field(tag_type, fname);
                         if (tag_int == @backingInt(variant_tag)) {
                             p.* = @unionInit(T, fname, undefined);
                             const field_ptr: *ftype = &@field(p.*, fname);
-                            if (comptime hasCustomFieldHandler(T, fname)) {
-                                try state.invokeCustomField(T, ftype, fname, field_ptr, p);
+                            if (comptime has_custom_field_handler(T, fname)) {
+                                try state.invoke_custom_field(T, ftype, fname, field_ptr, p);
                                 return true;
                             }
                             frame.index = 1;
-                            try state.pushValue(ftype, @ptrCast(field_ptr));
+                            try state.push_value(ftype, @ptrCast(field_ptr));
                             return false;
                         }
                     }
-                    return error.InvalidUnionTag;
+                    return error.SERIALIZER_INVALID_UNION_TAG;
                 },
                 .pointer => |ptr| {
                     if (ptr.attrs.@"volatile" or (ptr.attrs.@"addrspace" != null and ptr.attrs.@"addrspace".? != .generic)) {
@@ -1997,41 +1826,41 @@ pub fn DeserStateFor(comptime DDEF: anytype) type {
                             if (frame.index == 1) return true;
                             const requested_align_bytes = comptime ptr.attrs.@"align" orelse @alignOf(ptr.child);
                             const alloc_align_bytes = comptime @max(requested_align_bytes, @alignOf(ptr.child));
-                            const p = ptrMut(T, frame);
-                            const marker = try state.readByte();
+                            const p = ptr_mut(T, frame);
+                            const marker = try state.read_byte();
                             if (marker == SER_BYTE_SEEN) {
-                                const id = try readUleb128(state);
-                                if (id >= state.nodes.len) return error.InvalidPointerId;
+                                const id = try read_uleb128(state);
+                                if (id >= state.nodes.len) return error.SERIALIZER_INVALID_POINTER_ID;
                                 const node = &state.nodes.items()[id];
-                                if (node.type_token != comptime typeToken(ptr.child)) return error.PointerTypeMismatch;
-                                if (requested_align_bytes > node.alignment_bytes) return error.PointerAlignmentMismatch;
+                                if (node.type_token != comptime type_token(ptr.child)) return error.SERIALIZER_POINTER_TYPE_MISMATCH;
+                                if (requested_align_bytes > node.alignment_bytes) return error.SERIALIZER_POINTER_ALIGNMENT_MISMATCH;
                                 const typed: *ptr.child = @ptrCast(@alignCast(node.ptr));
                                 p.* = @ptrCast(@alignCast(typed));
                                 return true;
                             }
-                            if (marker != SER_BYTE_NEW) return error.InvalidPointerMarker;
+                            if (marker != SER_BYTE_NEW) return error.SERIALIZER_INVALID_POINTER_MARKER;
                             const byte_len = if (@sizeOf(ptr.child) == 0) 1 else @sizeOf(ptr.child);
-                            const mem = try state.allocTracked(alloc_align_bytes, byte_len);
+                            const mem = try state.alloc_tracked(alloc_align_bytes, byte_len);
                             const alloc_ptr: *ptr.child = @ptrCast(@alignCast(mem.ptr));
-                            _ = try state.addNode(@ptrCast(alloc_ptr), comptime typeToken(ptr.child), alloc_align_bytes, byte_len);
+                            _ = try state.add_node(@ptrCast(alloc_ptr), comptime type_token(ptr.child), alloc_align_bytes, byte_len);
                             p.* = @ptrCast(@alignCast(alloc_ptr));
                             frame.index = 1;
-                            try state.pushValue(ptr.child, @ptrCast(alloc_ptr));
+                            try state.push_value(ptr.child, @ptrCast(alloc_ptr));
                             return false;
                         },
                         .slice => {
-                            const p = ptrMut(T, frame);
+                            const p = ptr_mut(T, frame);
                             if (frame.index == 0 and (frame.flags & 1) == 0) {
-                                const len = try state.readLengthChecked();
+                                const len = try state.read_length_checked();
                                 const elem_align = comptime ptr.attrs.@"align" orelse @alignOf(ptr.child);
                                 const is_sentinel = ptr.sentinel_ptr != null;
-                                const prefix_len = if (is_sentinel) (std.math.add(usize, len, 1) catch return error.AllocationLimitExceeded) else len;
+                                const prefix_len = if (is_sentinel) (std.math.add(usize, len, 1) catch return error.SERIALIZER_ALLOCATION_LIMIT_EXCEEDED) else len;
                                 const suffix = if (ptr.sentinel_ptr != null) ptr.sentinel().? else undefined;
                                 if (prefix_len == 0) {
                                     p.* = @as(T, &.{});
                                 } else {
-                                    const byte_len = std.math.mul(usize, prefix_len, @sizeOf(ptr.child)) catch return error.AllocationLimitExceeded;
-                                    const mem = try state.allocTracked(@max(elem_align, @alignOf(ptr.child)), if (byte_len == 0) 1 else byte_len);
+                                    const byte_len = std.math.mul(usize, prefix_len, @sizeOf(ptr.child)) catch return error.SERIALIZER_ALLOCATION_LIMIT_EXCEEDED;
+                                    const mem = try state.alloc_tracked(@max(elem_align, @alignOf(ptr.child)), if (byte_len == 0) 1 else byte_len);
                                     const raw: [*]ptr.child = @ptrCast(@alignCast(mem.ptr));
                                     if (ptr.sentinel_ptr != null) {
                                         raw[len] = suffix;
@@ -2048,29 +1877,29 @@ pub fn DeserStateFor(comptime DDEF: anytype) type {
                             if ((frame.flags & 1) == 0) return false;
                             if (frame.index >= frame.aux) {
                                 if (ptr.sentinel_ptr != null and frame.aux > 0) {
-                                    const raw = currentSlicePtr(T, frame);
+                                    const raw = current_slice_ptr(T, frame);
                                     raw[frame.aux] = comptime ptr.sentinel().?;
                                 }
                                 return true;
                             }
                             const idx = frame.index;
                             frame.index = idx + 1;
-                            const raw = currentSlicePtr(T, frame);
-                            try state.pushValue(ptr.child, @ptrCast(&raw[idx]));
+                            const raw = current_slice_ptr(T, frame);
+                            try state.push_value(ptr.child, @ptrCast(&raw[idx]));
                             return false;
                         },
                         .many => {
                             if (ptr.sentinel_ptr == null) {
                                 @compileError("automatic deserialization does not support unsized many-pointer type `" ++ @typeName(T) ++ "`; use a slice or define a custom `SERIAL` handler");
                             }
-                            const p = ptrMut(T, frame);
+                            const p = ptr_mut(T, frame);
                             if (frame.index == 0 and (frame.flags & 1) == 0) {
-                                const len = try state.readLengthChecked();
+                                const len = try state.read_length_checked();
                                 const elem_align = comptime ptr.attrs.@"align" orelse @alignOf(ptr.child);
-                                const prefix_len = std.math.add(usize, len, 1) catch return error.AllocationLimitExceeded;
+                                const prefix_len = std.math.add(usize, len, 1) catch return error.SERIALIZER_ALLOCATION_LIMIT_EXCEEDED;
                                 const suffix = comptime ptr.sentinel().?;
-                                const byte_len = std.math.mul(usize, prefix_len, @sizeOf(ptr.child)) catch return error.AllocationLimitExceeded;
-                                const mem = try state.allocTracked(@max(elem_align, @alignOf(ptr.child)), if (byte_len == 0) 1 else byte_len);
+                                const byte_len = std.math.mul(usize, prefix_len, @sizeOf(ptr.child)) catch return error.SERIALIZER_ALLOCATION_LIMIT_EXCEEDED;
+                                const mem = try state.alloc_tracked(@max(elem_align, @alignOf(ptr.child)), if (byte_len == 0) 1 else byte_len);
                                 const raw: [*]ptr.child = @ptrCast(@alignCast(mem.ptr));
                                 raw[len] = suffix;
                                 p.* = @ptrCast(raw);
@@ -2089,7 +1918,7 @@ pub fn DeserStateFor(comptime DDEF: anytype) type {
                             frame.index = idx + 1;
                             const mp = p.*;
                             const mutable_base: [*]ptr.child = @ptrCast(@constCast(mp));
-                            try state.pushValue(ptr.child, @ptrCast(&mutable_base[idx]));
+                            try state.push_value(ptr.child, @ptrCast(&mutable_base[idx]));
                             return false;
                         },
                         .c => @compileError("automatic deserialization does not support C pointer type `" ++ @typeName(T) ++ "`; define a custom `SERIAL` handler"),
