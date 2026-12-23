@@ -972,6 +972,8 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         const SOURCE_STREAM_NIL: SourceStream = if (HAS_SOURCE_STREAM) undefined else {};
         const DEFAULT_STREAM_IN: ReadOpStreamIn(HAS_SOURCE_STREAM) = if (HAS_SOURCE_STREAM) ReadOpStreamIn(true).stream_in_extra_data_if_needed else {};
         const DEFAULT_GROW: WriteOpGrow(CAN_GROW) = if (CAN_GROW) WriteOpGrow(true).GROW_BUFFER_IF_NEEDED else {};
+        const HAS_LOWER_LIMIT = RW_DEF.HAS_LOWER_LIMIT;
+        const HAS_UPPER_LIMIT = RW_DEF.HAS_UPPER_LIMIT;
         inline fn read_op_encoding_from_endian(comptime DATA_ENDIAN: EndianAlias) OpEncoding {
             return if (DATA_ENDIAN == EndianAlias.little) OpEncoding.LITTLE_ENDIAN_BYTE_ORDER else OpEncoding.BIG_ENDIAN_BYTE_ORDER;
         }
@@ -1027,6 +1029,12 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// original data, regardless of streaming, read-discard mode, or sub-readers/sub-writers
         /// over slices of the original data.
         absolute_base_pos: IDX = 0,
+        /// If present, this represents an additional local lower limit position of the reader/writer for operating on a constrained
+        /// slice of bytes. No operation can read or write any bytes below this local position
+        lower_limit: if (HAS_LOWER_LIMIT) IDX else void = if (HAS_LOWER_LIMIT) 0 else {},
+        /// If present, this represents an additional local upper limit position of the reader/writer for operating on a constrained
+        /// slice of bytes. No operation can read or write any bytes at or above this local position
+        upper_limit: if (HAS_UPPER_LIMIT) IDX else void = if (HAS_UPPER_LIMIT) math.maxInt(IDX) else {},
         /// Local read position relative to the List/Slice index 0 (this may not be relative to the
         /// actual start of the original data if using mode `.READS_REMOVE_BYTES_FROM_START_OF_LIST` or if
         /// this reader is a sub-reader of another)
