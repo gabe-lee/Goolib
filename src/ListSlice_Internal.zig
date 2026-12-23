@@ -531,7 +531,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         fn assert_not_packed_bits(comptime src: ?std.lang.SourceLocation, comptime what: []const u8) void {
             assert_with_reason(!PACKED_BITS, src, "{s} is not available in .PACKED_BITS mode", .{what});
         }
-        fn assert_not_ring_buffer(comptime src: ?std.lang.SourceLocation, comptime what: []const u8) void {
+        fn assert_not_split_buffer(comptime src: ?std.lang.SourceLocation, comptime what: []const u8) void {
             assert_with_reason(INDEX_LAYOUT == .SERIAL_INDEXES, src, "{s} is not available in .RING_BUFFER or .GAP_BUFFER mode, use zig_split_slices_in_order_*() (whole-struct layouts) or get/field access instead", .{what});
         }
         fn assert_stack_can_support_sort_len(comptime SETTINGS: QuicksortSettings, data_len: IDX, comptime src: ?std.lang.SourceLocation) void {
@@ -2246,26 +2246,26 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         }
         pub fn get_field_zig_slice(self: List, comptime field: Field) []FieldType(field) {
             assert_split_fields(@src());
-            assert_not_ring_buffer(@src(), "get_field_zig_slice");
+            assert_not_split_buffer(@src(), "get_field_zig_slice");
             return get_field_ptr_many_true_idx(self, field, true_idx(self, 0))[0..get_len(
                 self,
             )];
         }
         pub fn get_field_zig_slice_const(self: List, comptime field: Field) []const FieldType(field) {
             assert_split_fields(@src());
-            assert_not_ring_buffer(@src(), "get_field_zig_slice_const");
+            assert_not_split_buffer(@src(), "get_field_zig_slice_const");
             return get_field_ptr_many_const_true_idx(self, field, true_idx(self, 0))[0..get_len(
                 self,
             )];
         }
         pub fn get_field_many_item_ptr(self: List, comptime field: Field, idx: IDX) [*]FieldType(field) {
             assert_split_fields(@src());
-            assert_not_ring_buffer(@src(), "get_field_many_item_ptr");
+            assert_not_split_buffer(@src(), "get_field_many_item_ptr");
             return get_field_ptr_many_true_idx(self, field, true_idx(self, 0)) + idx;
         }
         pub fn get_field_many_item_ptr_const(self: List, comptime field: Field, idx: IDX) [*]const FieldType(field) {
             assert_split_fields(@src());
-            assert_not_ring_buffer(@src(), "get_field_many_item_ptr_const");
+            assert_not_split_buffer(@src(), "get_field_many_item_ptr_const");
             return get_field_ptr_many_const_true_idx(self, field, true_idx(self, 0)) + idx;
         }
         pub fn incr_many_item_pointer(ptr: ElemPtrMany, delta: IDX) ElemPtrMany {
@@ -2711,7 +2711,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             assert_valid_range(self, start, end_exclusive, @src());
             assert_mutable(@src());
             assert_not_packed_bits(@src(), "zig_slice");
-            assert_not_ring_buffer(@src(), "zig_slice");
+            assert_not_split_buffer(@src(), "zig_slice");
             assert_whole_struct_for_zig_slice(@src());
             if (self.root_cap == 0) return &.{};
             switch (comptime INDEX_LAYOUT) {
@@ -2724,7 +2724,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
         pub fn zig_slice_const(self: List, start: IDX, end_exclusive: IDX) []const ELEM {
             assert_valid_range(self, start, end_exclusive, @src());
             assert_not_packed_bits(@src(), "zig_slice_const");
-            assert_not_ring_buffer(@src(), "zig_slice_const");
+            assert_not_split_buffer(@src(), "zig_slice_const");
             assert_whole_struct_for_zig_slice(@src());
             if (self.root_cap == 0) return &.{};
             switch (comptime INDEX_LAYOUT) {
@@ -2738,7 +2738,7 @@ pub fn GLSInternal(comptime DEF: ListDef, comptime NUM: DEF.IDX, comptime _E_INT
             assert_valid_range_under_cap(self, start, end_exclusive, @src());
             if (comptime !CONST) assert_mutable(@src());
             assert_not_packed_bits(@src(), "zig_slice_within_cap");
-            assert_not_ring_buffer(@src(), "zig_slice_within_cap");
+            assert_not_split_buffer(@src(), "zig_slice_within_cap");
             assert_whole_struct_for_zig_slice(@src());
             if (self.root_cap == 0) return &.{};
             switch (comptime INDEX_LAYOUT) {
