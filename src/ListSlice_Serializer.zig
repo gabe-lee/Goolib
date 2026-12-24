@@ -1,4 +1,21 @@
-//! Serializer/deserializer support for ByteReaderWriter.
+//! Canonical serializer/deserializer support for `ListSlice_ByteReaderWriter`.
+//!
+//! Automatic codecs support primitives, aggregates, tagged unions, optionals, error unions,
+//! slices, and single-item pointers. Integers use fixed-width little-endian two's-complement
+//! bytes (`usize`/`isize` use 64 bits), and lengths and pointer ids use canonical ULEB128.
+//! Automatic struct fields are encoded in declaration order first, followed by custom fields in
+//! `SERIAL.fields` order so custom deserializers can depend on every automatic field. Pointer
+//! graphs preserve shared single-item pointers
+//! and cycles; pointers into another recorded object or slice are rejected.
+//!
+//! Types may define a whole-type `SERIAL.serialize`/`SERIAL.deserialize` pair or per-field
+//! `SERIAL.fields` handlers. Custom handlers run with a depth budget and have their reader/writer
+//! limits restored after each invocation. They receive direct access to the reader/writer for
+//! flexibility, so these safeguards are not a security boundary: malicious code can still mutate
+//! cursors or the backing list directly.
+//!
+//! Root values can optionally use HMAC or AEAD framing. Protected deserialization authenticates
+//! or decrypts the complete payload before invoking a codec.
 //! #### License: Zlib
 
 const std = @import("std");
@@ -7,6 +24,8 @@ const Root = @import("./_root.zig");
 const AllocSource = Root.Allocator.AllocSource;
 const AllocAdapter = Root.Allocator.AllocatorAdapter;
 const PowerOf2 = Root.Math.PowerOf2;
+const Assert = Root.Assert;
+const assert_with_reason = Assert.assert_with_reason;
 
 comptime {
     if (build.is_test) {
@@ -33,7 +52,12 @@ pub const SerializerError = error{
     SERIALIZER_POINTER_TYPE_MISMATCH,
     SERIALIZER_POINTER_ALIGNMENT_MISMATCH,
     SERIALIZER_SCRATCH_ALLOCATOR_REQUIRED,
-    SERIALIZER_UNSUPPORTED_TYPE,
+    SERIALIZER_HASH_MISMATCH,
+    SERIALIZER_AUTHENTICATION_FAILED,
+    SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED,
+    SERIALIZER_FRAME_OUT_OF_BOUNDS,
+    SERIALIZER_INVALID_FRAME_LENGTH,
+    SERIALIZER_TRUNCATED_FRAME,
 };
 
 pub const SerializeOptions = struct {
@@ -41,6 +65,9 @@ pub const SerializeOptions = struct {
     max_pointer_nodes: usize = 65536,
     max_slice_elements: usize = 16 * 1024 * 1024,
     max_alloc_bytes: usize = std.math.maxInt(usize),
+    /// Maximum size in bytes of a complete protected frame (header + payload + footer/tag).
+    /// This option is used by HMAC and AEAD modes and is ignored in PLAIN mode.
+    max_serial_length: usize = std.math.maxInt(usize),
 };
 
 pub const DeserializeOptions = struct {
@@ -48,7 +75,120 @@ pub const DeserializeOptions = struct {
     max_pointer_nodes: usize = 65536,
     max_slice_elements: usize = 16 * 1024 * 1024,
     max_alloc_bytes: usize = std.math.maxInt(usize),
+    /// Maximum size in bytes of a complete protected frame (header + payload + footer/tag).
+    /// This option is used by HMAC and AEAD modes and is ignored in PLAIN mode.
+    max_serial_length: usize = std.math.maxInt(usize),
 };
+
+/// Built-in HMAC implementations. Their types match `std.crypto.auth.hmac.Hmac(...)`
+/// directly: `mac_length`, `init(key)`, `update(bytes)`, and `final(out)`.
+pub const HashAlgorithm = enum(u8) {
+    HMAC_SHA256,
+    HMAC_SHA384,
+    HMAC_SHA512,
+
+    pub const IMPLS = [_]type{
+        std.crypto.auth.hmac.sha2.HmacSha256,
+        std.crypto.auth.hmac.sha2.HmacSha384,
+        std.crypto.auth.hmac.sha2.HmacSha512,
+    };
+
+    pub fn Type(comptime self: @This()) type {
+        return IMPLS[@intCast(@backingInt(self))];
+    }
+
+    pub const SHA256 = HashAlgorithm.HMAC_SHA256;
+    pub const SHA384 = HashAlgorithm.HMAC_SHA384;
+    pub const SHA512 = HashAlgorithm.HMAC_SHA512;
+    pub const SHA2_256 = HashAlgorithm.HMAC_SHA256;
+    pub const SHA2_384 = HashAlgorithm.HMAC_SHA384;
+    pub const SHA2_512 = HashAlgorithm.HMAC_SHA512;
+    pub const HMAC_SHA_256 = HashAlgorithm.HMAC_SHA256;
+    pub const HMAC_SHA_384 = HashAlgorithm.HMAC_SHA384;
+    pub const HMAC_SHA_512 = HashAlgorithm.HMAC_SHA512;
+};
+
+/// Built-in AEAD implementations matching the `std.crypto.aead` contract:
+/// `key_length`, `nonce_length`, `tag_length`, `encrypt(...)`, `decrypt(...)`.
+pub const EncryptAlgorithm = enum(u8) {
+    AES_128_GCM,
+    AES_256_GCM,
+    CHACHA20_POLY1305,
+    XCHACHA20_POLY1305,
+
+    pub const IMPLS = [_]type{
+        std.crypto.aead.aes_gcm.Aes128Gcm,
+        std.crypto.aead.aes_gcm.Aes256Gcm,
+        std.crypto.aead.chacha_poly.ChaCha20Poly1305,
+        std.crypto.aead.chacha_poly.XChaCha20Poly1305,
+    };
+
+    pub fn Type(comptime self: @This()) type {
+        return IMPLS[@intCast(@backingInt(self))];
+    }
+
+    pub const AES128_GCM = EncryptAlgorithm.AES_128_GCM;
+    pub const AES256_GCM = EncryptAlgorithm.AES_256_GCM;
+    pub const CHACHA_POLY1305 = EncryptAlgorithm.CHACHA20_POLY1305;
+    pub const CHA_CHA_20_POLY_1305 = EncryptAlgorithm.CHACHA20_POLY1305;
+    pub const XCHACHA_POLY1305 = EncryptAlgorithm.XCHACHA20_POLY1305;
+    pub const XCHA_CHA_20_POLY_1305 = EncryptAlgorithm.XCHACHA20_POLY1305;
+};
+
+/// Protection mode for the root value. The mode and algorithm selection are comptime and
+/// out-of-band: no mode/algorithm bytes are written into the frame, so both sides must agree.
+///
+/// Wire layouts (all integer fields are fixed little-endian u64):
+/// - PLAIN: `plaintext`
+/// - HMAC: `<initializer u64><plaintext_len u64><plaintext><mac[mac_length]>`
+///   HMAC input is `le64(initializer) || le64(plaintext_len) || plaintext`.
+/// - AEAD: `<nonce[nonce_length]><encrypted_len u64><ciphertext><tag[tag_length]>`
+///   The AEAD AAD is exactly the 8-byte LE `encrypted_len`; ciphertext length equals plaintext
+///   length, and std AEAD in-place aliasing of plaintext/ciphertext is used.
+///
+/// Protected serialization requires a read+write ByteReaderWriter with lower limits, a
+/// `.TRACK_HIGHEST_WRITTEN` write-extent tracker, contiguous `.SERIAL_INDEXES` storage, no
+/// `READS_REMOVE`, and (for growable writers) `FILL_NEWLY_ALLOCATED_BYTES = 0`. Protected
+/// deserialization additionally requires upper limits, and AEAD also requires mutable storage
+/// and read+write capability.
+pub const SerialMode = union(enum) {
+    PLAIN: void,
+    HMAC: HashAlgorithm,
+    HMAC_CUSTOM: type,
+    AEAD: EncryptAlgorithm,
+    AEAD_CUSTOM: type,
+};
+
+pub const DataDir = enum {
+    SERIALIZE,
+    DESERIALIZE,
+};
+
+pub const SERIALIZE = DataDir.SERIALIZE;
+pub const DESERIALIZE = DataDir.DESERIALIZE;
+
+/// Returns the runtime-mode-initialization struct for the selected mode and direction.
+pub fn SerialModeInit(comptime MODE: SerialMode, comptime DIR: DataDir) type {
+    return switch (comptime DIR) {
+        .SERIALIZE => switch (comptime MODE) {
+            .PLAIN => void,
+            .HMAC, .HMAC_CUSTOM => struct {
+                init_val: u64,
+                secret_key: []const u8,
+            },
+            .AEAD, .AEAD_CUSTOM => struct {
+                init_vector: []const u8,
+                secret_key: []const u8,
+            },
+        },
+        .DESERIALIZE => switch (comptime MODE) {
+            .PLAIN => void,
+            .HMAC, .HMAC_CUSTOM, .AEAD, .AEAD_CUSTOM => struct {
+                secret_key: []const u8,
+            },
+        },
+    };
+}
 
 fn opaque_value_ptr(value: anytype) *anyopaque {
     const raw: *const anyopaque = @ptrCast(@alignCast(value));
@@ -70,13 +210,13 @@ fn has_type_decl(comptime T: type, comptime name: []const u8) bool {
 }
 
 const SerialKind = enum {
-    none,
-    whole,
-    fields,
+    NONE,
+    WHOLE,
+    FIELDS,
 };
 
 const SerialInfo = struct {
-    kind: SerialKind = .none,
+    kind: SerialKind = .NONE,
     field_names: []const [:0]const u8 = &.{},
 };
 
@@ -127,7 +267,7 @@ fn get_serial_info(comptime T: type) SerialInfo {
         @compileError("`SERIAL` on type `" ++ @typeName(T) ++ "` must define either `serialize`/`deserialize` or `fields`");
     }
     if (has_ser) {
-        return .{ .kind = .whole };
+        return .{ .kind = .WHOLE };
     }
 
     const F = @field(S, "fields");
@@ -172,11 +312,11 @@ fn get_serial_info(comptime T: type) SerialInfo {
             else => @compileError("`SERIAL.fields` is not supported for type `" ++ @typeName(T) ++ "`; use a whole-type `SERIAL` override"),
         }
     }
-    return .{ .kind = .fields, .field_names = names };
+    return .{ .kind = .FIELDS, .field_names = names };
 }
 
 fn has_custom_whole_serial(comptime T: type) bool {
-    return comptime get_serial_info(T).kind == .whole;
+    return comptime get_serial_info(T).kind == .WHOLE;
 }
 
 fn serial_info_for(comptime T: type) SerialInfo {
@@ -193,13 +333,12 @@ fn struct_field_plan_count(comptime T: type) usize {
     const si = @typeInfo(T).@"struct";
     const ser = serial_info_for(T);
     var count: usize = 0;
-    inline for (si.field_names, si.field_attrs, 0..) |fname, attr, i| {
+    inline for (si.field_names, si.field_attrs) |fname, attr| {
         if (attr.@"comptime") continue;
         var is_custom = false;
         inline for (ser.field_names) |cname| {
             if (std.mem.eql(u8, fname, cname)) is_custom = true;
         }
-        _ = i;
         if (!is_custom) count += 1;
     }
     return count + ser.field_names.len;
@@ -246,13 +385,6 @@ fn type_token(comptime T: type) u64 {
         h *%= 1099511628211;
     }
     return h;
-}
-
-fn int_canonical_bits(comptime T: type) struct { bits: u16, bytes: usize } {
-    if (comptime T == usize) return .{ .bits = 64, .bytes = 8 };
-    if (comptime T == isize) return .{ .bits = 64, .bytes = 8 };
-    const bits = @typeInfo(T).int.bits;
-    return .{ .bits = bits, .bytes = (@as(usize, bits) + 7) / 8 };
 }
 
 fn write_raw_little(comptime bits: u16, state: anytype, raw: anytype) anyerror!void {
@@ -359,17 +491,22 @@ pub fn read_int_canonical_checked(comptime T: type, state: anytype) anyerror!T {
     if (bits == 0) return 0;
     if (bits % 8 == 0) return read_int_canonical(T, state);
     const nbytes = (@as(usize, bits) + 7) / 8;
-    var buf: [16]u8 = undefined;
-    if (nbytes > 16) return error.SERIALIZER_UNSUPPORTED_TYPE;
-    try state.read_bytes(buf[0..nbytes]);
     const rem: usize = bits % 8;
     const mask: u8 = @intCast((@as(usize, 1) << @intCast(rem)) - 1);
-    if ((buf[nbytes - 1] & ~mask) != 0) return error.SERIALIZER_NON_CANONICAL_INTEGER;
     const U = @Int(.unsigned, bits);
     var raw: U = 0;
     var i: usize = 0;
-    while (i < nbytes) : (i += 1) {
-        raw |= @as(U, @truncate(buf[i])) << @intCast(i * 8);
+    while (i < nbytes) {
+        var buf: [16]u8 = undefined;
+        const chunk = @min(@as(usize, 16), nbytes - i);
+        try state.read_bytes(buf[0..chunk]);
+        var j: usize = 0;
+        while (j < chunk) : (j += 1) {
+            const byte_index = i + j;
+            if (byte_index == nbytes - 1 and (buf[j] & ~mask) != 0) return error.SERIALIZER_NON_CANONICAL_INTEGER;
+            raw |= @as(U, @truncate(buf[j])) << @intCast(byte_index * 8);
+        }
+        i += chunk;
     }
     if (ii.signedness == .signed) return @bitCast(raw);
     return raw;
@@ -579,6 +716,7 @@ const Extent = struct {
 const SerNode = struct {
     addr: usize,
     id: usize,
+    type_token: u64,
 };
 
 const DeserNode = struct {
@@ -594,31 +732,342 @@ const AllocRecord = struct {
     alignment_bytes: usize,
 };
 
-pub fn serialize_root(
+fn is_plain_mode(comptime mode: SerialMode) bool {
+    return switch (mode) {
+        .PLAIN => true,
+        else => false,
+    };
+}
+
+fn is_aead_mode(comptime mode: SerialMode) bool {
+    return switch (mode) {
+        .AEAD, .AEAD_CUSTOM => true,
+        else => false,
+    };
+}
+
+fn hmac_type_for(comptime mode: SerialMode) type {
+    return switch (mode) {
+        .HMAC => |alg| alg.Type(),
+        .HMAC_CUSTOM => |T| T,
+        else => @compileError("mode is not an HMAC mode"),
+    };
+}
+
+fn aead_type_for(comptime mode: SerialMode) type {
+    return switch (mode) {
+        .AEAD => |alg| alg.Type(),
+        .AEAD_CUSTOM => |T| T,
+        else => @compileError("mode is not an AEAD mode"),
+    };
+}
+
+fn validate_hmac_type(comptime H: type, comptime label: []const u8) void {
+    if (comptime !@hasDecl(H, "mac_length")) {
+        @compileError(label ++ " type `" ++ @typeName(H) ++ "` must declare `mac_length`");
+    }
+    const mac_len = H.mac_length;
+    const mac_len_info = @typeInfo(@TypeOf(mac_len));
+    if (comptime !(mac_len_info == .comptime_int or mac_len_info == .int)) {
+        @compileError(label ++ " type `" ++ @typeName(H) ++ "` must have an integer comptime `mac_length`");
+    }
+    if (comptime !(mac_len > 0)) {
+        @compileError(label ++ " type `" ++ @typeName(H) ++ "` must have `mac_length > 0`");
+    }
+    if (comptime !@hasDecl(H, "init")) {
+        @compileError(label ++ " type `" ++ @typeName(H) ++ "` must declare `init(key: []const u8)`");
+    }
+    if (comptime @TypeOf(H.init) != fn ([]const u8) H) {
+        @compileError(label ++ " type `" ++ @typeName(H) ++ "` must declare `init(key: []const u8) " ++ @typeName(H) ++ "`");
+    }
+    if (comptime !@hasDecl(H, "update")) {
+        @compileError(label ++ " type `" ++ @typeName(H) ++ "` must declare `update(bytes: []const u8) void`");
+    }
+    if (comptime @TypeOf(H.update) != fn (*H, []const u8) void) {
+        @compileError(label ++ " type `" ++ @typeName(H) ++ "` must declare `update(self: *" ++ @typeName(H) ++ ", bytes: []const u8) void`");
+    }
+    if (comptime !@hasDecl(H, "final")) {
+        @compileError(label ++ " type `" ++ @typeName(H) ++ "` must declare `final(out)`");
+    }
+    const FinalFn = fn (*H, *[mac_len]u8) void;
+    if (comptime @TypeOf(H.final) != FinalFn) {
+        @compileError(label ++ " type `" ++ @typeName(H) ++ "` must declare `final(self: *" ++ @typeName(H) ++ ", out: *[mac_length]u8) void`");
+    }
+}
+
+fn validate_aead_type(comptime A: type, comptime label: []const u8) void {
+    if (comptime !@hasDecl(A, "key_length")) @compileError(label ++ " type `" ++ @typeName(A) ++ "` must declare `key_length`");
+    if (comptime !@hasDecl(A, "nonce_length")) @compileError(label ++ " type `" ++ @typeName(A) ++ "` must declare `nonce_length`");
+    if (comptime !@hasDecl(A, "tag_length")) @compileError(label ++ " type `" ++ @typeName(A) ++ "` must declare `tag_length`");
+    if (comptime !(A.key_length > 0)) @compileError(label ++ " type `" ++ @typeName(A) ++ "` must have `key_length > 0`");
+    if (comptime !(A.nonce_length > 0)) @compileError(label ++ " type `" ++ @typeName(A) ++ "` must have `nonce_length > 0`");
+    if (comptime !(A.tag_length > 0)) @compileError(label ++ " type `" ++ @typeName(A) ++ "` must have `tag_length > 0`");
+    if (comptime !@hasDecl(A, "encrypt")) @compileError(label ++ " type `" ++ @typeName(A) ++ "` must declare `encrypt`");
+    if (comptime !@hasDecl(A, "decrypt")) @compileError(label ++ " type `" ++ @typeName(A) ++ "` must declare `decrypt`");
+    const EncryptFn = fn ([]u8, *[A.tag_length]u8, []const u8, []const u8, [A.nonce_length]u8, [A.key_length]u8) void;
+    const DecryptFn = fn ([]u8, []const u8, [A.tag_length]u8, []const u8, [A.nonce_length]u8, [A.key_length]u8) std.crypto.errors.AuthenticationError!void;
+    if (comptime @TypeOf(A.encrypt) != EncryptFn) {
+        @compileError(label ++ " type `" ++ @typeName(A) ++ "` must declare `encrypt(c, tag, m, ad, nonce, key) void` matching the std.crypto.aead contract");
+    }
+    if (comptime @TypeOf(A.decrypt) != DecryptFn) {
+        @compileError(label ++ " type `" ++ @typeName(A) ++ "` must declare `decrypt(m, c, tag, ad, nonce, key) AuthenticationError!void` matching the std.crypto.aead contract");
+    }
+}
+
+fn check_mode_config(comptime DEF: anytype, comptime mode: SerialMode, comptime DIR: DataDir) void {
+    if (comptime is_plain_mode(mode)) return;
+    const RW_DEF = DEF.RW_DEF;
+    const LIST_DEF = DEF.LIST_DEF;
+
+    if (comptime LIST_DEF.INDEX_LAYOUT != .SERIAL_INDEXES) {
+        @compileError("HMAC and AEAD serialization modes require a contiguous ListSlice with `INDEX_LAYOUT == .SERIAL_INDEXES`; `.RING_BUFFER` and `.GAP_BUFFER` are not supported");
+    }
+    if (comptime RW_DEF.READS_REMOVE_BYTES_FROM_START_OF_LIST) {
+        @compileError("HMAC and AEAD serialization modes reject `READS_REMOVE_BYTES_FROM_START_OF_LIST = true`");
+    }
+    if (comptime !RW_DEF.INCLUDE_LOWER_LIMIT) {
+        @compileError("HMAC and AEAD serialization modes require `ReaderWriterDef.INCLUDE_LOWER_LIMIT = true`");
+    }
+    if (comptime DIR == .DESERIALIZE and !RW_DEF.INCLUDE_UPPER_LIMIT) {
+        @compileError("HMAC and AEAD deserialization requires `ReaderWriterDef.INCLUDE_UPPER_LIMIT = true`");
+    }
+
+    const is_reader = switch (comptime RW_DEF.MODE) {
+        .READER_FIXED, .READER_WITH_SOURCE_STREAM, .READER_WRITER_FIXED, .READER_WRITER_WITH_GROW_ALLOCATOR => true,
+        else => false,
+    };
+    const is_writer = switch (comptime RW_DEF.MODE) {
+        .WRITER_FIXED, .WRITER_WITH_GROW_ALLOCATOR, .READER_WRITER_FIXED, .READER_WRITER_WITH_GROW_ALLOCATOR => true,
+        else => false,
+    };
+    const aead = comptime is_aead_mode(mode);
+    if (comptime aead) {
+        if (comptime !(is_reader and is_writer)) {
+            @compileError("AEAD serialization and deserialization require a ByteReaderWriter with both read and write capability (`.READER_WRITER_FIXED` or `.READER_WRITER_WITH_GROW_ALLOCATOR`)");
+        }
+        if (comptime LIST_DEF.OWNERSHIP == .REFERENCED_IMMUTABLE) {
+            @compileError("AEAD serialization and deserialization require a mutable ListSlice; `REFERENCED_IMMUTABLE` is not supported");
+        }
+    } else {
+        if (comptime DIR == .SERIALIZE) {
+            if (comptime !(is_reader and is_writer)) {
+                @compileError("HMAC serialization requires a ByteReaderWriter with both read and write capability (for writing the payload and reading it back for hashing)");
+            }
+        } else {
+            if (comptime !is_reader) {
+                @compileError("HMAC deserialization requires a ByteReaderWriter with read capability");
+            }
+        }
+    }
+
+    if (comptime DIR == .SERIALIZE) {
+        if (comptime RW_DEF.INCLUDE_WRITE_EXTENT_TRACKER != .TRACK_HIGHEST_WRITTEN) {
+            @compileError("HMAC and AEAD serialization require `ReaderWriterDef.INCLUDE_WRITE_EXTENT_TRACKER = .TRACK_HIGHEST_WRITTEN`");
+        }
+        const growable = switch (comptime RW_DEF.MODE) {
+            .WRITER_WITH_GROW_ALLOCATOR, .READER_WRITER_WITH_GROW_ALLOCATOR => true,
+            else => false,
+        };
+        if (comptime growable) {
+            const fill = RW_DEF.FILL_NEWLY_ALLOCATED_BYTES;
+            if (comptime fill == null or fill.? != 0) {
+                @compileError("HMAC and AEAD serialization with a growable writer requires `ReaderWriterDef.FILL_NEWLY_ALLOCATED_BYTES = 0`");
+            }
+        }
+    }
+
+    switch (comptime mode) {
+        .HMAC => |alg| validate_hmac_type(alg.Type(), "HMAC algorithm"),
+        .HMAC_CUSTOM => |T| validate_hmac_type(T, "HMAC_CUSTOM type"),
+        .AEAD => |alg| validate_aead_type(alg.Type(), "AEAD algorithm"),
+        .AEAD_CUSTOM => |T| validate_aead_type(T, "AEAD custom type"),
+        .PLAIN => {},
+    }
+}
+
+fn add_checked_usize(comptime err: anyerror, a: usize, b: usize) anyerror!usize {
+    return std.math.add(usize, a, b) catch return err;
+}
+
+fn check_cast_list_index(comptime IDX: type, value: usize) anyerror!IDX {
+    return std.math.cast(IDX, value) orelse return error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED;
+}
+
+fn list_slice_const_at(rw: anytype, start: usize, end: usize) []const u8 {
+    return rw.list.zig_slice_const(@intCast(start), @intCast(end));
+}
+
+fn list_slice_mut_at(rw: anytype, start: usize, end: usize) []u8 {
+    return rw.list.zig_slice(@intCast(start), @intCast(end));
+}
+
+fn list_set_len(rw: anytype, new_len: usize) void {
+    rw.list.set_len(@intCast(new_len));
+}
+
+fn write_frame_bytes_at_local(rw: anytype, local_pos: usize, bytes: []const u8) anyerror!void {
+    const RW_IDX = @TypeOf(rw.absolute_base_pos);
+    const abs_pos: RW_IDX = rw.absolute_base_pos + @as(RW_IDX, @intCast(local_pos));
+    _ = try rw.seek_write_absolute(abs_pos, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+    try rw.write_n(@intCast(bytes.len), bytes.ptr);
+}
+
+fn ensure_frame_bytes_readable(rw: anytype, local_end: usize) anyerror!void {
+    const RW_IDX = @TypeOf(rw.local_read_pos);
+    const end_idx: RW_IDX = try check_cast_list_index(RW_IDX, local_end);
+    rw.bounded_fill_read_to(end_idx) catch |err| switch (err) {
+        error.BYTE_READER_OUT_OF_DATA => return error.SERIALIZER_TRUNCATED_FRAME,
+        else => return err,
+    };
+}
+
+fn write_protected_footer(rw: anytype, payload_end: usize, frame_end: usize, footer: []const u8) anyerror!void {
+    rw.local_write_pos = @intCast(payload_end);
+    try rw.write_n(@intCast(footer.len), footer.ptr);
+    list_set_len(rw, frame_end);
+}
+
+fn serialize_root_protected(
     comptime DEF: anytype,
+    comptime mode: SerialMode,
+    mode_init: SerialModeInit(mode, .SERIALIZE),
     rw: *DEF.ByteReaderWriter(),
-    value: anytype,
+    comptime RootT: type,
+    root_ptr: *anyopaque,
     options: SerializeOptions,
     comptime TEMP_ALLOC_SOURCE: AllocSource,
     temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE),
     passed_temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE).PassedAlloc,
 ) anyerror!void {
-    const SER_DEF = DEF.with_temp_alloc_source(TEMP_ALLOC_SOURCE);
-    const State = ser_state_for(SER_DEF);
-    const info = @typeInfo(@TypeOf(value));
-    if (info != .pointer or info.pointer.size != .one) {
-        @compileError("serialize expects a pointer to the root value (for example `&value` or `ptr`), got `" ++ @typeName(@TypeOf(value)) ++ "`");
+    const State = ser_state_for(DEF);
+    const RW_DEF = DEF.RW_DEF;
+    const RW_IDX = if (DEF.RW_DEF.INDEX_TYPE_OVERRIDE) |T| T else DEF.LIST_DEF.IDX;
+    const is_aead = comptime is_aead_mode(mode);
+    const AeadTy = if (comptime is_aead) aead_type_for(mode) else void;
+    const HashTy = if (comptime is_aead) void else hmac_type_for(mode);
+    const header_len: usize = comptime if (is_aead) AeadTy.nonce_length + 8 else 16;
+    const footer_len: usize = comptime if (is_aead) AeadTy.tag_length else HashTy.mac_length;
+    const min_frame_len = comptime std.math.add(usize, header_len, footer_len) catch unreachable;
+    const has_upper = comptime RW_DEF.INCLUDE_UPPER_LIMIT;
+    const growable = comptime switch (RW_DEF.MODE) {
+        .WRITER_WITH_GROW_ALLOCATOR, .READER_WRITER_WITH_GROW_ALLOCATOR => true,
+        else => false,
+    };
+
+    const limit_snap = rw.snapshot_limits();
+    const initial_lower: usize = @intCast(rw.lower_limit);
+    const physical_upper: usize = if (comptime growable) std.math.maxInt(usize) else @intCast(rw.list.get_cap());
+    const initial_upper: usize = if (comptime has_upper)
+        @min(@as(usize, @intCast(rw.upper_limit)), physical_upper)
+    else
+        physical_upper;
+    const initial_extent = rw.write_extent;
+    const initial_write_pos = rw.local_write_pos;
+    const initial_read_pos = rw.local_read_pos;
+    errdefer {
+        rw.write_extent = initial_extent;
+        rw.local_write_pos = initial_write_pos;
+        rw.local_read_pos = initial_read_pos;
     }
-    const RootT = info.pointer.child;
+
+    if (options.max_serial_length < min_frame_len) return error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED;
+    const max_payload_by_serial = options.max_serial_length - min_frame_len;
+
+    const header_start: usize = @intCast(rw.local_write_pos);
+    if (header_start < initial_lower) return error.SERIALIZER_FRAME_OUT_OF_BOUNDS;
+    const header_end = try add_checked_usize(error.SERIALIZER_FRAME_OUT_OF_BOUNDS, header_start, header_len);
+    if (header_end < header_start) return error.SERIALIZER_FRAME_OUT_OF_BOUNDS;
+    const min_frame_end = try add_checked_usize(error.SERIALIZER_FRAME_OUT_OF_BOUNDS, header_start, min_frame_len);
+    if (min_frame_end > initial_upper) return error.SERIALIZER_FRAME_OUT_OF_BOUNDS;
+
+    const max_payload_by_upper = initial_upper - min_frame_end;
+    const max_payload_len = @min(max_payload_by_serial, max_payload_by_upper);
+
+    // Reserve the fixed-size header area. This must fit the writer's initial bounds.
+    _ = try check_cast_list_index(RW_IDX, header_end);
+    try rw.skip_write_n(@intCast(header_len));
+    const payload_start: usize = @intCast(rw.local_write_pos);
+    const cap_now: usize = @intCast(rw.list.get_cap());
+    const zero_end = @min(cap_now, initial_upper);
+    if (zero_end > payload_start) {
+        const zero_bytes = rw.list.zig_slice_within_cap(@intCast(payload_start), @intCast(zero_end));
+        @memset(zero_bytes, 0);
+    }
+
+    rw.write_extent = @intCast(payload_start);
+
     var state = State.init(rw, temp_alloc, passed_temp_alloc, options);
     defer state.deinit();
-    try state.run_root(RootT, opaque_value_ptr(value));
+
+    {
+        defer rw.restore_limits(limit_snap);
+        rw.lower_limit = @intCast(payload_start);
+        if (comptime has_upper) {
+            const upper_pos = try add_checked_usize(error.SERIALIZER_FRAME_OUT_OF_BOUNDS, payload_start, max_payload_len);
+            rw.upper_limit = @intCast(@min(initial_upper, upper_pos));
+        }
+        state.run_root(RootT, root_ptr) catch |err| {
+            if (err == error.BYTE_WRITER_WRITE_BEYOND_UPPER_LIMIT or err == error.BYTE_WRITER_SEEK_WRITE_BEYOND_UPPER_LIMIT) {
+                if (max_payload_by_serial < max_payload_by_upper) return error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED;
+            }
+            return err;
+        };
+    }
+
+    const raw_extent: usize = @intCast(rw.write_extent);
+    const payload_end = @max(raw_extent, payload_start);
+    const payload_len = payload_end - payload_start;
+    if (payload_len > max_payload_len) return error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED;
+    const frame_end = try add_checked_usize(error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED, payload_end, footer_len);
+    if (frame_end > initial_upper) return error.SERIALIZER_FRAME_OUT_OF_BOUNDS;
+    const frame_len = (try add_checked_usize(error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED, header_len, payload_len)) + footer_len;
+    if (frame_len > options.max_serial_length) return error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED;
+
+    var header_buf: [header_len]u8 = undefined;
+    if (comptime is_aead) {
+        assert_with_reason(mode_init.init_vector.len == AeadTy.nonce_length, @src(), "AEAD nonce/init_vector length must be {d}, got {d}", .{ AeadTy.nonce_length, mode_init.init_vector.len });
+        @memcpy(header_buf[0..AeadTy.nonce_length], mode_init.init_vector);
+        std.mem.writeInt(u64, header_buf[AeadTy.nonce_length..][0..8], @intCast(payload_len), .little);
+    } else {
+        std.mem.writeInt(u64, header_buf[0..8], mode_init.init_val, .little);
+        std.mem.writeInt(u64, header_buf[8..16], @intCast(payload_len), .little);
+    }
+
+    // Patch the header with limits restored to the outer caller's state.
+    try write_frame_bytes_at_local(rw, header_start, &header_buf);
+    rw.local_write_pos = @intCast(payload_end);
+
+    if (comptime is_aead) {
+        assert_with_reason(mode_init.secret_key.len == AeadTy.key_length, @src(), "AEAD secret_key length must be {d}, got {d}", .{ AeadTy.key_length, mode_init.secret_key.len });
+        var key: [AeadTy.key_length]u8 = undefined;
+        @memcpy(&key, mode_init.secret_key);
+        var nonce: [AeadTy.nonce_length]u8 = undefined;
+        @memcpy(&nonce, header_buf[0..AeadTy.nonce_length]);
+        var tag: [AeadTy.tag_length]u8 = undefined;
+        const ad = header_buf[AeadTy.nonce_length..][0..8];
+        const payload = list_slice_mut_at(rw, payload_start, payload_end);
+        AeadTy.encrypt(payload, &tag, payload, ad, nonce, key);
+        try write_protected_footer(rw, payload_end, frame_end, &tag);
+    } else {
+        const payload = list_slice_const_at(rw, payload_start, payload_end);
+        var hasher = HashTy.init(mode_init.secret_key);
+        hasher.update(header_buf[0..8]);
+        hasher.update(header_buf[8..16]);
+        hasher.update(payload);
+        var mac: [HashTy.mac_length]u8 = undefined;
+        hasher.final(&mac);
+        try write_protected_footer(rw, payload_end, frame_end, &mac);
+    }
+    rw.local_read_pos = initial_read_pos;
 }
 
-pub fn deserialize_root(
-    comptime DDEF: anytype,
-    rw: *DDEF.ByteReaderWriter(),
-    dest: anytype,
+fn deserialize_root_protected(
+    comptime DEF: anytype,
+    comptime mode: SerialMode,
+    mode_init: SerialModeInit(mode, .DESERIALIZE),
+    rw: *DEF.ByteReaderWriter(),
+    comptime RootT: type,
+    dest_ptr: *anyopaque,
     options: DeserializeOptions,
     comptime DATA_ALLOC_SOURCE: AllocSource,
     data_alloc: AllocAdapter(DATA_ALLOC_SOURCE),
@@ -627,19 +1076,187 @@ pub fn deserialize_root(
     temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE),
     passed_temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE).PassedAlloc,
 ) anyerror!void {
+    const State = deser_state_for(DEF);
+    const is_aead = comptime is_aead_mode(mode);
+    const AeadTy = if (comptime is_aead) aead_type_for(mode) else void;
+    const HashTy = if (comptime is_aead) void else hmac_type_for(mode);
+    const header_len: usize = comptime if (is_aead) AeadTy.nonce_length + 8 else 16;
+    const footer_len: usize = comptime if (is_aead) AeadTy.tag_length else HashTy.mac_length;
+    const min_frame_len = comptime std.math.add(usize, header_len, footer_len) catch unreachable;
+
+    const RW_DEF = DEF.RW_DEF;
+    const has_write = comptime switch (RW_DEF.MODE) {
+        .READER_WRITER_FIXED, .READER_WRITER_WITH_GROW_ALLOCATOR, .WRITER_FIXED, .WRITER_WITH_GROW_ALLOCATOR => true,
+        else => false,
+    };
+    const has_tracker = comptime RW_DEF.INCLUDE_WRITE_EXTENT_TRACKER != .NO_WRITE_EXTENT_TRACKER;
+    const limit_snap = rw.snapshot_limits();
+    const initial_lower: usize = @intCast(rw.lower_limit);
+    const initial_upper: usize = @intCast(rw.upper_limit);
+    const initial_write_pos: if (has_write) @TypeOf(rw.local_write_pos) else void = if (comptime has_write) rw.local_write_pos else {};
+    const initial_extent: if (has_tracker) @TypeOf(rw.write_extent) else void = if (comptime has_tracker) rw.write_extent else {};
+    const header_start: usize = @intCast(rw.local_read_pos);
+    if (header_start < initial_lower) return error.SERIALIZER_FRAME_OUT_OF_BOUNDS;
+    if (options.max_serial_length < min_frame_len) return error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED;
+    const max_payload_len = options.max_serial_length - min_frame_len;
+
+    const header_end = try add_checked_usize(error.SERIALIZER_FRAME_OUT_OF_BOUNDS, header_start, header_len);
+    if (header_end > initial_upper) return error.SERIALIZER_FRAME_OUT_OF_BOUNDS;
+    _ = try check_cast_list_index(@TypeOf(rw.local_read_pos), header_end);
+    try ensure_frame_bytes_readable(rw, header_end);
+
+    var header_copy: [header_len]u8 = undefined;
+    @memcpy(&header_copy, list_slice_const_at(rw, header_start, header_end));
+    var payload_len: usize = undefined;
+    var nonce_buf: if (is_aead) [AeadTy.nonce_length]u8 else void = if (comptime is_aead) undefined else {};
+    var ad_buf: if (is_aead) [8]u8 else void = if (comptime is_aead) undefined else {};
+
+    if (comptime is_aead) {
+        @memcpy(&nonce_buf, header_copy[0..AeadTy.nonce_length]);
+        @memcpy(&ad_buf, header_copy[AeadTy.nonce_length..][0..8]);
+        const len_u64 = std.mem.readInt(u64, header_copy[AeadTy.nonce_length..][0..8], .little);
+        if (len_u64 > std.math.maxInt(usize)) return error.SERIALIZER_INVALID_FRAME_LENGTH;
+        payload_len = @intCast(len_u64);
+    } else {
+        const len_u64 = std.mem.readInt(u64, header_copy[8..16], .little);
+        if (len_u64 > std.math.maxInt(usize)) return error.SERIALIZER_INVALID_FRAME_LENGTH;
+        payload_len = @intCast(len_u64);
+    }
+    if (payload_len > max_payload_len) return error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED;
+
+    const payload_start = header_end;
+    const payload_end = try add_checked_usize(error.SERIALIZER_INVALID_FRAME_LENGTH, payload_start, payload_len);
+    const frame_end = try add_checked_usize(error.SERIALIZER_INVALID_FRAME_LENGTH, payload_end, footer_len);
+    if (frame_end > initial_upper) return error.SERIALIZER_FRAME_OUT_OF_BOUNDS;
+    _ = try check_cast_list_index(@TypeOf(rw.local_read_pos), frame_end);
+    try ensure_frame_bytes_readable(rw, frame_end);
+
+    const stored_footer = list_slice_const_at(rw, payload_end, frame_end);
+    if (comptime is_aead) {
+        var tag: [AeadTy.tag_length]u8 = undefined;
+        @memcpy(&tag, stored_footer[0..AeadTy.tag_length]);
+        assert_with_reason(mode_init.secret_key.len == AeadTy.key_length, @src(), "AEAD secret_key length must be {d}, got {d}", .{ AeadTy.key_length, mode_init.secret_key.len });
+        var key: [AeadTy.key_length]u8 = undefined;
+        @memcpy(&key, mode_init.secret_key);
+        const payload = list_slice_mut_at(rw, payload_start, payload_end);
+        AeadTy.decrypt(payload, payload, tag, &ad_buf, nonce_buf, key) catch {
+            return error.SERIALIZER_AUTHENTICATION_FAILED;
+        };
+    } else {
+        const stored_mac = stored_footer[0..HashTy.mac_length].*;
+        const payload = list_slice_const_at(rw, payload_start, payload_end);
+        var hasher = HashTy.init(mode_init.secret_key);
+        hasher.update(header_copy[0..8]);
+        hasher.update(header_copy[8..16]);
+        hasher.update(payload);
+        var computed: [HashTy.mac_length]u8 = undefined;
+        hasher.final(&computed);
+        if (!std.crypto.timing_safe.eql([HashTy.mac_length]u8, computed, stored_mac)) {
+            return error.SERIALIZER_HASH_MISMATCH;
+        }
+    }
+
+    var state = State.init(rw, data_alloc, passed_data_alloc, temp_alloc, passed_temp_alloc, options);
+    defer state.deinit();
+
+    rw.local_read_pos = @intCast(payload_start);
+    {
+        defer rw.restore_limits(limit_snap);
+        rw.lower_limit = @intCast(payload_start);
+        rw.upper_limit = @intCast(payload_end);
+        state.run_root_result(RootT, dest_ptr) catch |err| {
+            state.rollback_allocations();
+            rw.local_read_pos = @intCast(header_start);
+            if (comptime has_write) rw.local_write_pos = initial_write_pos;
+            if (comptime has_tracker) rw.write_extent = initial_extent;
+            return err;
+        };
+    }
+    rw.local_read_pos = @intCast(frame_end);
+    if (comptime has_write) rw.local_write_pos = initial_write_pos;
+    if (comptime has_tracker) rw.write_extent = initial_extent;
+}
+
+/// Serializes a root value with the requested protection mode.
+///
+/// In protected modes the payload limits are installed only immediately before invoking the root
+/// codec and are restored exactly via `defer` afterward (including error paths). Each custom
+/// codec invocation also snapshots and restores its received limits, so temporary tightening does
+/// not leak into a parent codec. Serialization owns the buffer tail within
+/// the caller's initial upper bound: payload capacity in the initial bounds is zeroed before the
+/// codec and the final list length is truncated to the frame end.
+pub fn serialize_root(
+    comptime DEF: anytype,
+    rw: *DEF.ByteReaderWriter(),
+    value: anytype,
+    comptime mode: SerialMode,
+    mode_init: SerialModeInit(mode, .SERIALIZE),
+    options: SerializeOptions,
+    comptime TEMP_ALLOC_SOURCE: AllocSource,
+    temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE),
+    passed_temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE).PassedAlloc,
+) anyerror!void {
+    comptime check_mode_config(DEF, mode, .SERIALIZE);
+    const SER_DEF = DEF.with_temp_alloc_source(TEMP_ALLOC_SOURCE);
+    const info = @typeInfo(@TypeOf(value));
+    if (info != .pointer or info.pointer.size != .one) {
+        @compileError("serialize expects a pointer to the root value (for example `&value` or `ptr`), got `" ++ @typeName(@TypeOf(value)) ++ "`");
+    }
+    const RootT = info.pointer.child;
+    const root_ptr = opaque_value_ptr(value);
+    if (comptime is_plain_mode(mode)) {
+        const State = ser_state_for(SER_DEF);
+        var state = State.init(rw, temp_alloc, passed_temp_alloc, options);
+        defer state.deinit();
+        try state.run_root(RootT, root_ptr);
+        return;
+    }
+    try serialize_root_protected(SER_DEF, mode, mode_init, rw, RootT, root_ptr, options, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
+}
+
+/// Deserializes a root value with the requested protection mode.
+///
+/// In protected modes the complete frame is bounded-filled and its footer/tag copied before any
+/// payload limits are installed. HMAC verification / AEAD decryption happens over the entire
+/// payload range before the root codec runs. Payload limits are installed only immediately before
+/// invoking the root codec and restored exactly via `defer`. On success the read position advances
+/// past the complete frame; on codec error it is restored to the frame start and tracked
+/// allocations are rolled back. Exact payload consumption is a codec/schema contract: any
+/// unconsumed bytes remain inside the authenticated/decrypted payload and cannot escape the
+/// payload bounds.
+pub fn deserialize_root(
+    comptime DDEF: anytype,
+    rw: *DDEF.ByteReaderWriter(),
+    dest: anytype,
+    comptime mode: SerialMode,
+    mode_init: SerialModeInit(mode, .DESERIALIZE),
+    options: DeserializeOptions,
+    comptime DATA_ALLOC_SOURCE: AllocSource,
+    data_alloc: AllocAdapter(DATA_ALLOC_SOURCE),
+    passed_data_alloc: AllocAdapter(DATA_ALLOC_SOURCE).PassedAlloc,
+    comptime TEMP_ALLOC_SOURCE: AllocSource,
+    temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE),
+    passed_temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE).PassedAlloc,
+) anyerror!void {
+    comptime check_mode_config(DDEF, mode, .DESERIALIZE);
     const DES_DEF = DDEF.with_alloc_source(DATA_ALLOC_SOURCE).with_temp_alloc_source(TEMP_ALLOC_SOURCE);
-    const State = deser_state_for(DES_DEF);
     const info = @typeInfo(@TypeOf(dest));
     if (info != .pointer or info.pointer.size != .one) {
         @compileError("deserialize expects a pointer to the destination value (for example `&value`), got `" ++ @typeName(@TypeOf(dest)) ++ "`");
     }
     const RootT = info.pointer.child;
-    var state = State.init(rw, data_alloc, passed_data_alloc, temp_alloc, passed_temp_alloc, options);
-    defer state.deinit();
-    state.run_root_result(RootT, @ptrCast(@alignCast(dest))) catch |err| {
-        state.rollback_allocations();
-        return err;
-    };
+    const dest_ptr: *anyopaque = @ptrCast(@alignCast(dest));
+    if (comptime is_plain_mode(mode)) {
+        const State = deser_state_for(DES_DEF);
+        var state = State.init(rw, data_alloc, passed_data_alloc, temp_alloc, passed_temp_alloc, options);
+        defer state.deinit();
+        state.run_root_result(RootT, dest_ptr) catch |err| {
+            state.rollback_allocations();
+            return err;
+        };
+        return;
+    }
+    try deserialize_root_protected(DES_DEF, mode, mode_init, rw, RootT, dest_ptr, options, DATA_ALLOC_SOURCE, data_alloc, passed_data_alloc, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
 }
 
 pub fn serializer_for(comptime DEF: anytype) type {
@@ -873,16 +1490,17 @@ pub fn ser_state_for(comptime DEF: anytype) type {
 
         pub fn write_bytes(self: *Self, bytes: []const u8) anyerror!void {
             if (bytes.len == 0) return;
-            try self.rw.write_n(@intCast(bytes.len), bytes.ptr);
+            const count = std.math.cast(@TypeOf(self.rw.local_write_pos), bytes.len) orelse return error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE;
+            try self.rw.write_n(count, bytes.ptr);
         }
 
         fn check_depth(self: *Self) anyerror!void {
             if (self.stack.len + self.custom_depth >= self.options.max_depth) return error.SERIALIZER_DEPTH_LIMIT_EXCEEDED;
         }
 
-        fn lookup_node(self: *Self, addr: usize) ?usize {
+        fn lookup_node(self: *Self, addr: usize, tok: u64) ?usize {
             for (self.nodes.items_const()) |n| {
-                if (n.addr == addr) return n.id;
+                if (n.addr == addr and n.type_token == tok) return n.id;
             }
             return null;
         }
@@ -894,10 +1512,10 @@ pub fn ser_state_for(comptime DEF: anytype) type {
             return false;
         }
 
-        fn add_node(self: *Self, addr: usize) anyerror!usize {
+        fn add_node(self: *Self, addr: usize, tok: u64) anyerror!usize {
             if (self.nodes.len >= self.options.max_pointer_nodes) return error.SERIALIZER_POINTER_NODE_LIMIT_EXCEEDED;
             const id = self.next_node_id;
-            try self.nodes.append(.{ .addr = addr, .id = id });
+            try self.nodes.append(.{ .addr = addr, .id = id, .type_token = tok });
             self.next_node_id += 1;
             return id;
         }
@@ -910,6 +1528,8 @@ pub fn ser_state_for(comptime DEF: anytype) type {
 
         fn invoke_custom_whole(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
             try self.check_depth();
+            const limit_snap = self.rw.snapshot_limits();
+            defer self.rw.restore_limits(limit_snap);
             self.custom_depth += 1;
             defer self.custom_depth -= 1;
             const S = @field(T, "SERIAL");
@@ -919,6 +1539,8 @@ pub fn ser_state_for(comptime DEF: anytype) type {
 
         fn invoke_custom_field(self: *Self, comptime ParentT: type, comptime FieldT: type, comptime field_name: [:0]const u8, field_ptr: *const FieldT, parent_ptr: *const ParentT) anyerror!void {
             try self.check_depth();
+            const limit_snap = self.rw.snapshot_limits();
+            defer self.rw.restore_limits(limit_snap);
             self.custom_depth += 1;
             defer self.custom_depth -= 1;
             const F = @field(@field(ParentT, "SERIAL"), "fields");
@@ -957,7 +1579,7 @@ pub fn ser_state_for(comptime DEF: anytype) type {
 
         fn run_root(self: *Self, comptime RootT: type, root_ptr: *anyopaque) anyerror!void {
             if (self.options.max_pointer_nodes == 0) return error.SERIALIZER_POINTER_NODE_LIMIT_EXCEEDED;
-            try self.nodes.append(.{ .addr = @intFromPtr(root_ptr), .id = 0 });
+            try self.nodes.append(.{ .addr = @intFromPtr(root_ptr), .id = 0, .type_token = comptime type_token(RootT) });
             try self.add_extent_for(@intFromPtr(root_ptr), @sizeOf(RootT));
             try self.run_value(RootT, root_ptr);
         }
@@ -1123,13 +1745,13 @@ pub fn ser_state_for(comptime DEF: anytype) type {
                             const p = const_ptr(T, frame);
                             const target = p.*;
                             const addr = @intFromPtr(target);
-                            if (state.lookup_node(addr)) |id| {
+                            if (state.lookup_node(addr, comptime type_token(ptr.child))) |id| {
                                 try state.write_byte(SER_BYTE_SEEN);
                                 try write_uleb128(state, id);
                                 return true;
                             }
                             if (state.is_inside_extent(addr)) return error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED;
-                            _ = try state.add_node(addr);
+                            _ = try state.add_node(addr, comptime type_token(ptr.child));
                             try state.add_extent_for(addr, @sizeOf(ptr.child));
                             try state.write_byte(SER_BYTE_NEW);
                             frame.index = 1;
@@ -1175,6 +1797,10 @@ pub fn ser_state_for(comptime DEF: anytype) type {
                                     if (mp[len] == sentinel) break;
                                 } else return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
                                 if (len > state.options.max_slice_elements) return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
+                                if (len > 0 and @sizeOf(ptr.child) > 0) {
+                                    const total = std.math.mul(usize, len, @sizeOf(ptr.child)) catch return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
+                                    try state.add_extent_for(@intFromPtr(mp), total);
+                                }
                                 try write_uleb128(state, len);
                                 frame.aux = len;
                                 frame.index = 0;
@@ -1472,7 +2098,8 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
 
         pub fn read_bytes(self: *Self, buf: []u8) anyerror!void {
             if (buf.len == 0) return;
-            try self.rw.read_n(@intCast(buf.len), buf.ptr);
+            const count = std.math.cast(@TypeOf(self.rw.local_read_pos), buf.len) orelse return error.BYTE_READER_OUT_OF_DATA;
+            try self.rw.read_n(count, buf.ptr);
         }
 
         pub fn read_length_checked(self: *Self) anyerror!usize {
@@ -1560,6 +2187,8 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
 
         fn invoke_custom_whole(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
             try self.check_depth();
+            const limit_snap = self.rw.snapshot_limits();
+            defer self.rw.restore_limits(limit_snap);
             self.custom_depth += 1;
             defer self.custom_depth -= 1;
             const S = @field(T, "SERIAL");
@@ -1569,6 +2198,8 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
 
         fn invoke_custom_field(self: *Self, comptime ParentT: type, comptime FieldT: type, comptime field_name: [:0]const u8, field_ptr: *FieldT, parent_ptr: *ParentT) anyerror!void {
             try self.check_depth();
+            const limit_snap = self.rw.snapshot_limits();
+            defer self.rw.restore_limits(limit_snap);
             self.custom_depth += 1;
             defer self.custom_depth -= 1;
             const F = @field(@field(ParentT, "SERIAL"), "fields");

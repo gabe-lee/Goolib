@@ -219,7 +219,6 @@ test "ByteReaderWriter -> varints, overflow, and skip" {
     try Test.expect_equal_src(skipped, 3, @src(), "skip_read_type_varint count", .{});
     try Test.expect_equal_src(rw.local_read_pos, 3, @src(), "skip_read_type_varint advances", .{});
 
-
     {
         var abuf: [4]u8 = undefined;
         var alist = L.from_slice_set_empty(abuf[0..]);
@@ -2144,4 +2143,306 @@ test "ByteReaderWriter -> write extent tracker" {
     try Test.expect_equal_src(sw.write_extent, 10, @src(), "seeked_or_written extent ignores backward seek", .{});
     try sw.write_n(5, &data);
     try Test.expect_equal_src(sw.write_extent, 12, @src(), "seeked_or_written extent tracks write after backward seek", .{});
+}
+
+test "ByteReaderWriter -> limits across views, skips, seek, and until operations" {
+    const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const R = ByteReaderWriter(L.LIST_DEF, .{
+        .MODE = .READER_FIXED,
+        .INCLUDE_LOWER_LIMIT = true,
+        .INCLUDE_UPPER_LIMIT = true,
+    });
+    const W = ByteReaderWriter(L.LIST_DEF, .{
+        .MODE = .WRITER_FIXED,
+        .INCLUDE_LOWER_LIMIT = true,
+        .INCLUDE_UPPER_LIMIT = true,
+    });
+    const data = [_]u8{ 0, 1, 2, 3, 4, 5, 6, 7 };
+    var buf: [8]u8 = undefined;
+    var list = L.from_slice_set_empty(buf[0..]);
+    for (data) |b| list.append_one_assume_cap(b);
+
+    var r = R.init(&list, {}, {}, .{ .lower_limit = 2, .upper_limit = 6 });
+    var out: [8]u8 = undefined;
+
+    // Start is clamped to lower by clamped ops or errors unclamped.
+    try Test.expect_specific_err_union_src(r.read_op(.VIEW, .bytes(), .EXACTLY, 4, .AT_ABSOLUTE_INDEX, 1, .NO_ENCODING, .KEEP_SAME_READ_POS, {}, {}), Error.BYTE_READER_SEEK_READ_BEFORE_LOWER_LIMIT, @src(), "view below lower unclamped", .{});
+    const v1 = try r.read_op(.VIEW, .bytes(), .EXACTLY, 4, .AT_ABSOLUTE_INDEX, 2, .NO_ENCODING, .KEEP_SAME_READ_POS, {}, {});
+    try Test.expect_slices_equal_t_src(u8, v1.view, data[2..6], @src(), "view within limits", .{});
+    try Test.expect_specific_err_union_src(r.read_op(.VIEW, .bytes(), .EXACTLY, 5, .AT_ABSOLUTE_INDEX, 2, .NO_ENCODING, .KEEP_SAME_READ_POS, {}, {}), Error.BYTE_READER_READ_BEYOND_UPPER_LIMIT, @src(), "view beyond upper", .{});
+    const v2 = try r.read_op(.VIEW, .bytes(), .UP_TO, 100, .AT_ABSOLUTE_INDEX, 4, .NO_ENCODING, .KEEP_SAME_READ_POS, {}, {});
+    try Test.expect_slices_equal_t_src(u8, v2.view, data[4..6], @src(), "view up to stops at upper", .{});
+    try Test.expect_specific_err_union_src(r.peek_n(3, &out), Error.BYTE_READER_SEEK_READ_BEFORE_LOWER_LIMIT, @src(), "peek below lower", .{});
+    _ = try r.seek_read_absolute(3, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+    try Test.expect_specific_err_union_src(r.peek_n(4, &out), Error.BYTE_READER_READ_BEYOND_UPPER_LIMIT, @src(), "peek beyond upper", .{});
+    try r.peek_n(3, &out);
+    try Test.expect_slices_equal_t_src(u8, out[0..3], data[3..6], @src(), "peek within upper", .{});
+
+    // Skips.
+    _ = try r.seek_read_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+    try Test.expect_specific_err_union_src(r.skip_read_n(5), Error.BYTE_READER_READ_BEYOND_UPPER_LIMIT, @src(), "skip beyond upper", .{});
+    const skipped = try r.skip_read_up_to_n(100);
+    try Test.expect_equal_src(skipped, 4, @src(), "skip up to stops at upper", .{});
+
+    // Until quantities respect upper.
+    _ = try r.seek_read_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+    const ue = try r.read_op(.COPY, .bytes(), .UNTIL_END_OF_DATA, {}, .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+    try Test.expect_equal_src(ue.bytes, 4, @src(), "until end of data clipped to upper", .{});
+    _ = try r.seek_read_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+    try Test.expect_specific_err_union_src(r.read_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 7, .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_SEEK_READ_BEYOND_UPPER_LIMIT, @src(), "until abs beyond upper", .{});
+    _ = try r.seek_read_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+    const delim = [_]u8{6};
+    const ud = try r.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_EXCLUDED, &delim, .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+    try Test.expect_equal_src(ud.bytes, 4, @src(), "delimiter pattern scan stops at upper", .{});
+
+    // Writes with limits.
+    var wbuf: [8]u8 = @splat(0);
+    var wlist = L.from_slice_set_empty(wbuf[0..]);
+    var w = W.init(&wlist, {}, {}, .{ .lower_limit = 2, .upper_limit = 6 });
+    try Test.expect_specific_err_union_src(w.seek_write_absolute(1, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS), Error.BYTE_WRITER_SEEK_WRITE_BEFORE_LOWER_LIMIT, @src(), "write seek below lower", .{});
+    _ = try w.seek_write_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+    const wv = try w.view_write_n(4);
+    try Test.expect_equal_src(wv.len, 4, @src(), "write view within upper", .{});
+    try Test.expect_specific_err_union_src(w.view_write_n(5), Error.BYTE_WRITER_WRITE_BEYOND_UPPER_LIMIT, @src(), "write view beyond upper", .{});
+    w.local_write_pos = 2;
+    const wskip = try w.skip_write_up_to_n(100);
+    try Test.expect_equal_src(wskip, 4, @src(), "write skip up to stops upper", .{});
+    w.local_write_pos = 2;
+    try Test.expect_specific_err_union_src(w.write_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 7, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, {}, .{ .src = &data }), Error.BYTE_WRITER_WRITE_BEYOND_UPPER_LIMIT, @src(), "write until abs beyond upper", .{});
+    w.local_write_pos = 2;
+    const wfree = try w.write_op(.COPY, .bytes(), .UNTIL_END_OF_FREE_SPACE, {}, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, {}, .{ .src = &data });
+    try Test.expect_equal_src(wfree.bytes, 4, @src(), "write until free space capped upper", .{});
+}
+
+test "ByteReaderWriter -> limit snapshots and stream bounded fill" {
+    const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const RW = ByteReaderWriter(L.LIST_DEF, .{
+        .MODE = .READER_FIXED,
+        .INCLUDE_LOWER_LIMIT = true,
+        .INCLUDE_UPPER_LIMIT = true,
+    });
+    var buf: [8]u8 = undefined;
+    var list = L.from_slice_set_empty(buf[0..]);
+    for (0..8) |i| list.append_one_assume_cap(@intCast(i));
+    var rw = RW.init(&list, {}, {}, .{ .lower_limit = 2, .upper_limit = 6 });
+    const snap = rw.snapshot_limits();
+    rw.lower_limit = 3;
+    rw.upper_limit = 5;
+    rw.restore_limits(snap);
+    try Test.expect_equal_src(rw.lower_limit, 2, @src(), "snapshot restores lower", .{});
+    try Test.expect_equal_src(rw.upper_limit, 6, @src(), "snapshot restores upper", .{});
+
+    const LA = ListAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const SRW = ByteReaderWriter(LA.LIST_DEF, .{
+        .MODE = .READER_WITH_SOURCE_STREAM,
+        .GROWTH_CHUNK_SIZE = 4,
+        .INCLUDE_UPPER_LIMIT = true,
+    });
+    const alloc = std.testing.allocator;
+    const source = [_]u8{ 10, 11, 12, 13, 14, 15 };
+    var source_reader = std.Io.Reader.fixed(&source);
+    var slist = LA.allocate_new(0, alloc);
+    defer slist.free(alloc);
+    var s = SRW.init(&slist, alloc, &source_reader, .{ .upper_limit = 4 });
+    try s.bounded_fill_read_to(3);
+    try Test.expect_equal_src(slist.get_len(), 3, @src(), "bounded fill header count", .{});
+    try Test.expect_equal_src(s.local_read_pos, 0, @src(), "bounded fill keeps cursor", .{});
+    try Test.expect_specific_err_union_src(s.bounded_fill_read_to(5), Error.BYTE_READER_READ_BEYOND_UPPER_LIMIT, @src(), "bounded fill respects upper", .{});
+    try s.bounded_fill_read_to(4);
+    try Test.expect_equal_src(slist.get_len(), 4, @src(), "bounded fill stops at upper", .{});
+    var out: [4]u8 = undefined;
+    try Test.expect_specific_err_union_src(s.skip_read_n(5), Error.BYTE_READER_READ_BEYOND_UPPER_LIMIT, @src(), "stream read beyond upper", .{});
+    const n = try s.read_up_to_n(10, &out);
+    try Test.expect_equal_src(n, 4, @src(), "stream read up to upper", .{});
+    try Test.expect_slices_equal_t_src(u8, out[0..4], source[0..4], @src(), "stream bounded bytes", .{});
+    try Test.expect_equal_src(slist.get_len(), 4, @src(), "stream did not pull past upper", .{});
+}
+
+test "ByteReaderWriter -> write extent tracker skip, seek, zero-length, growth, remove shift" {
+    const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const WWritten = ByteReaderWriter(L.LIST_DEF, .{
+        .MODE = .WRITER_FIXED,
+        .INCLUDE_WRITE_EXTENT_TRACKER = .TRACK_HIGHEST_WRITTEN,
+        .INCLUDE_LOWER_LIMIT = true,
+        .INCLUDE_UPPER_LIMIT = true,
+    });
+    const WSeeked = ByteReaderWriter(L.LIST_DEF, .{
+        .MODE = .WRITER_FIXED,
+        .INCLUDE_WRITE_EXTENT_TRACKER = .TRACK_HIGHEST_SEEKED_OR_WRITTEN,
+    });
+    const RWR = ByteReaderWriter(L.LIST_DEF, .{
+        .MODE = .READER_WRITER_FIXED,
+        .READS_REMOVE_BYTES_FROM_START_OF_LIST = true,
+        .INCLUDE_WRITE_EXTENT_TRACKER = .TRACK_HIGHEST_WRITTEN,
+        .INCLUDE_LOWER_LIMIT = true,
+        .INCLUDE_UPPER_LIMIT = true,
+    });
+    const LA = ListAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const WG = ByteReaderWriter(LA.LIST_DEF, .{
+        .MODE = .WRITER_WITH_GROW_ALLOCATOR,
+        .GROWTH_CHUNK_SIZE = 4,
+        .FILL_NEWLY_ALLOCATED_BYTES = 0,
+        .INCLUDE_WRITE_EXTENT_TRACKER = .TRACK_HIGHEST_WRITTEN,
+    });
+    var buf: [32]u8 = @splat(0);
+    var list = L.from_slice_set_empty(buf[0..]);
+    const data = [_]u8{ 1, 2, 3, 4, 5, 6 };
+
+    var w = WWritten.init(&list, {}, {}, .{ .lower_limit = 0, .upper_limit = 32 });
+    try w.write_n(2, &data);
+    try Test.expect_equal_src(w.write_extent, 2, @src(), "tracker written baseline", .{});
+    try w.skip_write_n(5);
+    try Test.expect_equal_src(w.write_extent, 2, @src(), "written tracker ignores skip", .{});
+    try w.write_n(1, &data);
+    try Test.expect_equal_src(w.write_extent, 8, @src(), "written tracker next write includes gap", .{});
+    _ = try w.seek_write_absolute(0, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+    try w.set_n(1, &data);
+    try Test.expect_equal_src(w.write_extent, 8, @src(), "written tracker rewrite no decrease", .{});
+    try w.skip_write_n(0);
+    try w.write_n(0, &data);
+    try Test.expect_equal_src(w.write_extent, 8, @src(), "written tracker zero length no change", .{});
+    const v = try w.view_write_n(20);
+    try Test.expect_equal_src(v.len, 20, @src(), "view within bounds", .{});
+    try Test.expect_equal_src(w.write_extent, 8, @src(), "written tracker ignores view", .{});
+    @memset(v, 0xAB);
+    w.mark_written(0, @intCast(v.len));
+    try Test.expect_equal_src(w.write_extent, 20, @src(), "written tracker records committed view", .{});
+
+    var sw = WSeeked.init(&list, {}, {}, .{});
+    try sw.write_n(2, &data);
+    try sw.skip_write_n(5);
+    try Test.expect_equal_src(sw.write_extent, 7, @src(), "seeked written tracker tracks skip", .{});
+    _ = try sw.seek_write_absolute(10, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+    try Test.expect_equal_src(sw.write_extent, 10, @src(), "seeked written tracker tracks seek", .{});
+    try sw.write_n(0, &data);
+    _ = try sw.seek_write_absolute(6, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+    const zw = try sw.write_op(.COPY, .bytes(), .EXACTLY, 0, .AT_ABSOLUTE_INDEX, 12, .NO_ENCODING, .ADVANCE_WRITE_POS, {}, .{ .src = &data });
+    _ = zw;
+    try Test.expect_equal_src(sw.write_extent, 12, @src(), "seeked written tracker tracks zero length at pos", .{});
+
+    const alloc = std.testing.allocator;
+    var glist = LA.allocate_new(2, alloc);
+    defer glist.free(alloc);
+    var gw = WG.init(&glist, alloc, {}, .{});
+    try gw.write_n(2, &data);
+    try gw.skip_write_n(2);
+    try Test.expect_equal_src(glist.get_len(), 4, @src(), "growth skip len", .{});
+    try Test.expect_equal_src(gw.write_extent, 2, @src(), "growth skip extent unchanged", .{});
+    try Test.expect_equal_src(glist.get(2), 0, @src(), "growth fill zero byte 2", .{});
+    try Test.expect_equal_src(glist.get(3), 0, @src(), "growth fill zero byte 3", .{});
+    try gw.write_n(2, &data);
+    try Test.expect_equal_src(gw.write_extent, 6, @src(), "growth tracker extent", .{});
+    _ = try gw.seek_write_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+    try gw.set_n(1, &data);
+    try Test.expect_equal_src(gw.write_extent, 6, @src(), "growth tracker rewrite", .{});
+
+    var rbuf: [16]u8 = @splat(0);
+    var rlist = L.from_slice_set_empty(rbuf[0..]);
+    var rr = RWR.init(&rlist, {}, {}, .{ .lower_limit = 4, .upper_limit = 10 });
+    rr.local_write_pos = 4;
+    try rr.write_n(4, &data);
+    try Test.expect_equal_src(rr.write_extent, 8, @src(), "remove tracker before read", .{});
+    rr.local_read_pos = 4;
+    var out: [2]u8 = undefined;
+    try rr.read_n(2, &out);
+    try Test.expect_equal_src(rr.lower_limit, 2, @src(), "remove shifts lower", .{});
+    try Test.expect_equal_src(rr.upper_limit, 8, @src(), "remove shifts upper", .{});
+    try Test.expect_equal_src(rr.write_extent, 6, @src(), "remove shifts write extent", .{});
+    try Test.expect_equal_src(rr.local_write_pos, 6, @src(), "remove shifts write pos", .{});
+    try Test.expect_equal_src(rr.local_read_pos, 0, @src(), "remove resets read pos", .{});
+}
+
+test "ByteReaderWriter -> error saved bytes preserve first and last split ranges" {
+    const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .RING_BUFFER);
+    const R = ByteReaderWriter(L.LIST_DEF, .{
+        .MODE = .READER_FIXED,
+        .ERROR_INFO_SAVED_BYTES = 8,
+    });
+    const src_0 = [_]u8{ 0, 1, 2, 3 };
+    const src_1 = [_]u8{ 4, 5, 6, 7, 8, 9, 10, 11 };
+    const saved = R.ErrSavedBytes.first_last_from(.{ &src_0, &src_1 });
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0, 1, 2, 3, 4, 5, 6, 7 }, saved[0].slice());
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 4, 5, 6, 7, 8, 9, 10, 11 }, saved[1].slice());
+
+    const long_0 = [_]u8{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+    const short_1 = [_]u8{ 10, 11 };
+    const saved_tail = R.ErrSavedBytes.first_last_from(.{ &long_0, &short_1 });
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0, 1, 2, 3, 4, 5, 6, 7 }, saved_tail[0].slice());
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 4, 5, 6, 7, 8, 9, 10, 11 }, saved_tail[1].slice());
+
+    const LargeR = ByteReaderWriter(L.LIST_DEF, .{
+        .MODE = .READER_FIXED,
+        .ERROR_INFO_SAVED_BYTES = 300,
+    });
+    var large: [300]u8 = undefined;
+    for (&large, 0..) |*b, i| b.* = @truncate(i);
+    const large_saved = LargeR.ErrSavedBytes.first_last_from(.{ &large, &.{} });
+    try std.testing.expectEqual(@as(usize, large.len), large_saved[0].len);
+    try std.testing.expectEqualSlices(u8, &large, large_saved[0].slice());
+    try std.testing.expectEqualSlices(u8, &large, large_saved[1].slice());
+}
+
+test "ByteReaderWriter -> oversized counts and zero-sized types are safe" {
+    const SmallL = Root.ListSlice.ListSlice(.{
+        .ELEM = u8,
+        .IDX = u8,
+        .FIELD_LAYOUT = .WHOLE_STRUCTS,
+        .INDEX_LAYOUT = .SERIAL_INDEXES,
+        .OWNERSHIP = .OWNED_NOT_ALLOCATED,
+        .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE,
+    });
+    const R = ByteReaderWriter(SmallL.LIST_DEF, .{ .MODE = .READER_FIXED });
+    const W = ByteReaderWriter(SmallL.LIST_DEF, .{ .MODE = .WRITER_FIXED });
+    var buf = [_]u8{ 1, 0, 2, 0 };
+    var list = SmallL.from_slice_set_empty(buf[0..]);
+    list.set_len(buf.len);
+    var r = R.init(&list, {}, {}, .{});
+    var values: [2]u16 = .{ 0x0102, 0x0304 };
+    var out: [2]u16 = undefined;
+
+    // 128 u16s require 256 bytes, which cannot be represented by the u8 index type.
+    try std.testing.expectError(error.BYTE_READER_OUT_OF_DATA, r.read_n_types(u16, .NATIVE_ENDIAN, 128, &out));
+    try std.testing.expectEqual(@as(u8, 0), r.local_read_pos);
+    try std.testing.expectError(error.BYTE_READER_OUT_OF_DATA, r.read_n_types(u16, .NATIVE_ENDIAN, std.math.maxInt(usize), &out));
+    try std.testing.expectEqual(@as(u8, 2), try r.read_up_to_n_types(u16, .NATIVE_ENDIAN, std.math.maxInt(usize), &out));
+
+    var wlist = SmallL.from_slice_set_empty(buf[0..]);
+    var w = W.init(&wlist, {}, {}, .{});
+    try std.testing.expectError(error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, w.write_n_types(u16, .NATIVE_ENDIAN, 128, &values));
+    try std.testing.expectEqual(@as(u8, 0), w.local_write_pos);
+    try std.testing.expectEqual(@as(u8, 2), try w.write_up_to_n_types(u16, .NATIVE_ENDIAN, std.math.maxInt(usize), &values));
+
+    var zout: [3]void = .{ {}, {}, {} };
+    var zr = R.init(&list, {}, {}, .{});
+    try std.testing.expectEqual(@as(u8, 3), try zr.read_up_to_n_types(void, .NATIVE_ENDIAN, 3, &zout));
+    const zuntil = try zr.read_op(.IGNORE, .types(void), .UNTIL_END_OF_DATA, {}, .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, {}, {});
+    try std.testing.expectEqual(@as(u8, 0), zuntil.elems);
+
+    var zwlist = SmallL.from_slice_set_empty(buf[0..]);
+    var zw = W.init(&zwlist, {}, {}, .{});
+    try std.testing.expectEqual(@as(u8, 3), try zw.write_up_to_n_types(void, .NATIVE_ENDIAN, 3, &zout));
+    const zw_until = try zw.write_op(.IGNORE, .types(void), .UNTIL_END_OF_FREE_SPACE, {}, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, {}, {});
+    try std.testing.expectEqual(@as(u8, 0), zw_until.elems);
+    try std.testing.expectEqual(@as(u8, 0), zwlist.get_len());
+
+    const SmallAllocL = Root.ListSlice.ListSlice(.{
+        .ELEM = u8,
+        .IDX = u8,
+        .FIELD_LAYOUT = .WHOLE_STRUCTS,
+        .INDEX_LAYOUT = .SERIAL_INDEXES,
+        .OWNERSHIP = .OWNED_ALLOCATED,
+        .ALLOC_SOURCE = .PASSED_ALLOCATOR_INTERFACE,
+    });
+    const GW = ByteReaderWriter(SmallAllocL.LIST_DEF, .{
+        .MODE = .WRITER_WITH_GROW_ALLOCATOR,
+        .GROWTH_CHUNK_SIZE = 4,
+        .FILL_NEWLY_ALLOCATED_BYTES = 0,
+    });
+    var glist = SmallAllocL.allocate_new(0, std.testing.allocator);
+    defer glist.free(std.testing.allocator);
+    var gw = GW.init(&glist, std.testing.allocator, {}, .{});
+    const grown = try gw.write_op(.IGNORE, .types(u16), .UP_TO, std.math.maxInt(usize), .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, .GROW_BUFFER_IF_NEEDED, {});
+    try std.testing.expectEqual(@as(u8, 127), grown.elems);
+    try std.testing.expectEqual(@as(u8, 254), grown.bytes);
+    try std.testing.expectEqual(@as(u8, 254), glist.get_len());
 }

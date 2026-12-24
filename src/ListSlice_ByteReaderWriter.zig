@@ -1,4 +1,15 @@
-//! //TODO Documentation
+//! Byte-oriented reading, writing, seeking, and typed views over a `ListSlice` of `u8`.
+//!
+//! `ByteReaderWriter` is specialized by list and cursor configuration. The `read_op`/`write_op`
+//! APIs expose the full operation model; helper methods such as `read_n`, `peek_type`, and
+//! `write_n_types_varint` cover common cases. Reads and writes can be constrained by independent
+//! lower/upper local-position limits. Returned views alias the backing list and can be invalidated
+//! by later list mutation, growth, or read-discard operations.
+//!
+//! Typed varints in this module encode the most-significant 7-bit group first. This is distinct
+//! from the canonical ULEB128 lengths used by `ListSlice_Serializer.zig`. Zero-sized typed values
+//! consume no bytes; exact/up-to operations can process their requested element count, while
+//! byte-range-until operations produce zero elements because no count can be inferred.
 //! #### License: Zlib
 
 // zlib license
@@ -215,6 +226,11 @@ pub const Op = enum(u8) {
 pub const SerializerError = Serial.SerializerError;
 pub const SerializeOptions = Serial.SerializeOptions;
 pub const DeserializeOptions = Serial.DeserializeOptions;
+pub const SerialMode = Serial.SerialMode;
+pub const SerialModeInit = Serial.SerialModeInit;
+pub const DataDir = Serial.DataDir;
+pub const HashAlgorithm = Serial.HashAlgorithm;
+pub const EncryptAlgorithm = Serial.EncryptAlgorithm;
 
 pub const Error = error{
     BYTE_READER_WRITER_UNKNOWN_ERROR,
@@ -701,7 +717,10 @@ pub fn WriteOpGrow(comptime ENABLE: bool) type {
 
 pub const WriteExtentTracker = enum {
     NO_WRITE_EXTENT_TRACKER,
+    /// Tracks the greatest end position of copy/set writes. Seeks, skips, and views do not
+    /// advance this extent; call `mark_written` after filling a write view.
     TRACK_HIGHEST_WRITTEN,
+    /// Tracks the greatest position reached by a write, skip, view, or write-cursor seek.
     TRACK_HIGHEST_SEEKED_OR_WRITTEN,
 };
 
@@ -785,7 +804,7 @@ pub const ReaderWriterDef = struct {
     }
 };
 
-fn rawByteReaderWriterType(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWriterDef) type {
+fn raw_byte_reader_writer_type(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWriterDef) type {
     return ByteReaderWriter(LIST_DEF, RW_DEF);
 }
 
@@ -795,7 +814,7 @@ pub const ListSliceByteReaderWriterDef = struct {
     TEMP_ALLOC_SOURCE: AllocSource,
 
     pub fn ByteReaderWriter(comptime self: @This()) type {
-        return rawByteReaderWriterType(self.LIST_DEF, self.RW_DEF);
+        return raw_byte_reader_writer_type(self.LIST_DEF, self.RW_DEF);
     }
 
     pub fn Serializer(comptime self: @This()) type {
@@ -835,7 +854,7 @@ pub const ListSliceByteReaderWriterDeserializerDef = struct {
     }
 
     pub fn ByteReaderWriter(comptime self: @This()) type {
-        return rawByteReaderWriterType(self.LIST_DEF, self.RW_DEF);
+        return raw_byte_reader_writer_type(self.LIST_DEF, self.RW_DEF);
     }
 
     pub fn Serializer(comptime self: @This()) type {
@@ -958,11 +977,17 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// Acts as an absolute marker into the original data, regardless of streaming,
         /// read-discard mode, or lower/upper limits over slices of the original data.
         absolute_base_pos: IDX = 0,
-        /// If present, this represents an additional local lower limit position of the reader/writer for operating on a constrained
-        /// slice of bytes. No operation can read or write any bytes below this local position
+        /// If present, this is an inclusive local lower limit position for operating on a constrained
+        /// slice of bytes. No operation can read or write any bytes below this local position.
+        /// Limits are in the same local coordinate space as `local_read_pos`/`local_write_pos`
+        /// (adjusted by `READS_REMOVE_BYTES_FROM_START_OF_LIST` as the absolute base advances).
+        /// Serializer custom-codec invocations snapshot and restore this value automatically.
+        /// Manual scoped changes can use `snapshot_limits`/`restore_limits` directly.
         lower_limit: if (HAS_LOWER_LIMIT) IDX else void = if (HAS_LOWER_LIMIT) 0 else {},
-        /// If present, this represents an additional local upper limit position of the reader/writer for operating on a constrained
-        /// slice of bytes. No operation can read or write any bytes at or above this local position
+        /// If present, this is an exclusive local upper limit position for operating on a constrained
+        /// slice of bytes. No operation can read or write any bytes at or above this local position.
+        /// Serializer custom-codec invocations snapshot and restore this value automatically.
+        /// Manual scoped changes can use `snapshot_limits`/`restore_limits` directly.
         upper_limit: if (HAS_UPPER_LIMIT) IDX else void = if (HAS_UPPER_LIMIT) math.maxInt(IDX) else {},
         /// Local read position relative to the List/Slice index 0 (this may not be relative to the
         /// actual start of the original data if using mode `.READS_REMOVE_BYTES_FROM_START_OF_LIST`)
@@ -997,15 +1022,37 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
 
         pub const InitExtraOpts = struct {
             absolute_base_position: IDX = 0,
-            /// Local lower limit of accessible positions. Only used when `HAS_LOWER_LIMIT` is true.
+            /// Local lower limit of accessible positions (inclusive). Only used when `HAS_LOWER_LIMIT` is true.
             lower_limit: IDX = 0,
             /// Local upper limit (exclusive) of accessible positions. Only used when `HAS_UPPER_LIMIT` is true.
             upper_limit: IDX = math.maxInt(IDX),
         };
 
+        /// Snapshot of the runtime lower/upper limit fields. Restoring a snapshot restores the
+        /// exact previous limits, including on error paths via `defer`.
+        pub const LimitSnapshot = struct {
+            lower_limit: if (HAS_LOWER_LIMIT) IDX else void,
+            upper_limit: if (HAS_UPPER_LIMIT) IDX else void,
+        };
+
+        /// Captures the current runtime limits. Lower limits are inclusive and upper limits are
+        /// exclusive, both in the local coordinate space of this ByteReaderWriter.
+        pub inline fn snapshot_limits(self: *const Self) LimitSnapshot {
+            var snap: LimitSnapshot = undefined;
+            if (comptime HAS_LOWER_LIMIT) snap.lower_limit = self.lower_limit;
+            if (comptime HAS_UPPER_LIMIT) snap.upper_limit = self.upper_limit;
+            return snap;
+        }
+
+        /// Restores a previously captured limit snapshot exactly.
+        pub inline fn restore_limits(self: *Self, snap: LimitSnapshot) void {
+            if (comptime HAS_LOWER_LIMIT) self.lower_limit = snap.lower_limit;
+            if (comptime HAS_UPPER_LIMIT) self.upper_limit = snap.upper_limit;
+        }
+
         pub const ErrSavedBytes = struct {
             bytes: [ERR_SAVED_BYTES]u8 = @splat(0),
-            len: u8 = 0,
+            len: usize = 0,
 
             pub fn slice(self: *const ErrSavedBytes) []const u8 {
                 return self.bytes[0..self.len];
@@ -1024,17 +1071,13 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 }
                 var last: ErrSavedBytes = .{};
 
-                const l1 = if (comptime SECOND_SLICE) blk: {
-                    const l: usize = @min(src[1].len, ERR_SAVED_BYTES);
-                    last.len = @intCast(f1);
-                    break :blk l;
-                } else 0;
+                const l1 = if (comptime SECOND_SLICE) @min(src[1].len, ERR_SAVED_BYTES) else 0;
                 const lim_l2: usize = ERR_SAVED_BYTES - l1;
                 const l2: usize = @min(src[0].len, lim_l2);
-                last.len += @intCast(l2);
+                last.len = l1 + l2;
                 if (comptime SECOND_SLICE) {
                     if (l1 > 0) {
-                        @memcpy(last.bytes[l2..@intCast(last.len)], src[1][(src[1].len - l1)..src[1].len]);
+                        @memcpy(last.bytes[l2..last.len], src[1][(src[1].len - l1)..src[1].len]);
                     }
                 }
                 if (l2 > 0) {
@@ -1578,16 +1621,22 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// canonical deterministic format. The root object address is registered as pointer node 0.
         /// Pointer targets are deep-copied; shared references and cycles are preserved in the format.
         /// Internal traversal tables use the supplied temporary allocator.
+        ///
+        /// `mode`/`mode_init` select plain, HMAC (`HMAC`/`HMAC_CUSTOM`), or AEAD
+        /// (`AEAD`/`AEAD_CUSTOM`) root framing. Protected modes require a contiguous mutable
+        /// configuration as checked at compile time; see `ListSlice_Serializer.zig`.
         pub fn serialize(
             self: *Self,
             value: anytype,
+            comptime mode: SerialMode,
+            mode_init: SerialModeInit(mode, .SERIALIZE),
             options: SerializeOptions,
             comptime TEMP_ALLOC_SOURCE: AllocSource,
             temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE),
             passed_temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE).PassedAlloc,
         ) anyerror!void {
             if (comptime !WRITE) @compileError("serialize requires a ByteReaderWriter mode with write support");
-            try Serial.serialize_root(SERIALIZER_DEF(TEMP_ALLOC_SOURCE), self, value, options, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
+            try Serial.serialize_root(SERIALIZER_DEF(TEMP_ALLOC_SOURCE), self, value, mode, mode_init, options, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
         }
 
         /// Deserializes directly into `dest` (a pointer to the destination value) so object and
@@ -1595,9 +1644,16 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// allocations use `data_alloc` with `passed_data_alloc`; internal traversal tables use
         /// `temp_alloc` with `passed_temp_alloc`. On error all context-tracked allocations are
         /// freed. On success, ownership of decoded allocations is left to the caller.
+        ///
+        /// `mode`/`mode_init` must match the framing used during serialization. HMAC/AEAD modes
+        /// verify/decrypt before invoking the root codec and advance the read position past the
+        /// complete frame only on success. On codec error the read position is restored to the
+        /// frame start and all context-tracked allocations are rolled back.
         pub fn deserialize(
             self: *Self,
             dest: anytype,
+            comptime mode: SerialMode,
+            mode_init: SerialModeInit(mode, .DESERIALIZE),
             options: DeserializeOptions,
             comptime DATA_ALLOC_SOURCE: AllocSource,
             data_alloc: AllocAdapter(DATA_ALLOC_SOURCE),
@@ -1607,7 +1663,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             passed_temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE).PassedAlloc,
         ) anyerror!void {
             if (comptime !READ) @compileError("deserialize requires a ByteReaderWriter mode with read support");
-            try Serial.deserialize_root(SERIALIZER_DEF(TEMP_ALLOC_SOURCE), self, dest, options, DATA_ALLOC_SOURCE, data_alloc, passed_data_alloc, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
+            try Serial.deserialize_root(SERIALIZER_DEF(TEMP_ALLOC_SOURCE), self, dest, mode, mode_init, options, DATA_ALLOC_SOURCE, data_alloc, passed_data_alloc, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
         }
 
         pub inline fn make_error(self: *Self, op: Op, err: anyerror, info: ErrInfoExtra, counts: ErrInfoBytesElems, comptime PAYLOAD: type) anyerror!PAYLOAD {
@@ -1728,11 +1784,25 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             return result;
         }
 
-        inline fn available_to_read_without_stream_in(self: *const Self) IDX {
-            return num_cast(self.list.get_len(), IDX) - self.local_read_pos;
-        }
-        inline fn available_to_read_without_stream_in_from(self: *const Self, pos: IDX) IDX {
-            return num_cast(self.list.get_len(), IDX) - pos;
+        /// Ensures that at least `local_end` bytes are present in the list without moving the read
+        /// cursor. In source-stream modes this performs a bounded fill from the source, capped by
+        /// the active upper limit; otherwise it returns `BYTE_READER_OUT_OF_DATA` if the list is
+        /// shorter than `local_end`.
+        pub fn bounded_fill_read_to(self: *Self, local_end: IDX) anyerror!void {
+            assert_read(@src());
+            if (comptime HAS_UPPER_LIMIT) {
+                if (local_end > self.upper_limit) return Error.BYTE_READER_READ_BEYOND_UPPER_LIMIT;
+            }
+            const len_now: IDX = @intCast(self.list.get_len());
+            if (len_now >= local_end) return;
+            const need: IDX = local_end - len_now;
+            if (comptime HAS_SOURCE_STREAM) {
+                const fill_result = self.fill_from_stream_bounded(need);
+                if (fill_result.err) |e| return e;
+                if (fill_result.count < need) return Error.BYTE_READER_OUT_OF_DATA;
+                return;
+            }
+            return Error.BYTE_READER_OUT_OF_DATA;
         }
 
         inline fn copy_to_dest(noalias src_1: [*]const u8, len_1: usize, noalias src_2: [*]const u8, len_2: usize, noalias dst: [*]u8, comptime ORDER: Order) void {
@@ -2324,9 +2394,50 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
 
         inline fn record_written_extent(self: *Self, start_pos: IDX, bytes: IDX) void {
             if (comptime TRACK_WRITE_EXTENT) {
-                if (bytes > 0) {
-                    const end_pos = start_pos + bytes;
-                    if (end_pos > self.write_extent) self.write_extent = end_pos;
+                if (comptime INCLUDE_WRITE_EXTENT_TRACKER == .TRACK_HIGHEST_WRITTEN) {
+                    if (bytes > 0) {
+                        const end_pos = start_pos + bytes;
+                        if (end_pos > self.write_extent) self.write_extent = end_pos;
+                    }
+                }
+            }
+        }
+
+        /// Marks a byte range as written without moving the write cursor. Use this after filling
+        /// a mutable view returned by `view_write_*` when `INCLUDE_WRITE_EXTENT_TRACKER` is
+        /// `.TRACK_HIGHEST_WRITTEN`; view operations alone cannot know whether their bytes were
+        /// actually modified and therefore do not advance the extent. The range must be within
+        /// the current list length and active upper limit. Other tracker modes already account
+        /// for view operations.
+        pub inline fn mark_written(self: *Self, start_pos: IDX, bytes: IDX) void {
+            assert_write(@src());
+            if (comptime TRACK_WRITE_EXTENT) {
+                assert_with_reason(start_pos <= math.maxInt(IDX) - bytes, @src(), "written range end overflows the index type: start={d}, bytes={d}", .{ start_pos, bytes });
+                const end_pos = start_pos + bytes;
+                assert_with_reason(end_pos <= self.list.get_len(), @src(), "written range end {d} exceeds list length {d}", .{ end_pos, self.list.get_len() });
+                if (comptime HAS_UPPER_LIMIT) {
+                    assert_with_reason(end_pos <= self.upper_limit, @src(), "written range end {d} exceeds upper limit {d}", .{ end_pos, self.upper_limit });
+                }
+                self.record_written_extent(start_pos, bytes);
+            }
+        }
+
+        inline fn record_write_op_extent(self: *Self, start_pos: IDX, bytes: IDX, comptime USAGE: WriteOpUsage) void {
+            if (comptime TRACK_WRITE_EXTENT) {
+                const is_non_write = comptime USAGE == .IGNORE or USAGE == .VIEW;
+                switch (comptime INCLUDE_WRITE_EXTENT_TRACKER) {
+                    .NO_WRITE_EXTENT_TRACKER => {},
+                    .TRACK_HIGHEST_WRITTEN => {
+                        // Forward skips/views over bytes that are never subsequently written do not
+                        // extend the highest-written payload extent.
+                        if (!is_non_write) self.record_written_extent(start_pos, bytes);
+                    },
+                    .TRACK_HIGHEST_SEEKED_OR_WRITTEN => {
+                        if (bytes > 0) {
+                            const end_pos = start_pos + bytes;
+                            if (end_pos > self.write_extent) self.write_extent = end_pos;
+                        }
+                    },
                 }
             }
         }
@@ -2387,6 +2498,12 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             if (comptime IS_STATIC_LEN and ORDER == .REVERSE and !AS_UINT.CAN_TREAT_AS_UINT) {
                 return self.make_error(OP, Error.BYTE_READER_REVERSE_ENDIAN_UNSUPPORTED_TYPE, .reverse_endian_unsupported_type(), .{}, RESULT);
             }
+            const count_idx: IDX = if (comptime QUANT == .EXACTLY)
+                std.math.cast(IDX, count_or_delimiter_or_void) orelse return self.make_error(OP, Error.BYTE_READER_OUT_OF_DATA, .no_extra_info(), .{}, RESULT)
+            else if (comptime QUANT == .UP_TO)
+                std.math.cast(IDX, count_or_delimiter_or_void) orelse math.maxInt(IDX)
+            else
+                0;
 
             var dest_ptr: if (USAGE == .COPY) [*]T else void = if (comptime USAGE == .COPY) dest.dest else {};
 
@@ -2572,7 +2689,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
 
             var limit_pos: IDX = undefined;
             if (comptime QUANT == .UNTIL_ABSOLUTE_POSITION) {
-                const abs_limit: IDX = @intCast(count_or_delimiter_or_void);
+                const abs_limit: IDX = std.math.cast(IDX, count_or_delimiter_or_void) orelse return self.make_error(OP, Error.BYTE_READER_OUT_OF_DATA, .no_extra_info(), .{}, RESULT);
                 if (abs_limit < abs_base) {
                     return self.make_error(OP, Error.BYTE_READER_LIMIT_BEFORE_START, .read_limit_before_start(.abs_limit_under_start(self, start_pos, abs_limit)), .{}, RESULT);
                 }
@@ -2638,7 +2755,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         var span: IDX = 0;
                         if (comptime IS_STATIC_LEN) {
                             if (comptime FORCE_READ_BEFORE_WRITE) {
-                                if (match_pos + T_SIZE > self.local_write_pos) {
+                                if (match_pos > self.local_write_pos or T_SIZE > self.local_write_pos - match_pos) {
                                     failed = true;
                                     break;
                                 }
@@ -2731,9 +2848,9 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             } else if (comptime IS_STATIC_LEN and (QUANT == .EXACTLY or QUANT == .UNTIL_ABSOLUTE_POSITION or QUANT == .UNTIL_WRITE_POSITION or QUANT == .UNTIL_END_OF_DATA)) {
                 var end_pos: IDX = start_pos;
                 if (comptime QUANT == .EXACTLY) {
-                    const n_elems: IDX = @intCast(count_or_delimiter_or_void);
-                    const n_bytes = n_elems * T_SIZE;
-                    end_pos = start_pos + n_bytes;
+                    const n_elems: IDX = count_idx;
+                    const n_bytes = std.math.mul(IDX, n_elems, T_SIZE) catch return self.make_error(OP, Error.BYTE_READER_OUT_OF_DATA, .no_extra_info(), .{}, RESULT);
+                    end_pos = std.math.add(IDX, start_pos, n_bytes) catch return self.make_error(OP, Error.BYTE_READER_OUT_OF_DATA, .no_extra_info(), .{}, RESULT);
                     total_elems = n_elems;
                     total_bytes = n_bytes;
                     if (comptime HAS_UPPER_LIMIT) {
@@ -2787,7 +2904,8 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         }
                     }
                     const available_bytes: IDX = if (max_end > start_pos) max_end - start_pos else 0;
-                    const n_elems: IDX = @divFloor(available_bytes, T_SIZE);
+                    // A byte range carries no element-count information for zero-sized types.
+                    const n_elems: IDX = if (comptime T_SIZE == 0) 0 else @divFloor(available_bytes, T_SIZE);
                     total_elems = n_elems;
                     total_bytes = n_elems * T_SIZE;
                     end_pos = start_pos + total_bytes;
@@ -2809,7 +2927,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 const is_exact = QUANT == .EXACTLY;
                 const is_delim = QUANT == .UNTIL_DELIMITER_INCLUDED or QUANT == .UNTIL_DELIMITER_EXCLUDED;
                 const delim_included = QUANT == .UNTIL_DELIMITER_INCLUDED;
-                const max_elems: IDX = if (comptime has_max_elems) @intCast(count_or_delimiter_or_void) else 0;
+                const max_elems: IDX = if (comptime has_max_elems) count_idx else 0;
                 var delim_val: T = undefined;
                 if (comptime is_delim) delim_val = count_or_delimiter_or_void;
                 const has_byte_limit = comptime IS_VARINT and (QUANT == .UNTIL_ABSOLUTE_POSITION or QUANT == .UNTIL_WRITE_POSITION or QUANT == .UNTIL_END_OF_DATA);
@@ -2817,8 +2935,8 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
 
                 if (comptime is_exact and IS_VARINT) {
                     const min_per_elem: IDX = @intCast(@max(AS_UINT.UINT_ELEM_COUNT, 1));
-                    const low_bytes = max_elems * min_per_elem;
-                    const low_end = start_pos + low_bytes;
+                    const low_bytes = std.math.mul(IDX, max_elems, min_per_elem) catch return self.make_error(OP, Error.BYTE_READER_OUT_OF_DATA, .no_extra_info(), .{}, RESULT);
+                    const low_end = std.math.add(IDX, start_pos, low_bytes) catch return self.make_error(OP, Error.BYTE_READER_OUT_OF_DATA, .no_extra_info(), .{}, RESULT);
                     if (comptime HAS_UPPER_LIMIT) {
                         if (low_end > self.upper_limit) {
                             return self.make_error(OP, Error.BYTE_READER_READ_BEYOND_UPPER_LIMIT, .upper_limit_violation(self.limit_violation_info(false, @intCast(low_end), self.upper_limit)), .{}, RESULT);
@@ -2866,7 +2984,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     var span: IDX = 0;
                     if (comptime IS_STATIC_LEN) {
                         if (comptime FORCE_READ_BEFORE_WRITE) {
-                            if (cur_pos + T_SIZE > self.local_write_pos) {
+                            if (cur_pos > self.local_write_pos or T_SIZE > self.local_write_pos - cur_pos) {
                                 stop_reason = .OUT_OF_WRITE;
                                 break;
                             }
@@ -3024,6 +3142,12 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             if (comptime IS_STATIC_LEN and ORDER == .REVERSE and !AS_UINT.CAN_TREAT_AS_UINT) {
                 return self.make_error(OP, Error.BYTE_WRITER_REVERSE_ENDIAN_UNSUPPORTED_TYPE, .reverse_endian_unsupported_type(), .{}, RESULT);
             }
+            const count_idx: IDX = if (comptime QUANT == .EXACTLY)
+                std.math.cast(IDX, count_or_void) orelse return self.make_error(OP, Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, .no_extra_info(), .{}, RESULT)
+            else if (comptime QUANT == .UP_TO)
+                std.math.cast(IDX, count_or_void) orelse math.maxInt(IDX)
+            else
+                0;
 
             var src_ptr: if (USAGE == .COPY) [*]const T else void = if (comptime USAGE == .COPY) src.src else {};
 
@@ -3200,7 +3324,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
 
             var limit_pos: IDX = undefined;
             if (comptime QUANT == .UNTIL_ABSOLUTE_POSITION) {
-                const abs_limit: IDX = @intCast(count_or_void);
+                const abs_limit: IDX = std.math.cast(IDX, count_or_void) orelse return self.make_error(OP, Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, .no_extra_info(), .{}, RESULT);
                 if (abs_limit < abs_base) {
                     return self.make_error(OP, Error.BYTE_WRITER_LIMIT_BEFORE_START, .no_extra_info(), .{}, RESULT);
                 }
@@ -3255,9 +3379,9 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 var end_pos: IDX = start_pos;
                 const cap_now: IDX = num_cast(self.list.get_cap(), IDX);
                 if (comptime QUANT == .EXACTLY) {
-                    const n_elems: IDX = @intCast(count_or_void);
-                    const n_bytes = n_elems * T_SIZE;
-                    end_pos = start_pos + n_bytes;
+                    const n_elems: IDX = count_idx;
+                    const n_bytes = std.math.mul(IDX, n_elems, T_SIZE) catch return self.make_error(OP, Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, .no_extra_info(), .{}, RESULT);
+                    end_pos = std.math.add(IDX, start_pos, n_bytes) catch return self.make_error(OP, Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, .no_extra_info(), .{}, RESULT);
                     total_elems = n_elems;
                     total_bytes = n_bytes;
                     if (comptime HAS_UPPER_LIMIT) {
@@ -3283,7 +3407,8 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         }
                     }
                     const available_bytes: IDX = if (max_end > start_pos) max_end - start_pos else 0;
-                    const n_elems: IDX = @divFloor(available_bytes, T_SIZE);
+                    // A byte range carries no element-count information for zero-sized types.
+                    const n_elems: IDX = if (comptime T_SIZE == 0) 0 else @divFloor(available_bytes, T_SIZE);
                     total_elems = n_elems;
                     total_bytes = n_elems * T_SIZE;
                     end_pos = start_pos + total_bytes;
@@ -3307,18 +3432,22 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     }
                 }
             } else if (comptime IS_STATIC_LEN) {
-                const max_elems: IDX = @intCast(count_or_void);
+                const max_elems: IDX = count_idx;
                 const cap_now: IDX = num_cast(self.list.get_cap(), IDX);
                 var n_elems = max_elems;
-                if (comptime !GROW_ALLOWED) {
+                if (comptime !GROW_ALLOWED and T_SIZE != 0) {
                     const available_bytes: IDX = if (cap_now > start_pos) cap_now - start_pos else 0;
                     const fit_elems: IDX = @divFloor(available_bytes, T_SIZE);
                     if (n_elems > fit_elems) n_elems = fit_elems;
                 }
-                if (comptime HAS_UPPER_LIMIT) {
+                if (comptime HAS_UPPER_LIMIT and T_SIZE != 0) {
                     const available_upper: IDX = if (self.upper_limit > start_pos) self.upper_limit - start_pos else 0;
                     const fit_elems: IDX = @divFloor(available_upper, T_SIZE);
                     if (n_elems > fit_elems) n_elems = fit_elems;
+                }
+                if (comptime T_SIZE != 0) {
+                    const fit_idx: IDX = @divFloor(math.maxInt(IDX) - start_pos, T_SIZE);
+                    if (n_elems > fit_idx) n_elems = fit_idx;
                 }
                 total_elems = n_elems;
                 total_bytes = n_elems * T_SIZE;
@@ -3343,7 +3472,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 }
             } else {
                 const has_max_elems = QUANT == .EXACTLY or QUANT == .UP_TO;
-                const max_elems: IDX = if (comptime has_max_elems) @intCast(count_or_void) else 0;
+                const max_elems: IDX = if (comptime has_max_elems) count_idx else 0;
                 const has_byte_limit = QUANT == .UNTIL_ABSOLUTE_POSITION or QUANT == .UNTIL_READ_POSITION or QUANT == .UNTIL_END_OF_FREE_SPACE;
                 const StopReason = enum { NONE, OUT_OF_SPACE, AT_LIMIT };
                 var stop_reason: StopReason = .NONE;
@@ -3351,8 +3480,8 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 if (comptime USAGE == .COPY) {
                     if (comptime QUANT == .EXACTLY) {
                         const min_per_elem: IDX = @intCast(@max(AS_UINT.UINT_ELEM_COUNT, 1));
-                        const low_bytes = max_elems * min_per_elem;
-                        const low_end = start_pos + low_bytes;
+                        const low_bytes = std.math.mul(IDX, max_elems, min_per_elem) catch return self.make_error(OP, Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, .no_extra_info(), .{}, RESULT);
+                        const low_end = std.math.add(IDX, start_pos, low_bytes) catch return self.make_error(OP, Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, .no_extra_info(), .{}, RESULT);
                         if (comptime HAS_UPPER_LIMIT) {
                             if (low_end > self.upper_limit) {
                                 return self.make_error(OP, Error.BYTE_WRITER_WRITE_BEYOND_UPPER_LIMIT, .upper_limit_violation(self.limit_violation_info(true, @intCast(low_end), self.upper_limit)), .{}, RESULT);
@@ -3379,7 +3508,14 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         }
                         const elem_src: *const T = &src_ptr[@intCast(total_elems)];
                         const span = self.varint_elem_byte_len(T, VARINT_MODE, elem_src);
-                        const next_end = cur_pos + span;
+                        const next_end = std.math.add(IDX, cur_pos, span) catch {
+                            if (comptime QUANT == .EXACTLY) {
+                                self.record_written_extent(start_pos, total_bytes);
+                                return self.make_error(OP, Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, .no_extra_info(), written_counts_from(total_bytes, total_elems), RESULT);
+                            }
+                            stop_reason = .OUT_OF_SPACE;
+                            break;
+                        };
                         if (comptime has_byte_limit) {
                             if (next_end > limit_pos) {
                                 stop_reason = .AT_LIMIT;
@@ -3488,7 +3624,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 }
             }
 
-            self.record_written_extent(start_pos, total_bytes);
+            self.record_write_op_extent(start_pos, total_bytes, USAGE);
             const result = self.build_write_op_result(USAGE, ELEM, ENC, start_pos, total_bytes, total_elems, offset_from_original_pos_to_start_pos);
             if (comptime ADVANCE == .ADVANCE_WRITE_POS) self.apply_write_op_advance(start_pos, total_bytes);
             if (comptime FORCE_READ_BEFORE_WRITE) {
@@ -3578,6 +3714,9 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 }
                 if (comptime HAS_UPPER_LIMIT) {
                     self.upper_limit = if (self.upper_limit > count) self.upper_limit - count else 0;
+                }
+                if (comptime TRACK_WRITE_EXTENT) {
+                    self.write_extent = if (self.write_extent > count) self.write_extent - count else 0;
                 }
                 self.local_read_pos = 0;
             } else {
