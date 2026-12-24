@@ -266,6 +266,12 @@ pub const Error = error{
     BYTE_READER_LIMIT_BEFORE_START,
     BYTE_WRITER_LIMIT_BEFORE_START,
     BYTE_READER_STREAM_ERROR,
+    BYTE_READER_SEEK_READ_BEFORE_LOWER_LIMIT,
+    BYTE_READER_SEEK_READ_BEYOND_UPPER_LIMIT,
+    BYTE_READER_READ_BEYOND_UPPER_LIMIT,
+    BYTE_WRITER_SEEK_WRITE_BEFORE_LOWER_LIMIT,
+    BYTE_WRITER_SEEK_WRITE_BEYOND_UPPER_LIMIT,
+    BYTE_WRITER_WRITE_BEYOND_UPPER_LIMIT,
 };
 
 const Order = Utils.Mem.MemCopySpecialRev;
@@ -775,10 +781,34 @@ pub const ReaderWriterDef = struct {
     /// This limit is separate from any other limits such as the write position (in some modes) or end of data,
     ///  and instead represents an upper bound of a slice of a reader-writer
     HAS_UPPER_LIMIT: bool = false,
+    /// Internal marker set on sub reader/writer definitions. Sub views may preserve growable or streaming
+    /// modes while borrowing their parent's backing storage/state.
+    IS_SUB: bool = false,
+
+    fn sub_reader_mode(comptime mode: ByteReaderWriterMode) ByteReaderWriterMode {
+        return switch (comptime mode) {
+            .READER_WITH_SOURCE_STREAM => .READER_WITH_SOURCE_STREAM,
+            else => .READER_FIXED,
+        };
+    }
+
+    fn sub_writer_mode(comptime mode: ByteReaderWriterMode) ByteReaderWriterMode {
+        return switch (comptime mode) {
+            .WRITER_WITH_GROW_ALLOCATOR, .READER_WRITER_WITH_GROW_ALLOCATOR => .WRITER_WITH_GROW_ALLOCATOR,
+            else => .WRITER_FIXED,
+        };
+    }
+
+    fn sub_reader_writer_mode(comptime mode: ByteReaderWriterMode) ByteReaderWriterMode {
+        return switch (comptime mode) {
+            .READER_WRITER_WITH_GROW_ALLOCATOR => .READER_WRITER_WITH_GROW_ALLOCATOR,
+            else => .READER_WRITER_FIXED,
+        };
+    }
 
     /// Check if invalid comptime options need to be fixed/normalized to prevent specialization bloat
     pub fn needs_fix(comptime self: ReaderWriterDef) bool {
-        if (comptime self.MODE == .READER_FIXED or self.MODE == .READER_WRITER_FIXED or self.MODE == .WRITER_FIXED and self.GROWTH_CHUNK_SIZE > 0) return true;
+        if (comptime (self.MODE == .READER_FIXED or self.MODE == .READER_WRITER_FIXED or self.MODE == .WRITER_FIXED) and self.GROWTH_CHUNK_SIZE > 0) return true;
         if (comptime self.MODE != .READER_FIXED and self.MODE != .READER_WITH_SOURCE_STREAM and self.MODE != .READER_WRITER_FIXED and self.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and self.READS_REMOVE_BYTES_FROM_START_OF_LIST) return true;
         if (comptime self.MODE != .WRITER_WITH_GROW_ALLOCATOR and self.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and self.FILL_NEWLY_ALLOCATED_BYTES != null) return true;
         const is_reader = switch (comptime self.MODE) {
@@ -795,7 +825,7 @@ pub const ReaderWriterDef = struct {
     /// Normalize invalid comptime options to prevent specialization bloat
     pub fn fix(comptime self: ReaderWriterDef) ReaderWriterDef {
         var out = self;
-        if (comptime self.MODE == .READER_FIXED or self.MODE == .READER_WRITER_FIXED or self.MODE == .WRITER_FIXED and self.GROWTH_CHUNK_SIZE > 0) {
+        if (comptime (self.MODE == .READER_FIXED or self.MODE == .READER_WRITER_FIXED or self.MODE == .WRITER_FIXED) and self.GROWTH_CHUNK_SIZE > 0) {
             out.GROWTH_CHUNK_SIZE = 0;
         }
         if (comptime self.MODE != .READER_FIXED and self.MODE != .READER_WITH_SOURCE_STREAM and self.MODE != .READER_WRITER_FIXED and self.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and self.READS_REMOVE_BYTES_FROM_START_OF_LIST) {
@@ -820,40 +850,46 @@ pub const ReaderWriterDef = struct {
 
     pub fn to_sub_reader(comptime self: ReaderWriterDef, comptime LOWER_LIMIT: LowerLimit, comptime UPPER_LIMIT: UpperLimit) ReaderWriterDef {
         return ReaderWriterDef{
-            .MODE = self.MODE,
+            .MODE = sub_reader_mode(self.MODE),
             .ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR = false,
-            .GROWTH_CHUNK_SIZE = 0,
+            .GROWTH_CHUNK_SIZE = if (self.MODE == .READER_WITH_SOURCE_STREAM) self.GROWTH_CHUNK_SIZE else 0,
             .ERROR_INFO_SAVED_BYTES = self.ERROR_INFO_SAVED_BYTES,
             .READS_REMOVE_BYTES_FROM_START_OF_LIST = false,
             .INDEX_TYPE_OVERRIDE = self.INDEX_TYPE_OVERRIDE,
+            .FILL_NEWLY_ALLOCATED_BYTES = if (self.MODE == .READER_WITH_SOURCE_STREAM) self.FILL_NEWLY_ALLOCATED_BYTES else null,
             .HAS_LOWER_LIMIT = if (LOWER_LIMIT == .INHERIT_LOWER_LIMIT) self.HAS_LOWER_LIMIT else true,
             .HAS_UPPER_LIMIT = if (UPPER_LIMIT == .INHERIT_UPPER_LIMIT) self.HAS_UPPER_LIMIT else true,
+            .IS_SUB = true,
         };
     }
 
     pub fn to_sub_writer(comptime self: ReaderWriterDef, comptime LOWER_LIMIT: LowerLimit, comptime UPPER_LIMIT: UpperLimit) ReaderWriterDef {
         return ReaderWriterDef{
-            .MODE = self.MODE,
+            .MODE = sub_writer_mode(self.MODE),
             .ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR = false,
-            .GROWTH_CHUNK_SIZE = 0,
+            .GROWTH_CHUNK_SIZE = if (sub_writer_mode(self.MODE) == .WRITER_WITH_GROW_ALLOCATOR) self.GROWTH_CHUNK_SIZE else 0,
             .ERROR_INFO_SAVED_BYTES = self.ERROR_INFO_SAVED_BYTES,
             .READS_REMOVE_BYTES_FROM_START_OF_LIST = false,
             .INDEX_TYPE_OVERRIDE = self.INDEX_TYPE_OVERRIDE,
+            .FILL_NEWLY_ALLOCATED_BYTES = if (sub_writer_mode(self.MODE) == .WRITER_WITH_GROW_ALLOCATOR) self.FILL_NEWLY_ALLOCATED_BYTES else null,
             .HAS_LOWER_LIMIT = if (LOWER_LIMIT == .INHERIT_LOWER_LIMIT) self.HAS_LOWER_LIMIT else true,
             .HAS_UPPER_LIMIT = if (UPPER_LIMIT == .INHERIT_UPPER_LIMIT) self.HAS_UPPER_LIMIT else true,
+            .IS_SUB = true,
         };
     }
 
     pub fn to_sub_reader_writer(comptime self: ReaderWriterDef, comptime LOWER_LIMIT: LowerLimit, comptime UPPER_LIMIT: UpperLimit) ReaderWriterDef {
         return ReaderWriterDef{
-            .MODE = self.MODE,
+            .MODE = sub_reader_writer_mode(self.MODE),
             .ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR = self.ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR,
-            .GROWTH_CHUNK_SIZE = 0,
+            .GROWTH_CHUNK_SIZE = if (sub_reader_writer_mode(self.MODE) == .READER_WRITER_WITH_GROW_ALLOCATOR) self.GROWTH_CHUNK_SIZE else 0,
             .ERROR_INFO_SAVED_BYTES = self.ERROR_INFO_SAVED_BYTES,
             .READS_REMOVE_BYTES_FROM_START_OF_LIST = false,
             .INDEX_TYPE_OVERRIDE = self.INDEX_TYPE_OVERRIDE,
+            .FILL_NEWLY_ALLOCATED_BYTES = if (sub_reader_writer_mode(self.MODE) == .READER_WRITER_WITH_GROW_ALLOCATOR) self.FILL_NEWLY_ALLOCATED_BYTES else null,
             .HAS_LOWER_LIMIT = if (LOWER_LIMIT == .INHERIT_LOWER_LIMIT) self.HAS_LOWER_LIMIT else true,
             .HAS_UPPER_LIMIT = if (UPPER_LIMIT == .INHERIT_UPPER_LIMIT) self.HAS_UPPER_LIMIT else true,
+            .IS_SUB = true,
         };
     }
 };
@@ -941,7 +977,7 @@ pub const ListSliceByteReaderWriterDeserializerDef = struct {
 pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWriterDef) type {
     if (comptime RW_DEF.needs_fix()) return ByteReaderWriter(LIST_DEF, RW_DEF.fix());
     ct_assert_with_reason(LIST_DEF.ELEM == u8, @src(), "ByteReaderWriter is not compatible with any element type that is not `u8`, got `{s}`", .{@typeName(LIST_DEF.ELEM)});
-    ct_assert_with_reason(LIST_DEF.OWNERSHIP == .OWNED_ALLOCATED or (RW_DEF.MODE != .READER_WITH_SOURCE_STREAM and RW_DEF.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and RW_DEF.MODE != .WRITER_WITH_GROW_ALLOCATOR), @src(), "cannot use a mode that grows the backing list when the backing list is not `.OWNED_ALLOCATED`, got mode `{s}` with ownership `{s}`", .{ @tagName(RW_DEF.MODE), @tagName(LIST_DEF.OWNERSHIP) });
+    ct_assert_with_reason(LIST_DEF.OWNERSHIP == .OWNED_ALLOCATED or RW_DEF.IS_SUB or (RW_DEF.MODE != .READER_WITH_SOURCE_STREAM and RW_DEF.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and RW_DEF.MODE != .WRITER_WITH_GROW_ALLOCATOR), @src(), "cannot use a mode that grows the backing list when the backing list is not `.OWNED_ALLOCATED`, got mode `{s}` with ownership `{s}`", .{ @tagName(RW_DEF.MODE), @tagName(LIST_DEF.OWNERSHIP) });
     ct_assert_with_reason((RW_DEF.MODE != .READER_WRITER_FIXED and RW_DEF.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and RW_DEF.MODE != .WRITER_FIXED and RW_DEF.MODE != .WRITER_WITH_GROW_ALLOCATOR) or (LIST_DEF.OWNERSHIP != .REFERENCED_IMMUTABLE), @src(), "cannot use a mode that writes to the list when the backing list is `.REFERENCED_IMMUTABLE`, got mode `{s}`", .{@tagName(RW_DEF.MODE)});
     if (comptime RW_DEF.INDEX_TYPE_OVERRIDE) |IDX_OVER| ct_assert_with_reason(Type.type_is_unsigned_int(IDX_OVER), @src(), "override index type MUST be an unsigned integer type, got type `{s}`", .{@typeName(IDX_OVER)});
     return struct {
@@ -974,6 +1010,15 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         const DEFAULT_GROW: WriteOpGrow(CAN_GROW) = if (CAN_GROW) WriteOpGrow(true).GROW_BUFFER_IF_NEEDED else {};
         const HAS_LOWER_LIMIT = RW_DEF.HAS_LOWER_LIMIT;
         const HAS_UPPER_LIMIT = RW_DEF.HAS_UPPER_LIMIT;
+        const FILL_NEWLY_ALLOCATED_BYTES = RW_DEF.FILL_NEWLY_ALLOCATED_BYTES;
+        const BackingHooks = struct {
+            ctx: *anyopaque,
+            ensure_root_capacity: *const fn (ctx: *anyopaque, root_cap_needed: usize) void,
+            refresh_writer_view: *const fn (ctx: *anyopaque, view_ptr: *anyopaque) void,
+            refresh_reader_view: *const fn (ctx: *anyopaque, view_ptr: *anyopaque) void,
+            sync_writer_view: *const fn (ctx: *anyopaque, view_ptr: *const anyopaque) void,
+            fill_from_stream: *const fn (ctx: *anyopaque, want: usize) anyerror!usize,
+        };
         inline fn read_op_encoding_from_endian(comptime DATA_ENDIAN: EndianAlias) OpEncoding {
             return if (DATA_ENDIAN == EndianAlias.little) OpEncoding.LITTLE_ENDIAN_BYTE_ORDER else OpEncoding.BIG_ENDIAN_BYTE_ORDER;
         }
@@ -1049,15 +1094,18 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// If in `.READER_WITH_SOURCE_STREAM` mode, this is the source std.Io.Reader
         /// that will be drawn from to fill the list with more data if there is not enough to read from.
         source_stream: SourceStream = SOURCE_STREAM_NIL,
+        /// For sub reader/writers over a reference slice, hooks into the parent that owns the backing list.
+        /// This lets a sub-writer grow the parent's backing list and lets a sub-reader stream into it.
+        backing_hooks: if (List.IS_REFERENCE) ?BackingHooks else void = if (List.IS_REFERENCE) null else {},
         /// Info about any error that occured during the previous operation. It gets reset at the
         /// beginning of each new operation, but is safe to copy.
         err_info: ?ErrorInfo = null,
 
         const SubReaderListDef = List.SliceConst.LIST_DEF;
         const SubWriterListDef = List.Slice.LIST_DEF;
-        const SubReader = if (READ) ByteReaderWriter(SubReaderListDef, RW_DEF.to_sub_reader()) else void;
-        const SubWriter = if (WRITE) ByteReaderWriter(SubWriterListDef, RW_DEF.to_sub_writer()) else void;
-        const SubReaderWriter = if (READ and WRITE) ByteReaderWriter(SubWriterListDef, RW_DEF.to_sub_reader_writer()) else void;
+        const SubReader = if (READ) ByteReaderWriter(SubReaderListDef, RW_DEF.to_sub_reader(.WITH_LOWER_LIMIT, .WITH_UPPER_LIMIT)) else void;
+        const SubWriter = if (WRITE) ByteReaderWriter(SubWriterListDef, RW_DEF.to_sub_writer(.WITH_LOWER_LIMIT, .WITH_UPPER_LIMIT)) else void;
+        const SubReaderWriter = if (READ and WRITE) ByteReaderWriter(SubWriterListDef, RW_DEF.to_sub_reader_writer(.WITH_LOWER_LIMIT, .WITH_UPPER_LIMIT)) else void;
 
         pub const ErrorInfo = struct {
             /// What operation caused the error.
@@ -1073,6 +1121,10 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
 
         pub const InitExtraOpts = struct {
             absolute_base_position: IDX = 0,
+            /// Local lower limit of accessible positions. Only used when `HAS_LOWER_LIMIT` is true.
+            lower_limit: IDX = 0,
+            /// Local upper limit (exclusive) of accessible positions. Only used when `HAS_UPPER_LIMIT` is true.
+            upper_limit: IDX = math.maxInt(IDX),
         };
 
         pub const ErrSavedBytes = struct {
@@ -1444,6 +1496,13 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             last_available_bytes: ErrSavedBytes,
         };
 
+        pub const ErrInfoExtraLimitViolation = struct {
+            current_local_pos: IDX,
+            current_abs_pos: IDX,
+            requested_pos: i128,
+            limit_pos: IDX,
+        };
+
         pub const ErrInfoExtraLargeVarint = struct {
             current_abs_read_pos: IDX,
             current_read_pos: IDX,
@@ -1471,9 +1530,17 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             READ_LIMIT_BEFORE_START: ErrInfoExtraReadLimBeforeStart,
             VARINT_TOO_LARGE: ErrInfoExtraLargeVarint,
             REVERSE_ENDIAN_UNSUPPORTED_TYPE: void,
+            LOWER_LIMIT_VIOLATION: ErrInfoExtraLimitViolation,
+            UPPER_LIMIT_VIOLATION: ErrInfoExtraLimitViolation,
 
             pub inline fn no_extra_info() ErrInfoExtra {
                 return ErrInfoExtra{ .NONE = {} };
+            }
+            pub inline fn lower_limit_violation(info: ErrInfoExtraLimitViolation) ErrInfoExtra {
+                return ErrInfoExtra{ .LOWER_LIMIT_VIOLATION = info };
+            }
+            pub inline fn upper_limit_violation(info: ErrInfoExtraLimitViolation) ErrInfoExtra {
+                return ErrInfoExtra{ .UPPER_LIMIT_VIOLATION = info };
             }
             pub inline fn out_of_space_to_write(info: ErrInfoExtraWriteOutOfSpace) ErrInfoExtra {
                 return ErrInfoExtra{ .OUT_OF_SPACE_TO_WRITE = info };
@@ -1535,6 +1602,174 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             elements_written: IDX = 0,
         };
 
+        fn cbEnsureRootCapacity(ctx: *anyopaque, root_cap_needed: usize) void {
+            const parent: *Self = @ptrCast(@alignCast(ctx));
+            parent.ensure_root_capacity_for_sub(num_cast(root_cap_needed, IDX));
+        }
+
+        fn cbRefreshWriterView(ctx: *anyopaque, view_ptr: *anyopaque) void {
+            const parent: *Self = @ptrCast(@alignCast(ctx));
+            const view: *List.Slice = @ptrCast(@alignCast(view_ptr));
+            parent.copy_root_to_writer_view(view);
+        }
+
+        fn cbRefreshReaderView(ctx: *anyopaque, view_ptr: *anyopaque) void {
+            const parent: *Self = @ptrCast(@alignCast(ctx));
+            const view: *List.SliceConst = @ptrCast(@alignCast(view_ptr));
+            parent.copy_root_to_reader_view(view);
+        }
+
+        fn cbSyncWriterView(ctx: *anyopaque, view_ptr: *const anyopaque) void {
+            const parent: *Self = @ptrCast(@alignCast(ctx));
+            const view: *const List.Slice = @ptrCast(@alignCast(view_ptr));
+            parent.sync_backing_from_list(view.*);
+        }
+
+        fn cbFillFromStream(ctx: *anyopaque, want: usize) anyerror!usize {
+            if (comptime HAS_SOURCE_STREAM) {
+                const parent: *Self = @ptrCast(@alignCast(ctx));
+                const res = parent.fill_from_stream_bounded(num_cast(want, IDX));
+                if (res.err) |e| return e;
+                return @intCast(res.count);
+            }
+            return 0;
+        }
+
+        inline fn make_backing_hooks(self: *Self) BackingHooks {
+            return .{
+                .ctx = @ptrCast(self),
+                .ensure_root_capacity = &cbEnsureRootCapacity,
+                .refresh_writer_view = &cbRefreshWriterView,
+                .refresh_reader_view = &cbRefreshReaderView,
+                .sync_writer_view = &cbSyncWriterView,
+                .fill_from_stream = &cbFillFromStream,
+            };
+        }
+
+        inline fn copy_root_to_writer_view(self: *Self, view: *List.Slice) void {
+            view.root_ptr = self.list.root_ptr;
+            view.root_cap = self.list.root_cap;
+            if (comptime LIST_DEF.INDEX_LAYOUT != .SERIAL_INDEXES) {
+                view.root_offset = self.list.root_offset;
+            }
+            view.alloc = self.list.alloc;
+            if (comptime LIST_DEF.INDEX_LAYOUT == .GAP_BUFFER) {
+                if (comptime List.IS_REFERENCE) {
+                    view.gap_len = self.list.gap_len;
+                } else {
+                    view.gap_len = num_cast(self.list.get_unused_space(), LIDX);
+                }
+            }
+        }
+
+        inline fn copy_root_to_reader_view(self: *Self, view: *List.SliceConst) void {
+            if (comptime @TypeOf(view.root_ptr) == @TypeOf(self.list.root_ptr)) {
+                view.root_ptr = self.list.root_ptr;
+            } else {
+                view.root_ptr = self.list.root_ptr.to_const();
+            }
+            view.root_cap = self.list.root_cap;
+            if (comptime LIST_DEF.INDEX_LAYOUT != .SERIAL_INDEXES) {
+                view.root_offset = self.list.root_offset;
+            }
+            view.alloc = self.list.alloc;
+            if (comptime LIST_DEF.INDEX_LAYOUT == .GAP_BUFFER) {
+                if (comptime List.IS_REFERENCE) {
+                    view.gap_len = self.list.gap_len;
+                } else {
+                    view.gap_len = num_cast(self.list.get_unused_space(), LIDX);
+                }
+            }
+        }
+
+        inline fn refresh_list_view_from_hooks(self: *Self) void {
+            if (comptime List.IS_REFERENCE) {
+                if (self.backing_hooks) |h| {
+                    if (comptime List.IS_MUTABLE) {
+                        h.refresh_writer_view(h.ctx, @ptrCast(&self.list));
+                    } else {
+                        h.refresh_reader_view(h.ctx, @ptrCast(&self.list));
+                    }
+                }
+            }
+        }
+
+        inline fn notify_owner_view_changed(self: *Self) void {
+            if (comptime List.IS_REFERENCE and List.IS_MUTABLE) {
+                if (self.backing_hooks) |h| {
+                    h.sync_writer_view(h.ctx, @ptrCast(&self.list));
+                }
+            }
+        }
+
+        fn ensure_root_capacity_for_sub(self: *Self, root_cap_needed: IDX) void {
+            if (comptime List.IS_REFERENCE) {
+                if (self.backing_hooks) |h| {
+                    h.ensure_root_capacity(h.ctx, @intCast(root_cap_needed));
+                    self.refresh_list_view_from_hooks();
+                    return;
+                }
+                assert_with_reason(num_cast(self.list.root_cap, IDX) >= root_cap_needed, @src(), "referenced backing list cannot grow without a parent backing it", .{});
+            } else if (comptime CAN_GROW) {
+                const old_cap: IDX = num_cast(self.list.get_cap(), IDX);
+                self.list.grow_capacity_if_needed(root_cap_needed, .GROW_EXACT_NEEDED, self.passed_alloc);
+                self.fill_new_capacity_bytes(old_cap);
+            } else {
+                assert_with_reason(num_cast(self.list.get_cap(), IDX) >= root_cap_needed, @src(), "backing list cannot grow in fixed mode", .{});
+            }
+        }
+
+        fn sync_backing_from_list(self: *Self, view: anytype) void {
+            const child_ptr = view.root_ptr;
+            if (comptime @TypeOf(self.list.root_ptr) == @TypeOf(child_ptr)) {
+                self.list.root_ptr = child_ptr;
+            } else if (comptime List.IS_MUTABLE) {
+                self.list.root_ptr = child_ptr.to_mutable();
+            } else {
+                self.list.root_ptr = child_ptr.to_const();
+            }
+            self.list.root_cap = view.root_cap;
+            if (comptime LIST_DEF.INDEX_LAYOUT != .SERIAL_INDEXES) {
+                self.list.root_offset = view.root_offset;
+            }
+            if (comptime LIST_DEF.INDEX_LAYOUT == .GAP_BUFFER and List.IS_REFERENCE) {
+                self.list.gap_len = view.gap_len;
+            }
+            const child_start_abs: IDX = num_cast(view.slice_offset, IDX);
+            const parent_start_abs: IDX = if (comptime List.IS_REFERENCE) num_cast(self.list.slice_offset, IDX) else 0;
+            const child_start_local: IDX = if (child_start_abs >= parent_start_abs) child_start_abs - parent_start_abs else 0;
+            const desired_len: IDX = child_start_local + num_cast(view.data_len, IDX);
+            if (desired_len > num_cast(self.list.data_len, IDX)) {
+                self.list.data_len = num_cast(desired_len, LIDX);
+                self.notify_owner_view_changed();
+            }
+        }
+
+        /// Synchronize this parent reader/writer's backing list metadata from a child sub view.
+        pub fn sync_from_sub(self: *Self, sub: anytype) void {
+            self.sync_backing_from_list(sub.list);
+        }
+
+        pub fn sync_from_sub_writer(self: *Self, sub: anytype) void {
+            self.sync_backing_from_list(sub.list);
+        }
+
+        pub fn sync_from_sub_reader(self: *Self, sub: anytype) void {
+            self.sync_backing_from_list(sub.list);
+        }
+
+        pub fn update_from_sub(self: *Self, sub: anytype) void {
+            self.sync_backing_from_list(sub.list);
+        }
+
+        pub fn update_from_sub_writer(self: *Self, sub: anytype) void {
+            self.sync_backing_from_list(sub.list);
+        }
+
+        pub fn update_from_sub_reader(self: *Self, sub: anytype) void {
+            self.sync_backing_from_list(sub.list);
+        }
+
         inline fn clear_err(self: *Self) void {
             self.err_info = null;
         }
@@ -1564,6 +1799,16 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
 
         inline fn abs_write(self: Self) IDX {
             return self.absolute_base_pos + self.local_write_pos;
+        }
+
+        inline fn limit_violation_info(self: *const Self, comptime IS_WRITE: bool, requested_pos: i128, limit_pos: IDX) ErrInfoExtraLimitViolation {
+            const local_pos: IDX = if (comptime IS_WRITE) self.local_write_pos else self.local_read_pos;
+            return .{
+                .current_local_pos = local_pos,
+                .current_abs_pos = self.absolute_base_pos + local_pos,
+                .requested_pos = requested_pos,
+                .limit_pos = limit_pos,
+            };
         }
 
         pub inline fn abs_read_pos(self: Self) IDX {
@@ -1607,12 +1852,18 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         }
 
         pub fn init(list: *List, passed_alloc: PassedAlloc, source_stream: SourceStream, extra: InitExtraOpts) Self {
-            return Self{
+            var result = Self{
                 .list = if (comptime List.IS_REFERENCE) list.* else list,
                 .passed_alloc = passed_alloc,
                 .source_stream = source_stream,
                 .absolute_base_pos = extra.absolute_base_position,
             };
+            if (comptime HAS_LOWER_LIMIT) result.lower_limit = extra.lower_limit;
+            if (comptime HAS_UPPER_LIMIT) result.upper_limit = extra.upper_limit;
+            if (comptime HAS_LOWER_LIMIT and HAS_UPPER_LIMIT) {
+                assert_with_reason(result.lower_limit <= result.upper_limit, @src(), "lower limit {d} must be <= upper limit {d}", .{ result.lower_limit, result.upper_limit });
+            }
+            return result;
         }
 
         /// Serializes `value` (a pointer to the root value) into this writer using the
@@ -1743,13 +1994,37 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         };
 
         fn fill_from_stream_bounded(self: *Self, want_bytes: IDX) ErrorAndCount {
-            if (self.list.get_unused_space() < num_cast(want_bytes, LIDX)) {
-                const grow = want_bytes + RW_DEF.GROWTH_CHUNK_SIZE;
-                self.list.grow(self.list.get_len() + grow, .GROW_EXACT_NEEDED, self.passed_alloc);
+            if (comptime List.IS_REFERENCE) {
+                if (self.backing_hooks) |h| {
+                    const got = h.fill_from_stream(h.ctx, @intCast(want_bytes)) catch |e| return .new_err(e);
+                    self.refresh_list_view_from_hooks();
+                    if (got > 0) {
+                        const old_len: IDX = @intCast(self.list.get_len());
+                        const new_len: IDX = @min(old_len +| @as(IDX, @intCast(got)), num_cast(self.list.get_cap(), IDX));
+                        if (new_len > old_len) {
+                            self.list.data_len = num_cast(new_len, LIDX);
+                            self.notify_owner_view_changed();
+                        }
+                    }
+                    return .new_count(@intCast(got));
+                }
+                return .new_count(0);
+            }
+            var want = want_bytes;
+            if (comptime HAS_UPPER_LIMIT) {
+                const len_now: IDX = @intCast(self.list.get_len());
+                if (len_now >= self.upper_limit) return .new_count(0);
+                want = @min(want, self.upper_limit - len_now);
+            }
+            if (want == 0) return .new_count(0);
+            if (self.list.get_unused_space() < num_cast(want, LIDX)) {
+                var new_cap: IDX = num_cast(self.list.get_len(), IDX) +| want +| num_cast(RW_DEF.GROWTH_CHUNK_SIZE, IDX);
+                if (comptime HAS_UPPER_LIMIT) new_cap = @min(new_cap, self.upper_limit);
+                self.list.grow(@intCast(new_cap), .GROW_EXACT_NEEDED, self.passed_alloc);
             }
             const unused_slices = self.list.zig_split_slices_in_order_unused();
-            const need_read_1 = @min(num_cast(unused_slices[0].len, IDX), want_bytes);
-            const need_read_2 = want_bytes - need_read_1;
+            const need_read_1 = @min(num_cast(unused_slices[0].len, IDX), want);
+            const need_read_2 = want - need_read_1;
             const got_read_1 = @as(*std.Io.Reader, self.source_stream).readSliceShort(unused_slices[0][0..need_read_1]) catch |e| return .new_err(e);
             self.list.incr_len_unchecked(@intCast(got_read_1));
             const got_read_2 = if (got_read_1 == need_read_1 and need_read_2 > 0) (@as(*std.Io.Reader, self.source_stream).readSliceShort(unused_slices[1][0..need_read_2]) catch |e| return .new_err_count(e, @intCast(got_read_1))) else 0;
@@ -1760,8 +2035,14 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
 
         fn fill_from_stream_unbounded(self: *Self) ErrorAndCount {
             var result = ErrorAndCount{};
-            const chunk: IDX = @max(GROWTH, 1);
+            const base_chunk: IDX = @max(GROWTH, 1);
             while (true) {
+                var chunk: IDX = base_chunk;
+                if (comptime HAS_UPPER_LIMIT) {
+                    const len_now: IDX = @intCast(self.list.get_len());
+                    if (len_now >= self.upper_limit) break;
+                    chunk = @min(chunk, self.upper_limit - len_now);
+                }
                 const this_result = self.fill_from_stream_bounded(chunk);
                 result.count += this_result.count;
                 if (this_result.err) |e| {
@@ -1934,6 +2215,9 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
 
         fn load_static_value_at(self: *Self, comptime T: type, start_pos: IDX, comptime ORDER: Order, comptime STREAM_IN: bool) ReadValueOutcome(T) {
             const T_SIZE: IDX = @intCast(@sizeOf(T));
+            if (comptime HAS_UPPER_LIMIT) {
+                if (start_pos > self.upper_limit or T_SIZE > self.upper_limit - start_pos) return .{ .out_of_limit = {} };
+            }
             const len_now: IDX = @intCast(self.list.get_len());
             const available: IDX = if (start_pos < len_now) len_now - start_pos else 0;
             if (available < T_SIZE) {
@@ -1956,6 +2240,10 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         }
 
         fn load_varint_value_at(self: *Self, comptime T: type, comptime MODE: ReadTypedMode, start_pos: IDX, limit_pos: ?IDX, comptime STREAM_IN: bool) ReadValueOutcome(T) {
+            const effective_limit: ?IDX = if (comptime HAS_UPPER_LIMIT) blk: {
+                if (limit_pos) |lim| break :blk @min(lim, self.upper_limit);
+                break :blk self.upper_limit;
+            } else limit_pos;
             const AS_UINT: TypedAsUintInfo = comptime typed_as_uint_info(T);
             const INT = @Int(.unsigned, AS_UINT.UINT_SIZE_BITS);
             const MAX_VARINT_BYTES: usize = (AS_UINT.UINT_SIZE_BITS + 6) / 7;
@@ -1967,7 +2255,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 var raw: INT = 0;
                 var bytes_for_elem: usize = 0;
                 while (true) {
-                    if (limit_pos) |lim| {
+                    if (effective_limit) |lim| {
                         if (pos >= lim) return .{ .out_of_limit = {} };
                     }
                     if (comptime FORCE_READ_BEFORE_WRITE) {
@@ -2086,7 +2374,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         }
 
         inline fn build_read_op_result(
-            self: *const Self,
+            self: *Self,
             comptime USAGE: ReadOpUsage,
             comptime ELEM: OpElem,
             comptime ENC: OpEncoding,
@@ -2124,23 +2412,40 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         },
                     },
                 },
-                .MAKE_SUB_READER_FOR => .{
-                    .bytes = bytes,
-                    .elems = elems,
-                    .sub_reader = SubReader{
+                .MAKE_SUB_READER_FOR => blk: {
+                    var sub = SubReader{
                         .list = self.list.slice_const(@intCast(start_pos), num_cast(start_pos, LIDX) + num_cast(bytes, LIDX)),
                         .absolute_base_pos = self.absolute_base_pos + start_pos,
-                    },
-                    .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
+                        .lower_limit = 0,
+                        .upper_limit = bytes,
+                        .backing_hooks = self.make_backing_hooks(),
+                    };
+                    if (comptime HAS_SOURCE_STREAM) {
+                        sub.source_stream = self.source_stream;
+                        sub.passed_alloc = self.passed_alloc;
+                    }
+                    break :blk .{
+                        .bytes = bytes,
+                        .elems = elems,
+                        .sub_reader = sub,
+                        .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
+                    };
                 },
-                .MAKE_SUB_READER_WRITER_FOR => .{
-                    .bytes = bytes,
-                    .elems = elems,
-                    .sub_reader_writer = SubReaderWriter{
+                .MAKE_SUB_READER_WRITER_FOR => blk: {
+                    var sub = SubReaderWriter{
                         .list = self.list.slice(@intCast(start_pos), num_cast(start_pos, LIDX) + num_cast(bytes, LIDX)),
                         .absolute_base_pos = self.absolute_base_pos + start_pos,
-                    },
-                    .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
+                        .lower_limit = 0,
+                        .upper_limit = bytes,
+                        .backing_hooks = self.make_backing_hooks(),
+                    };
+                    if (comptime CAN_GROW) sub.passed_alloc = self.passed_alloc;
+                    break :blk .{
+                        .bytes = bytes,
+                        .elems = elems,
+                        .sub_reader_writer = sub,
+                        .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
+                    };
                 },
             };
         }
@@ -2175,19 +2480,50 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             };
         }
 
+        inline fn fill_new_capacity_bytes(self: *Self, old_cap: IDX) void {
+            if (comptime FILL_NEWLY_ALLOCATED_BYTES) |fill_val| {
+                const new_cap: IDX = num_cast(self.list.get_cap(), IDX);
+                if (new_cap <= old_cap) return;
+                const len_now: IDX = num_cast(self.list.get_len(), IDX);
+                var skip: usize = @intCast(old_cap - len_now);
+                const unused = self.list.zig_split_slices_in_order_unused();
+                inline for (0..2) |i| {
+                    const sl = unused[i];
+                    if (skip >= sl.len) {
+                        skip -= sl.len;
+                    } else {
+                        @memset(sl[skip..], fill_val);
+                        skip = 0;
+                    }
+                }
+            }
+        }
+
         inline fn grow_write_range(self: *Self, required_end: IDX) void {
             if (comptime CAN_GROW) {
                 const cap_now = num_cast(self.list.get_cap(), IDX);
                 if (required_end > cap_now) {
-                    const target: IDX = required_end +| num_cast(GROWTH, IDX);
-                    self.list.grow_capacity_if_needed(target, .GROW_EXACT_NEEDED, self.passed_alloc);
+                    var target: IDX = required_end +| num_cast(GROWTH, IDX);
+                    if (comptime HAS_UPPER_LIMIT) {
+                        target = @min(target, self.upper_limit);
+                        if (target < required_end) target = required_end;
+                    }
+                    const root_target: IDX = if (comptime List.IS_REFERENCE) num_cast(self.list.slice_offset, IDX) +| target else target;
+                    self.ensure_root_capacity_for_sub(root_target);
+                    if (comptime List.IS_REFERENCE) self.refresh_list_view_from_hooks();
+                    self.fill_new_capacity_bytes(cap_now);
                 }
             }
         }
 
         inline fn ensure_write_len(self: *Self, end_pos: IDX) void {
-            if (end_pos > num_cast(self.list.get_len(), IDX)) {
+            const old_len: IDX = num_cast(self.list.get_len(), IDX);
+            if (end_pos > old_len) {
                 self.list.set_len(num_cast(end_pos, LIDX));
+                if (comptime FILL_NEWLY_ALLOCATED_BYTES) |fill_val| {
+                    self.list.memset_range(fill_val, num_cast(old_len, LIDX), num_cast(end_pos, LIDX));
+                }
+                self.notify_owner_view_changed();
             }
         }
 
@@ -2308,7 +2644,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         }
 
         inline fn build_write_op_result(
-            self: *const Self,
+            self: *Self,
             comptime USAGE: WriteOpUsage,
             comptime ELEM: OpElem,
             comptime ENC: OpEncoding,
@@ -2347,23 +2683,37 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         },
                     },
                 },
-                .MAKE_SUB_WRITER_FOR => .{
-                    .bytes = bytes,
-                    .elems = elems,
-                    .sub_reader = SubWriter{
+                .MAKE_SUB_WRITER_FOR => blk: {
+                    var sub = SubWriter{
                         .list = self.list.slice(num_cast(start_pos, LIDX), num_cast(start_pos, LIDX) + num_cast(bytes, LIDX)),
                         .absolute_base_pos = self.absolute_base_pos + start_pos,
-                    },
-                    .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
+                        .lower_limit = 0,
+                        .upper_limit = bytes,
+                        .backing_hooks = self.make_backing_hooks(),
+                    };
+                    if (comptime CAN_GROW) sub.passed_alloc = self.passed_alloc;
+                    break :blk .{
+                        .bytes = bytes,
+                        .elems = elems,
+                        .sub_reader = sub,
+                        .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
+                    };
                 },
-                .MAKE_SUB_READER_WRITER_FOR => .{
-                    .bytes = bytes,
-                    .elems = elems,
-                    .sub_reader_writer = SubReaderWriter{
+                .MAKE_SUB_READER_WRITER_FOR => blk: {
+                    var sub = SubReaderWriter{
                         .list = self.list.slice(num_cast(start_pos, LIDX), num_cast(start_pos, LIDX) + num_cast(bytes, LIDX)),
                         .absolute_base_pos = self.absolute_base_pos + start_pos,
-                    },
-                    .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
+                        .lower_limit = 0,
+                        .upper_limit = bytes,
+                        .backing_hooks = self.make_backing_hooks(),
+                    };
+                    if (comptime CAN_GROW) sub.passed_alloc = self.passed_alloc;
+                    break :blk .{
+                        .bytes = bytes,
+                        .elems = elems,
+                        .sub_reader_writer = sub,
+                        .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
+                    };
                 },
             };
         }
@@ -2421,6 +2771,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 ct_assert_with_reason(AS_UINT.CAN_TREAT_AS_UINT, @src(), "cannot read a VarInt encoding into type `{s}` because it can't be converted to an unigned integer, or array of unsigned integers", .{@typeName(T)});
             }
             self.err_info = null;
+            if (comptime List.IS_REFERENCE) self.refresh_list_view_from_hooks();
             if (comptime IS_STATIC_LEN and ORDER == .REVERSE and !AS_UINT.CAN_TREAT_AS_UINT) {
                 return self.make_error(OP, Error.BYTE_READER_REVERSE_ENDIAN_UNSUPPORTED_TYPE, .reverse_endian_unsupported_type(), .{}, RESULT);
             }
@@ -2433,7 +2784,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .AT_ABSOLUTE_INDEX => blk: {
                     const abs_pos: IDX = @intCast(offset_or_void);
                     if (abs_base > abs_pos) {
-                        if (comptime !IS_CLAMPED) {
+                        if (comptime !IS_CLAMPED and !HAS_LOWER_LIMIT) {
                             return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_absolute(self, abs_pos, 0)), .{}, RESULT);
                         }
                     }
@@ -2445,7 +2796,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     if (off < 0) {
                         const abs_off: IDX = @intCast(@abs(off));
                         if (abs_off > self.local_read_pos) {
-                            if (comptime !IS_CLAMPED) {
+                            if (comptime !IS_CLAMPED and !HAS_LOWER_LIMIT) {
                                 return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_read(self, num_cast(off, SIDX))), .{}, RESULT);
                             }
                         }
@@ -2456,7 +2807,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .AT_NEG_OFFSET_FROM_READ_POS => blk: {
                     const abs_off: IDX = @intCast(offset_or_void);
                     if (abs_off > self.local_read_pos) {
-                        if (comptime !IS_CLAMPED) {
+                        if (comptime !IS_CLAMPED and !HAS_LOWER_LIMIT) {
                             return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_read(self, -num_cast(abs_off, SIDX))), .{}, RESULT);
                         }
                     }
@@ -2470,7 +2821,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     if (off < 0) {
                         const abs_off: IDX = @intCast(@abs(off));
                         if (abs_off > self.local_write_pos) {
-                            if (comptime !IS_CLAMPED) {
+                            if (comptime !IS_CLAMPED and !HAS_LOWER_LIMIT) {
                                 return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_write(self, num_cast(off, SIDX))), .{}, RESULT);
                             }
                         }
@@ -2481,7 +2832,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .AT_NEG_OFFSET_FROM_WRITE_POS => blk: {
                     const abs_off: IDX = @intCast(offset_or_void);
                     if (abs_off > self.local_write_pos) {
-                        if (comptime !IS_CLAMPED) {
+                        if (comptime !IS_CLAMPED and !HAS_LOWER_LIMIT) {
                             return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_write(self, -num_cast(abs_off, SIDX))), .{}, RESULT);
                         }
                     }
@@ -2494,7 +2845,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     if (off < 0) {
                         const abs_off: IDX = @intCast(@abs(off));
                         if (abs_off > list_len_now) {
-                            if (comptime !IS_CLAMPED) {
+                            if (comptime !IS_CLAMPED and !HAS_LOWER_LIMIT) {
                                 return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_end(self, num_cast(off, SIDX))), .{}, RESULT);
                             }
                         }
@@ -2509,7 +2860,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     const list_len_now: IDX = @intCast(self.list.get_len());
                     const abs_off: IDX = @intCast(offset_or_void);
                     if (abs_off > list_len_now) {
-                        if (comptime !IS_CLAMPED) {
+                        if (comptime !IS_CLAMPED and !HAS_LOWER_LIMIT) {
                             return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, .seek_read_before_data_start(.seek_from_end(self, -num_cast(abs_off, SIDX))), .{}, RESULT);
                         }
                     }
@@ -2521,6 +2872,26 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             var start_pos_i: i128 = requested_start_pos;
             if (comptime IS_CLAMPED) {
                 if (start_pos_i < 0) start_pos_i = 0;
+            }
+            if (comptime HAS_LOWER_LIMIT) {
+                const lower_i: i128 = @intCast(self.lower_limit);
+                if (start_pos_i < lower_i) {
+                    if (comptime IS_CLAMPED) {
+                        start_pos_i = lower_i;
+                    } else {
+                        return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEFORE_LOWER_LIMIT, .lower_limit_violation(self.limit_violation_info(false, requested_start_pos, self.lower_limit)), .{}, RESULT);
+                    }
+                }
+            }
+            if (comptime HAS_UPPER_LIMIT) {
+                const upper_i: i128 = @intCast(self.upper_limit);
+                if (start_pos_i > upper_i) {
+                    if (comptime IS_CLAMPED) {
+                        start_pos_i = upper_i;
+                    } else {
+                        return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEYOND_UPPER_LIMIT, .upper_limit_violation(self.limit_violation_info(false, requested_start_pos, self.upper_limit)), .{}, RESULT);
+                    }
+                }
             }
 
             if (comptime FORCE_READ_BEFORE_WRITE) {
@@ -2580,6 +2951,10 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     }
                 }
             }
+            if (comptime HAS_LOWER_LIMIT) {
+                const lower_i: i128 = @intCast(self.lower_limit);
+                if (start_pos_i < lower_i) start_pos_i = lower_i;
+            }
             const start_pos: IDX = @intCast(start_pos_i);
             const offset_from_original_pos_to_start_pos: SIDX = num_cast(start_pos, SIDX) - num_cast(original_read_pos, SIDX);
 
@@ -2593,9 +2968,15 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 if (limit_pos < start_pos) {
                     return self.make_error(OP, Error.BYTE_READER_LIMIT_BEFORE_START, .read_limit_before_start(.abs_limit_under_start(self, start_pos, abs_limit)), .{}, RESULT);
                 }
+                if (comptime HAS_UPPER_LIMIT) {
+                    if (limit_pos > self.upper_limit) {
+                        return self.make_error(OP, Error.BYTE_READER_SEEK_READ_BEYOND_UPPER_LIMIT, .upper_limit_violation(self.limit_violation_info(false, @intCast(limit_pos), self.upper_limit)), .{}, RESULT);
+                    }
+                }
             }
             if (comptime QUANT == .UNTIL_WRITE_POSITION) {
                 limit_pos = self.local_write_pos;
+                if (comptime HAS_UPPER_LIMIT) limit_pos = @min(limit_pos, self.upper_limit);
                 if (start_pos > limit_pos) {
                     return self.make_error(OP, Error.BYTE_READER_LIMIT_BEFORE_START, .read_limit_before_start(.write_pos_limit_under_start(self, start_pos)), .{}, RESULT);
                 }
@@ -2608,6 +2989,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     }
                 }
                 limit_pos = @intCast(self.list.get_len());
+                if (comptime HAS_UPPER_LIMIT) limit_pos = @min(limit_pos, self.upper_limit);
                 if (start_pos > limit_pos) {
                     return self.make_error(OP, Error.BYTE_READER_LIMIT_BEFORE_START, .read_limit_before_start(.data_end_limit_under_start(self, start_pos)), .{}, RESULT);
                 }
@@ -2742,6 +3124,11 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     end_pos = start_pos + n_bytes;
                     total_elems = n_elems;
                     total_bytes = n_bytes;
+                    if (comptime HAS_UPPER_LIMIT) {
+                        if (end_pos > self.upper_limit) {
+                            return self.make_error(OP, Error.BYTE_READER_READ_BEYOND_UPPER_LIMIT, .upper_limit_violation(self.limit_violation_info(false, @intCast(end_pos), self.upper_limit)), .{}, RESULT);
+                        }
+                    }
                     if (comptime FORCE_READ_BEFORE_WRITE) {
                         if (end_pos > self.local_write_pos) {
                             const available: IDX = if (self.local_write_pos > start_pos) self.local_write_pos - start_pos else 0;
@@ -2767,6 +3154,9 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     }
                 } else {
                     var max_end = limit_pos;
+                    if (comptime HAS_UPPER_LIMIT) {
+                        if (max_end > self.upper_limit) max_end = self.upper_limit;
+                    }
                     if (comptime FORCE_READ_BEFORE_WRITE) {
                         if (max_end > self.local_write_pos) max_end = self.local_write_pos;
                     }
@@ -2817,6 +3207,11 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     const min_per_elem: IDX = @intCast(@max(AS_UINT.UINT_ELEM_COUNT, 1));
                     const low_bytes = max_elems * min_per_elem;
                     const low_end = start_pos + low_bytes;
+                    if (comptime HAS_UPPER_LIMIT) {
+                        if (low_end > self.upper_limit) {
+                            return self.make_error(OP, Error.BYTE_READER_READ_BEYOND_UPPER_LIMIT, .upper_limit_violation(self.limit_violation_info(false, @intCast(low_end), self.upper_limit)), .{}, RESULT);
+                        }
+                    }
                     if (comptime FORCE_READ_BEFORE_WRITE) {
                         if (low_end > self.local_write_pos) {
                             const available: IDX = if (self.local_write_pos > start_pos) self.local_write_pos - start_pos else 0;
@@ -2934,6 +3329,11 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 }
                 if (comptime is_exact) {
                     if (total_elems < max_elems) {
+                        if (comptime HAS_UPPER_LIMIT) {
+                            if (stop_reason == .AT_LIMIT) {
+                                return self.make_error(OP, Error.BYTE_READER_READ_BEYOND_UPPER_LIMIT, .upper_limit_violation(self.limit_violation_info(false, @intCast(start_pos + total_bytes), self.upper_limit)), counts_from(total_bytes, total_elems), RESULT);
+                            }
+                        }
                         if (comptime FORCE_READ_BEFORE_WRITE) {
                             if (stop_reason == .OUT_OF_WRITE) {
                                 const available: IDX = if (self.local_write_pos > start_pos) self.local_write_pos - start_pos else 0;
@@ -3011,6 +3411,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 ct_assert_with_reason(AS_UINT.CAN_TREAT_AS_UINT, @src(), "cannot write a VarInt encoding from type `{s}` because it can't be converted to an unsigned integer, or array of unsigned integers", .{@typeName(T)});
             }
             self.err_info = null;
+            if (comptime List.IS_REFERENCE) self.refresh_list_view_from_hooks();
             if (comptime IS_STATIC_LEN and ORDER == .REVERSE and !AS_UINT.CAN_TREAT_AS_UINT) {
                 return self.make_error(OP, Error.BYTE_WRITER_REVERSE_ENDIAN_UNSUPPORTED_TYPE, .reverse_endian_unsupported_type(), .{}, RESULT);
             }
@@ -3023,7 +3424,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .AT_ABSOLUTE_INDEX => blk: {
                     const abs_pos: IDX = @intCast(offset_or_void);
                     if (abs_base > abs_pos) {
-                        if (comptime !IS_CLAMPED) {
+                        if (comptime !IS_CLAMPED and !HAS_LOWER_LIMIT) {
                             return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, .seek_write_before_data_start(.seek_from_absolute(self, abs_pos, 0)), .{}, RESULT);
                         }
                     }
@@ -3035,7 +3436,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     if (off < 0) {
                         const abs_off: IDX = @intCast(@abs(off));
                         if (abs_off > self.local_read_pos) {
-                            if (comptime !IS_CLAMPED) {
+                            if (comptime !IS_CLAMPED and !HAS_LOWER_LIMIT) {
                                 return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, .seek_write_before_data_start(.seek_from_read(self, num_cast(off, SIDX))), .{}, RESULT);
                             }
                         }
@@ -3046,7 +3447,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .AT_NEG_OFFSET_FROM_READ_POS => blk: {
                     const abs_off: IDX = @intCast(offset_or_void);
                     if (abs_off > self.local_read_pos) {
-                        if (comptime !IS_CLAMPED) {
+                        if (comptime !IS_CLAMPED and !HAS_LOWER_LIMIT) {
                             return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, .seek_write_before_data_start(.seek_from_read(self, -num_cast(abs_off, SIDX))), .{}, RESULT);
                         }
                     }
@@ -3060,7 +3461,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     if (off < 0) {
                         const abs_off: IDX = @intCast(@abs(off));
                         if (abs_off > self.local_write_pos) {
-                            if (comptime !IS_CLAMPED) {
+                            if (comptime !IS_CLAMPED and !HAS_LOWER_LIMIT) {
                                 return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, .seek_write_before_data_start(.seek_from_write(self, num_cast(off, SIDX))), .{}, RESULT);
                             }
                         }
@@ -3071,7 +3472,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .AT_NEG_OFFSET_FROM_WRITE_POS => blk: {
                     const abs_off: IDX = @intCast(offset_or_void);
                     if (abs_off > self.local_write_pos) {
-                        if (comptime !IS_CLAMPED) {
+                        if (comptime !IS_CLAMPED and !HAS_LOWER_LIMIT) {
                             return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, .seek_write_before_data_start(.seek_from_write(self, -num_cast(abs_off, SIDX))), .{}, RESULT);
                         }
                     }
@@ -3084,7 +3485,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     if (off < 0) {
                         const abs_off: IDX = @intCast(@abs(off));
                         if (abs_off > list_len_now) {
-                            if (comptime !IS_CLAMPED) {
+                            if (comptime !IS_CLAMPED and !HAS_LOWER_LIMIT) {
                                 return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, .seek_write_before_data_start(.seek_from_end(self, num_cast(off, SIDX))), .{}, RESULT);
                             }
                         }
@@ -3099,7 +3500,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     const list_len_now: IDX = @intCast(self.list.get_len());
                     const abs_off: IDX = @intCast(offset_or_void);
                     if (abs_off > list_len_now) {
-                        if (comptime !IS_CLAMPED) {
+                        if (comptime !IS_CLAMPED and !HAS_LOWER_LIMIT) {
                             return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, .seek_write_before_data_start(.seek_from_end(self, -num_cast(abs_off, SIDX))), .{}, RESULT);
                         }
                     }
@@ -3111,6 +3512,26 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             var start_pos_i: i128 = requested_start_pos;
             if (comptime IS_CLAMPED) {
                 if (start_pos_i < 0) start_pos_i = 0;
+            }
+            if (comptime HAS_LOWER_LIMIT) {
+                const lower_i: i128 = @intCast(self.lower_limit);
+                if (start_pos_i < lower_i) {
+                    if (comptime IS_CLAMPED) {
+                        start_pos_i = lower_i;
+                    } else {
+                        return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEFORE_LOWER_LIMIT, .lower_limit_violation(self.limit_violation_info(true, requested_start_pos, self.lower_limit)), .{}, RESULT);
+                    }
+                }
+            }
+            if (comptime HAS_UPPER_LIMIT) {
+                const upper_i: i128 = @intCast(self.upper_limit);
+                if (start_pos_i > upper_i) {
+                    if (comptime IS_CLAMPED) {
+                        start_pos_i = upper_i;
+                    } else {
+                        return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEYOND_UPPER_LIMIT, .upper_limit_violation(self.limit_violation_info(true, requested_start_pos, self.upper_limit)), .{}, RESULT);
+                    }
+                }
             }
 
             var force_read_to_requested = false;
@@ -3160,6 +3581,10 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     return self.make_error(OP, Error.BYTE_WRITER_SEEK_WRITE_BEYOND_DATA_END, .seek_write_beyond_data_end(.seek_from_absolute(self, self.absolute_base_pos + math.maxInt(IDX), 0)), .{}, RESULT);
                 }
             }
+            if (comptime HAS_LOWER_LIMIT) {
+                const lower_i: i128 = @intCast(self.lower_limit);
+                if (start_pos_i < lower_i) start_pos_i = lower_i;
+            }
             const start_pos: IDX = @intCast(start_pos_i);
             const force_read_to: ?IDX = if (comptime FORCE_READ_BEFORE_WRITE) (if (force_read_to_requested) start_pos else null) else null;
             const offset_from_original_pos_to_start_pos: SIDX = num_cast(start_pos, SIDX) - num_cast(original_write_pos, SIDX);
@@ -3174,15 +3599,22 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 if (limit_pos < start_pos) {
                     return self.make_error(OP, Error.BYTE_WRITER_LIMIT_BEFORE_START, .no_extra_info(), .{}, RESULT);
                 }
+                if (comptime HAS_UPPER_LIMIT) {
+                    if (limit_pos > self.upper_limit) {
+                        return self.make_error(OP, Error.BYTE_WRITER_WRITE_BEYOND_UPPER_LIMIT, .upper_limit_violation(self.limit_violation_info(true, @intCast(limit_pos), self.upper_limit)), .{}, RESULT);
+                    }
+                }
             }
             if (comptime QUANT == .UNTIL_READ_POSITION) {
                 limit_pos = self.local_read_pos;
+                if (comptime HAS_UPPER_LIMIT) limit_pos = @min(limit_pos, self.upper_limit);
                 if (start_pos > limit_pos) {
                     return self.make_error(OP, Error.BYTE_WRITER_LIMIT_BEFORE_START, .no_extra_info(), .{}, RESULT);
                 }
             }
             if (comptime QUANT == .UNTIL_END_OF_FREE_SPACE) {
                 limit_pos = num_cast(self.list.get_cap(), IDX);
+                if (comptime HAS_UPPER_LIMIT) limit_pos = @min(limit_pos, self.upper_limit);
                 if (start_pos > limit_pos) {
                     return self.make_error(OP, Error.BYTE_WRITER_LIMIT_BEFORE_START, .no_extra_info(), .{}, RESULT);
                 }
@@ -3222,6 +3654,11 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     end_pos = start_pos + n_bytes;
                     total_elems = n_elems;
                     total_bytes = n_bytes;
+                    if (comptime HAS_UPPER_LIMIT) {
+                        if (end_pos > self.upper_limit) {
+                            return self.make_error(OP, Error.BYTE_WRITER_WRITE_BEYOND_UPPER_LIMIT, .upper_limit_violation(self.limit_violation_info(true, @intCast(end_pos), self.upper_limit)), .{}, RESULT);
+                        }
+                    }
                     if (end_pos > cap_now) {
                         if (comptime GROW_ALLOWED) {
                             self.grow_write_range(end_pos);
@@ -3272,6 +3709,11 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     const fit_elems: IDX = @divFloor(available_bytes, T_SIZE);
                     if (n_elems > fit_elems) n_elems = fit_elems;
                 }
+                if (comptime HAS_UPPER_LIMIT) {
+                    const available_upper: IDX = if (self.upper_limit > start_pos) self.upper_limit - start_pos else 0;
+                    const fit_elems: IDX = @divFloor(available_upper, T_SIZE);
+                    if (n_elems > fit_elems) n_elems = fit_elems;
+                }
                 total_elems = n_elems;
                 total_bytes = n_elems * T_SIZE;
                 const end_pos = start_pos + total_bytes;
@@ -3301,14 +3743,21 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 var stop_reason: StopReason = .NONE;
 
                 if (comptime USAGE == .COPY) {
-                    if (comptime (QUANT == .EXACTLY and !GROW_ALLOWED)) {
+                    if (comptime QUANT == .EXACTLY) {
                         const min_per_elem: IDX = @intCast(@max(AS_UINT.UINT_ELEM_COUNT, 1));
                         const low_bytes = max_elems * min_per_elem;
                         const low_end = start_pos + low_bytes;
-                        const cap_now: IDX = num_cast(self.list.get_cap(), IDX);
-                        if (low_end > cap_now) {
-                            const available: IDX = if (cap_now > start_pos) cap_now - start_pos else 0;
-                            return self.make_error(OP, Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, .out_of_space_to_write(self.write_out_of_space_info(start_pos, low_bytes, available)), .{}, RESULT);
+                        if (comptime HAS_UPPER_LIMIT) {
+                            if (low_end > self.upper_limit) {
+                                return self.make_error(OP, Error.BYTE_WRITER_WRITE_BEYOND_UPPER_LIMIT, .upper_limit_violation(self.limit_violation_info(true, @intCast(low_end), self.upper_limit)), .{}, RESULT);
+                            }
+                        }
+                        if (comptime !GROW_ALLOWED) {
+                            const cap_now: IDX = num_cast(self.list.get_cap(), IDX);
+                            if (low_end > cap_now) {
+                                const available: IDX = if (cap_now > start_pos) cap_now - start_pos else 0;
+                                return self.make_error(OP, Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, .out_of_space_to_write(self.write_out_of_space_info(start_pos, low_bytes, available)), .{}, RESULT);
+                            }
                         }
                     }
                     var cur_pos = start_pos;
@@ -3327,6 +3776,15 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         const next_end = cur_pos + span;
                         if (comptime has_byte_limit) {
                             if (next_end > limit_pos) {
+                                stop_reason = .AT_LIMIT;
+                                break;
+                            }
+                        }
+                        if (comptime HAS_UPPER_LIMIT) {
+                            if (next_end > self.upper_limit) {
+                                if (comptime QUANT == .EXACTLY) {
+                                    return self.make_error(OP, Error.BYTE_WRITER_WRITE_BEYOND_UPPER_LIMIT, .upper_limit_violation(self.limit_violation_info(true, @intCast(next_end), self.upper_limit)), written_counts_from(total_bytes, total_elems), RESULT);
+                                }
                                 stop_reason = .AT_LIMIT;
                                 break;
                             }
@@ -3356,12 +3814,13 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     }
                 } else {
                     const cap_now: IDX = num_cast(self.list.get_cap(), IDX);
-                    const scan_limit: IDX = if (comptime has_byte_limit)
+                    var scan_limit: IDX = if (comptime has_byte_limit)
                         limit_pos
                     else if (comptime GROW_ALLOWED)
                         math.maxInt(IDX)
                     else
                         cap_now;
+                    if (comptime HAS_UPPER_LIMIT) scan_limit = @min(scan_limit, self.upper_limit);
                     var cur_pos = start_pos;
                     while (true) {
                         if (comptime has_max_elems) {
@@ -3379,6 +3838,15 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                             break;
                         }
                         const next_end = cur_pos + scanned.span;
+                        if (comptime HAS_UPPER_LIMIT) {
+                            if (next_end > self.upper_limit) {
+                                if (comptime QUANT == .EXACTLY) {
+                                    return self.make_error(OP, Error.BYTE_WRITER_WRITE_BEYOND_UPPER_LIMIT, .upper_limit_violation(self.limit_violation_info(true, @intCast(next_end), self.upper_limit)), written_counts_from(total_bytes, total_elems), RESULT);
+                                }
+                                stop_reason = .AT_LIMIT;
+                                break;
+                            }
+                        }
                         if (comptime (!GROW_ALLOWED or QUANT == .UNTIL_END_OF_FREE_SPACE)) {
                             if (next_end > cap_now) {
                                 stop_reason = .OUT_OF_SPACE;
@@ -3391,6 +3859,11 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     }
                     if (comptime QUANT == .EXACTLY) {
                         if (total_elems < max_elems) {
+                            if (comptime HAS_UPPER_LIMIT) {
+                                if (stop_reason == .AT_LIMIT and cur_pos >= self.upper_limit) {
+                                    return self.make_error(OP, Error.BYTE_WRITER_WRITE_BEYOND_UPPER_LIMIT, .upper_limit_violation(self.limit_violation_info(true, @intCast(cur_pos), self.upper_limit)), written_counts_from(total_bytes, total_elems), RESULT);
+                                }
+                            }
                             const available: IDX = if (cap_now > start_pos) cap_now - start_pos else 0;
                             return self.make_error(OP, Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, .out_of_space_to_write(self.write_out_of_space_info(start_pos, total_bytes + 1, available)), written_counts_from(total_bytes, total_elems), RESULT);
                         }
@@ -3490,6 +3963,12 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     } else {
                         self.local_write_pos = 0;
                     }
+                }
+                if (comptime HAS_LOWER_LIMIT) {
+                    self.lower_limit = if (self.lower_limit > count) self.lower_limit - count else 0;
+                }
+                if (comptime HAS_UPPER_LIMIT) {
+                    self.upper_limit = if (self.upper_limit > count) self.upper_limit - count else 0;
                 }
                 self.local_read_pos = 0;
             } else {

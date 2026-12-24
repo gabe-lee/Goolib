@@ -2199,3 +2199,218 @@ test "ByteReaderWriter -> write helper aliases and symmetry" {
         try Test.expect_true_src(w.local_write_pos > 0, @src(), "view_advance_write aliases advance", .{});
     }
 }
+
+test "ByteReaderWriter -> FILL_NEWLY_ALLOCATED_BYTES fills growth and gaps" {
+    const LA = ListAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const WG = ByteReaderWriter(LA.LIST_DEF, .{
+        .MODE = .WRITER_WITH_GROW_ALLOCATOR,
+        .GROWTH_CHUNK_SIZE = 4,
+        .FILL_NEWLY_ALLOCATED_BYTES = 0xAA,
+    });
+    const alloc = std.testing.allocator;
+    var list = LA.allocate_new(0, alloc);
+    defer list.free(alloc);
+    var w = WG.init(&list, alloc, {}, .{});
+
+    const first = [_]u8{ 1, 2 };
+    try w.write_n(2, &first);
+    try Test.expect_equal_src(list.get_len(), 2, @src(), "fill write len", .{});
+    try Test.expect_slices_equal_t_src(u8, list.zig_slice(0, 2), &first, @src(), "fill written bytes", .{});
+    // Skip over new bytes; they should be filled rather than undefined.
+    try w.skip_write_n(3);
+    const got = list.zig_slice(0, 5);
+    try Test.expect_equal_src(got[2], 0xAA, @src(), "fill skipped byte 2", .{});
+    try Test.expect_equal_src(got[3], 0xAA, @src(), "fill skipped byte 3", .{});
+    try Test.expect_equal_src(got[4], 0xAA, @src(), "fill skipped byte 4", .{});
+
+    // Write past current length leaving a gap; the gap should be filled.
+    const tail = [_]u8{9};
+    _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_ABSOLUTE_INDEX, 8, .NO_ENCODING, .ADVANCE_WRITE_POS, .GROW_BUFFER_IF_NEEDED, .{ .src = &tail });
+    const all = list.zig_slice(0, 9);
+    try Test.expect_equal_src(all[5], 0xAA, @src(), "fill gap byte 5", .{});
+    try Test.expect_equal_src(all[6], 0xAA, @src(), "fill gap byte 6", .{});
+    try Test.expect_equal_src(all[7], 0xAA, @src(), "fill gap byte 7", .{});
+    try Test.expect_equal_src(all[8], 9, @src(), "fill tail byte 8", .{});
+}
+
+test "ByteReaderWriter -> lower and upper limits on reads" {
+    const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const RW = ByteReaderWriter(L.LIST_DEF, .{
+        .MODE = .READER_FIXED,
+        .HAS_LOWER_LIMIT = true,
+        .HAS_UPPER_LIMIT = true,
+    });
+    const data = [_]u8{ 10, 11, 12, 13, 14, 15, 16, 17 };
+    var buf: [8]u8 = undefined;
+    var list = L.from_slice_set_empty(buf[0..]);
+    for (data) |b| list.append_one_assume_cap(b);
+    var rw = RW.init(&list, {}, {}, .{ .lower_limit = 2, .upper_limit = 5 });
+
+    try Test.expect_specific_err_union_src(rw.read_n(1, buf[0..1]), Error.BYTE_READER_SEEK_READ_BEFORE_LOWER_LIMIT, @src(), "read start below lower", .{});
+    try Test.expect_specific_err_union_src(rw.seek_read_absolute(1, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS), Error.BYTE_READER_SEEK_READ_BEFORE_LOWER_LIMIT, @src(), "seek absolute below lower", .{});
+    try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "failed read preserves pos", .{});
+
+    _ = try rw.seek_read_absolute(1, .CLAMP_SEEK_WITHIN_LIMITS);
+    try Test.expect_equal_src(rw.local_read_pos, 2, @src(), "clamped seek uses lower limit", .{});
+
+    var out: [8]u8 = undefined;
+    try rw.read_n(3, &out);
+    try Test.expect_slices_equal_t_src(u8, out[0..3], data[2..5], @src(), "read within limits", .{});
+    try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "read advances to upper", .{});
+
+    try Test.expect_specific_err_union_src(rw.read_n(1, &out), Error.BYTE_READER_READ_BEYOND_UPPER_LIMIT, @src(), "read beyond upper", .{});
+    try Test.expect_specific_err_union_src(rw.seek_read_absolute(6, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS), Error.BYTE_READER_SEEK_READ_BEYOND_UPPER_LIMIT, @src(), "seek absolute beyond upper", .{});
+
+    _ = try rw.seek_read_absolute(7, .CLAMP_SEEK_WITHIN_LIMITS);
+    try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "clamped seek uses upper limit", .{});
+    _ = try rw.seek_read_backward(.FROM_READ_POS, 10, .CLAMP_SEEK_WITHIN_LIMITS);
+    try Test.expect_equal_src(rw.local_read_pos, 2, @src(), "clamped backward seek uses lower limit", .{});
+    const n = try rw.read_up_to_n(100, &out);
+    try Test.expect_equal_src(n, 3, @src(), "read up to stops at upper", .{});
+
+    rw.local_read_pos = 2;
+    const limited = try rw.read_op(.COPY, .bytes(), .UP_TO, 100, .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+    try Test.expect_equal_src(limited.bytes, 3, @src(), "read_op up to stops at upper", .{});
+}
+
+test "ByteReaderWriter -> lower and upper limits on writes" {
+    const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const RW = ByteReaderWriter(L.LIST_DEF, .{
+        .MODE = .WRITER_FIXED,
+        .HAS_LOWER_LIMIT = true,
+        .HAS_UPPER_LIMIT = true,
+    });
+    const RWRW = ByteReaderWriter(L.LIST_DEF, .{
+        .MODE = .READER_WRITER_FIXED,
+        .HAS_LOWER_LIMIT = true,
+        .HAS_UPPER_LIMIT = true,
+    });
+    var buf: [8]u8 = @splat(0);
+    var list = L.from_slice_set_empty(buf[0..]);
+    var w = RW.init(&list, {}, {}, .{ .lower_limit = 2, .upper_limit = 6 });
+
+    const src = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8 };
+    try Test.expect_specific_err_union_src(w.write_n(1, &src), Error.BYTE_WRITER_SEEK_WRITE_BEFORE_LOWER_LIMIT, @src(), "write start below lower", .{});
+    try Test.expect_specific_err_union_src(w.seek_write_absolute(1, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS), Error.BYTE_WRITER_SEEK_WRITE_BEFORE_LOWER_LIMIT, @src(), "write seek below lower", .{});
+
+    _ = try w.seek_write_absolute(1, .CLAMP_SEEK_WITHIN_LIMITS);
+    try Test.expect_equal_src(w.local_write_pos, 2, @src(), "clamped write seek uses lower", .{});
+
+    try w.write_n(4, &src);
+    try Test.expect_slices_equal_t_src(u8, list.zig_slice(2, 6), src[0..4], @src(), "write within limits", .{});
+    try Test.expect_specific_err_union_src(w.write_n(1, &src), Error.BYTE_WRITER_WRITE_BEYOND_UPPER_LIMIT, @src(), "write beyond upper", .{});
+    try Test.expect_specific_err_union_src(w.seek_write_absolute(7, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS), Error.BYTE_WRITER_SEEK_WRITE_BEYOND_UPPER_LIMIT, @src(), "write seek beyond upper", .{});
+    _ = try w.seek_write_absolute(7, .CLAMP_SEEK_WITHIN_LIMITS);
+    try Test.expect_equal_src(w.local_write_pos, 6, @src(), "clamped write seek uses upper", .{});
+
+    w.local_write_pos = 2;
+    const up = try w.write_up_to_n(100, &src);
+    try Test.expect_equal_src(up, 4, @src(), "write up to stops at upper", .{});
+    try Test.expect_equal_src(w.local_write_pos, 6, @src(), "write up to advances to upper", .{});
+
+    var rw = RWRW.init(&list, {}, {}, .{ .lower_limit = 2, .upper_limit = 6 });
+    rw.local_write_pos = 2;
+    try rw.write_n(4, &src);
+    var out: [8]u8 = undefined;
+    _ = try rw.seek_read_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+    try rw.read_n(4, &out);
+    try Test.expect_slices_equal_t_src(u8, out[0..4], src[0..4], @src(), "read_write limits roundtrip", .{});
+}
+
+test "ByteReaderWriter -> growable writer respects upper limit" {
+    const LA = ListAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const WG = ByteReaderWriter(LA.LIST_DEF, .{
+        .MODE = .WRITER_WITH_GROW_ALLOCATOR,
+        .GROWTH_CHUNK_SIZE = 16,
+        .FILL_NEWLY_ALLOCATED_BYTES = 0x55,
+        .HAS_UPPER_LIMIT = true,
+    });
+    const alloc = std.testing.allocator;
+    var list = LA.allocate_new(0, alloc);
+    defer list.free(alloc);
+    var w = WG.init(&list, alloc, {}, .{ .upper_limit = 8 });
+
+    const big = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+    try Test.expect_specific_err_union_src(w.write_n(9, &big), Error.BYTE_WRITER_WRITE_BEYOND_UPPER_LIMIT, @src(), "grow writer exact beyond upper", .{});
+    try Test.expect_equal_src(list.get_len(), 0, @src(), "grow writer error wrote nothing", .{});
+    try Test.expect_true_src(list.get_cap() <= 8, @src(), "grow writer cap bounded by upper", .{});
+
+    try w.write_n(6, &big);
+    try Test.expect_equal_src(list.get_len(), 6, @src(), "grow writer within upper len", .{});
+    try Test.expect_true_src(list.get_cap() <= 8, @src(), "grow writer cap still bounded", .{});
+    const up = try w.write_up_to_n(10, &big);
+    try Test.expect_equal_src(up, 2, @src(), "grow writer up_to stops at upper", .{});
+    try Test.expect_equal_src(list.get_len(), 8, @src(), "grow writer up_to len", .{});
+}
+
+test "ByteReaderWriter -> sub writer preserves grow mode and syncs with parent" {
+    const LA = ListAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const WG = ByteReaderWriter(LA.LIST_DEF, .{
+        .MODE = .WRITER_WITH_GROW_ALLOCATOR,
+        .GROWTH_CHUNK_SIZE = 4,
+        .FILL_NEWLY_ALLOCATED_BYTES = 0xAA,
+    });
+    const alloc = std.testing.allocator;
+    var list = LA.allocate_new(0, alloc);
+    defer list.free(alloc);
+    var w = WG.init(&list, alloc, {}, .{});
+
+    var sub = try w.sub_write_n(10);
+    const first = [_]u8{ 1, 2, 3, 4 };
+    try sub.write_n(4, &first);
+    try Test.expect_equal_src(sub.local_write_pos, 4, @src(), "sub grow writer local pos", .{});
+    try Test.expect_equal_src(w.local_write_pos, 10, @src(), "sub creation advances parent write pos", .{});
+    try Test.expect_slices_equal_t_src(u8, list.zig_slice(0, 4), &first, @src(), "sub writer wrote backing storage", .{});
+
+    // Grow the parent while the child exists; child operations must refresh their view.
+    var w2 = WG.init(&list, alloc, {}, .{ .absolute_base_position = 0 });
+    w2.local_write_pos = 10;
+    const more = [_]u8{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 };
+    try w2.write_n(10, &more);
+    const second = [_]u8{ 20, 21, 22, 23, 24, 25 };
+    try sub.write_n(6, &second);
+    try Test.expect_slices_equal_t_src(u8, list.zig_slice(4, 10), &second, @src(), "sub writer writes after parent growth", .{});
+    w.sync_from_sub_writer(sub);
+    try Test.expect_true_src(list.get_cap() >= 20, @src(), "sub writer synced parent backing", .{});
+
+    // If the child's allowed limit is widened, the child itself can grow the backing list
+    // through the parent hooks and propagate the new pointer/length back.
+    sub.upper_limit = 32;
+    const far = [_]u8{ 0x30, 0x31, 0x32, 0x33 };
+    _ = try sub.write_op(.COPY, .bytes(), .EXACTLY, 4, .AT_ABSOLUTE_INDEX, 25, .NO_ENCODING, .ADVANCE_WRITE_POS, .GROW_BUFFER_IF_NEEDED, .{ .src = &far });
+    try Test.expect_equal_src(list.get_len(), 29, @src(), "sub writer grew and synced parent len", .{});
+    try Test.expect_slices_equal_t_src(u8, list.zig_slice(25, 29), &far, @src(), "sub writer grew backing data", .{});
+}
+
+test "ByteReaderWriter -> sub reader preserves source stream mode" {
+    const LA = ListAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const RW = ByteReaderWriter(LA.LIST_DEF, .{
+        .MODE = .READER_WITH_SOURCE_STREAM,
+        .GROWTH_CHUNK_SIZE = 4,
+    });
+    const alloc = std.testing.allocator;
+    const source = [_]u8{ 1, 2, 3, 4, 5, 6 };
+    var source_reader = std.Io.Reader.fixed(&source);
+    var list = LA.allocate_new(1, alloc);
+    defer list.free(alloc);
+    var rw = RW.init(&list, alloc, &source_reader, .{});
+
+    var sub = try rw.sub_read_n(4);
+    try Test.expect_equal_src(rw.local_read_pos, 4, @src(), "sub creation advances parent read pos", .{});
+    var out: [4]u8 = undefined;
+    try sub.read_n(4, &out);
+    try Test.expect_slices_equal_t_src(u8, &out, source[0..4], @src(), "sub source reader reads streamed data", .{});
+    // Compile/type check that the sub reader still exposes the stream-in option.
+    const STREAM_ENUM = @TypeOf(sub).DefReadOpStreamIn;
+    _ = STREAM_ENUM.STREAM_IN_EXTRA_DATA_IF_NEEDED;
+
+    // If the sub-reader's upper limit is widened, reading can stream more data through
+    // the parent's source stream and extend the parent's backing list.
+    sub.upper_limit = 6;
+    var out2: [2]u8 = undefined;
+    const got = try sub.read_up_to_n(2, &out2);
+    try Test.expect_equal_src(got, 2, @src(), "sub reader streamed extra count", .{});
+    try Test.expect_slices_equal_t_src(u8, &out2, source[4..6], @src(), "sub reader streamed extra bytes", .{});
+    rw.sync_from_sub_reader(sub);
+    try Test.expect_equal_src(list.get_len(), 6, @src(), "parent synced streamed len", .{});
+}
