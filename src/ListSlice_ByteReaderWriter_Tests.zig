@@ -175,7 +175,7 @@ test "ByteReaderWriter -> typed reads and endianness across slices" {
     try Test.expect_equal_src(prw.local_read_pos, 2, @src(), "skip_read_type advances", .{});
 }
 
-test "ByteReaderWriter -> varints, overflow, skip, and sub readers" {
+test "ByteReaderWriter -> varints, overflow, and skip" {
     const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
     const RW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_FIXED });
 
@@ -219,14 +219,6 @@ test "ByteReaderWriter -> varints, overflow, skip, and sub readers" {
     try Test.expect_equal_src(skipped, 3, @src(), "skip_read_type_varint count", .{});
     try Test.expect_equal_src(rw.local_read_pos, 3, @src(), "skip_read_type_varint advances", .{});
 
-    const sub_result = try rw.sub_read_type_varint(u8);
-    try Test.expect_equal_src(sub_result[1], 2, @src(), "sub_read_type_varint count", .{});
-    try Test.expect_equal_src(sub_result[0].list.get_len(), 2, @src(), "sub_read_type_varint slice len", .{});
-    try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "sub_read_type_varint advances parent", .{});
-    var sub = sub_result[0];
-    var sv: u8 = 0;
-    _ = try sub.read_type_varint(u8, .VARINT, &sv);
-    try Test.expect_equal_src(sv, @as(u8, 255), @src(), "sub varint value", .{});
 
     {
         var abuf: [4]u8 = undefined;
@@ -328,72 +320,6 @@ test "ByteReaderWriter -> source stream fills reads, varints, and seeks" {
     }
 }
 
-test "ByteReaderWriter -> sub readers and sub reader-writers" {
-    const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
-    const RW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_FIXED });
-    const RWRW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_WRITER_FIXED });
-
-    const data = [_]u8{ 0x82, 0xB8, 0x40, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
-    var buf: [16]u8 = undefined;
-    var list = L.from_slice_set_empty(buf[0..]);
-    for (data) |b| list.append_one_assume_cap(b);
-
-    {
-        var rw = RW.init(&list, {}, {}, .{});
-        var sub_n = try rw.sub_read_n(4);
-        try Test.expect_equal_src(sub_n.list.get_len(), 4, @src(), "sub_read_n len", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 4, @src(), "sub_read_n parent advances", .{});
-        var out: [4]u8 = undefined;
-        try sub_n.read_n(4, &out);
-        try Test.expect_slices_equal_t_src(u8, &out, data[0..4], @src(), "sub_read_n bytes", .{});
-    }
-    {
-        var rw = RW.init(&list, {}, {}, .{});
-        var up_result = try rw.sub_read_up_to_n(20);
-        try Test.expect_equal_src(up_result[1], data.len, @src(), "sub_read_up_to_n count", .{});
-        try Test.expect_equal_src(up_result[0].list.get_len(), data.len, @src(), "sub_read_up_to_n len", .{});
-        try Test.expect_equal_src(rw.local_read_pos, data.len, @src(), "sub_read_up_to_n parent advances", .{});
-    }
-    {
-        var rw = RW.init(&list, {}, {}, .{});
-        var sub_t = try rw.sub_read_type(u16);
-        try Test.expect_equal_src(sub_t.list.get_len(), 2, @src(), "sub_read_type len", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 2, @src(), "sub_read_type parent advances", .{});
-    }
-    {
-        var rw = RW.init(&list, {}, {}, .{});
-        var var_result = try rw.sub_read_type_varint(u16);
-        try Test.expect_equal_src(var_result[1], 3, @src(), "sub_read_type_varint count", .{});
-        try Test.expect_equal_src(var_result[0].list.get_len(), 3, @src(), "sub_read_type_varint len", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 3, @src(), "sub_read_type_varint parent advances", .{});
-        var v: u16 = 0;
-        _ = try var_result[0].read_type_varint(u16, .VARINT, &v);
-        try Test.expect_equal_src(v, @as(u16, 40000), @src(), "sub_read_type_varint value", .{});
-    }
-    {
-        var rw = RWRW.init(&list, {}, {}, .{});
-        var sub_n = try rw.sub_read_write_n_from_read_pos(5);
-        try Test.expect_equal_src(sub_n.list.get_len(), 5, @src(), "sub_read_write_n len", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "sub_read_write_n parent advances", .{});
-        var out: [5]u8 = undefined;
-        try sub_n.read_n(5, &out);
-        try Test.expect_slices_equal_t_src(u8, &out, data[0..5], @src(), "sub_read_write_n bytes", .{});
-    }
-    {
-        var rw = RWRW.init(&list, {}, {}, .{});
-        var sub_t = try rw.sub_read_write_type(u16);
-        try Test.expect_equal_src(sub_t.list.get_len(), 2, @src(), "sub_read_write_type len", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 2, @src(), "sub_read_write_type parent advances", .{});
-    }
-    {
-        var rw = RWRW.init(&list, {}, {}, .{});
-        var var_result = try rw.sub_read_write_type_varint(u16);
-        try Test.expect_equal_src(var_result[1], 3, @src(), "sub_read_write_type_varint count", .{});
-        try Test.expect_equal_src(var_result[0].list.get_len(), 3, @src(), "sub_read_write_type_varint len", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 3, @src(), "sub_read_write_type_varint parent advances", .{});
-    }
-}
-
 test "ByteReaderWriter -> seek operations, clamping, and errors" {
     const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
     const RW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_FIXED });
@@ -460,7 +386,6 @@ test "ByteReaderWriter -> seek operations, clamping, and errors" {
 test "ByteReaderWriter -> typed up-to-n operations, views, and partial results" {
     const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
     const RW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_FIXED });
-    const RWRW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_WRITER_FIXED });
 
     const fixed_data = [_]u8{ 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0xAA };
     var fixed_buf: [16]u8 = undefined;
@@ -490,20 +415,6 @@ test "ByteReaderWriter -> typed up-to-n operations, views, and partial results" 
         const n = try rw.skip_read_up_to_n_types(u16, 5);
         try Test.expect_equal_src(n, 3, @src(), "skip_read_up_to_n_types partial count", .{});
         try Test.expect_equal_src(rw.local_read_pos, 6, @src(), "skip_read_up_to_n_types advances", .{});
-    }
-    {
-        var rw = RW.init(&fixed_list, {}, {}, .{});
-        const res = try rw.sub_read_up_to_n_types(u16, 5);
-        try Test.expect_equal_src(res[1], 3, @src(), "sub_read_up_to_n_types count", .{});
-        try Test.expect_equal_src(res[0].list.get_len(), 6, @src(), "sub_read_up_to_n_types len", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 6, @src(), "sub_read_up_to_n_types advances", .{});
-    }
-    {
-        var rw = RWRW.init(&fixed_list, {}, {}, .{});
-        const res = try rw.sub_read_write_up_to_n_types_from_read_pos(u16, 5);
-        try Test.expect_equal_src(res[1], 3, @src(), "sub_read_write_up_to_n_types count", .{});
-        try Test.expect_equal_src(res[0].list.get_len(), 6, @src(), "sub_read_write_up_to_n_types len", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 6, @src(), "sub_read_write_up_to_n_types advances", .{});
     }
     {
         var rw = RW.init(&fixed_list, {}, {}, .{});
@@ -565,21 +476,6 @@ test "ByteReaderWriter -> typed up-to-n operations, views, and partial results" 
     }
     {
         var rw = RW.init(&varint_list, {}, {}, .{});
-        const res = try rw.sub_read_up_to_n_types_varint(u16, 5);
-        try Test.expect_equal_src(res[1].elems, 2, @src(), "sub_read_up_to_n_types_varint elems", .{});
-        try Test.expect_equal_src(res[1].bytes, 5, @src(), "sub_read_up_to_n_types_varint bytes", .{});
-        try Test.expect_equal_src(res[0].list.get_len(), 5, @src(), "sub_read_up_to_n_types_varint len", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "sub_read_up_to_n_types_varint advances", .{});
-    }
-    {
-        var rw = RWRW.init(&varint_list, {}, {}, .{});
-        const res = try rw.sub_read_write_up_to_n_types_varint_from_read_pos(u16, 5);
-        try Test.expect_equal_src(res[1].elems, 2, @src(), "sub_read_write_up_to_n_types_varint elems", .{});
-        try Test.expect_equal_src(res[0].list.get_len(), 5, @src(), "sub_read_write_up_to_n_types_varint len", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "sub_read_write_up_to_n_types_varint advances", .{});
-    }
-    {
-        var rw = RW.init(&varint_list, {}, {}, .{});
         const view = try rw.view_read_up_to_n_types_varint(u16, 5);
         try Test.expect_slices_equal_t_src(u8, view, varint_data[0..5], @src(), "view_read_up_to_n_types_varint bytes", .{});
         try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "view_read_up_to_n_types_varint preserves pos", .{});
@@ -606,7 +502,6 @@ test "ByteReaderWriter -> typed up-to-n operations, views, and partial results" 
 test "ByteReaderWriter -> exact n types operations and error position preservation" {
     const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
     const RW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_FIXED });
-    const RWRW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_WRITER_FIXED });
 
     const fixed_data = [_]u8{ 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0xAA };
     var fixed_buf: [16]u8 = undefined;
@@ -631,20 +526,6 @@ test "ByteReaderWriter -> exact n types operations and error position preservati
         var rw = RW.init(&fixed_list, {}, {}, .{});
         try Test.expect_equal_src(try rw.skip_read_n_types(u16, 2), 2, @src(), "skip_read_n_types count", .{});
         try Test.expect_equal_src(rw.local_read_pos, 4, @src(), "skip_read_n_types advances", .{});
-    }
-    {
-        var rw = RW.init(&fixed_list, {}, {}, .{});
-        const res = try rw.sub_read_n_types(u16, 2);
-        try Test.expect_equal_src(res[1], 2, @src(), "sub_read_n_types count", .{});
-        try Test.expect_equal_src(res[0].list.get_len(), 4, @src(), "sub_read_n_types len", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 4, @src(), "sub_read_n_types advances", .{});
-    }
-    {
-        var rw = RWRW.init(&fixed_list, {}, {}, .{});
-        const res = try rw.sub_read_write_n_types_from_read_pos(u16, 2);
-        try Test.expect_equal_src(res[1], 2, @src(), "sub_read_write_n_types count", .{});
-        try Test.expect_equal_src(res[0].list.get_len(), 4, @src(), "sub_read_write_n_types len", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 4, @src(), "sub_read_write_n_types advances", .{});
     }
     {
         var rw = RW.init(&fixed_list, {}, {}, .{});
@@ -674,16 +555,6 @@ test "ByteReaderWriter -> exact n types operations and error position preservati
         var rw = RW.init(&fixed_list, {}, {}, .{});
         try Test.expect_specific_err_union_src(rw.skip_read_n_types(u16, 4), Error.BYTE_READER_OUT_OF_DATA, @src(), "skip_read_n_types partial error", .{});
         try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "skip_read_n_types error preserves pos", .{});
-    }
-    {
-        var rw = RW.init(&fixed_list, {}, {}, .{});
-        try Test.expect_specific_err_union_src(rw.sub_read_n_types(u16, 4), Error.BYTE_READER_OUT_OF_DATA, @src(), "sub_read_n_types partial error", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "sub_read_n_types error preserves pos", .{});
-    }
-    {
-        var rw = RWRW.init(&fixed_list, {}, {}, .{});
-        try Test.expect_specific_err_union_src(rw.sub_read_write_n_types_from_read_pos(u16, 4), Error.BYTE_READER_OUT_OF_DATA, @src(), "sub_read_write_n_types partial error", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "sub_read_write_n_types error preserves pos", .{});
     }
     {
         var rw = RW.init(&fixed_list, {}, {}, .{});
@@ -722,19 +593,6 @@ test "ByteReaderWriter -> exact n types operations and error position preservati
     }
     {
         var rw = RW.init(&varint_list, {}, {}, .{});
-        const res = try rw.sub_read_n_types_varint(u16, 2);
-        try Test.expect_equal_src(res[1].elems, 2, @src(), "sub_read_n_types_varint elems", .{});
-        try Test.expect_equal_src(res[0].list.get_len(), 5, @src(), "sub_read_n_types_varint len", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "sub_read_n_types_varint advances", .{});
-    }
-    {
-        var rw = RWRW.init(&varint_list, {}, {}, .{});
-        const res = try rw.sub_read_write_n_types_varint_from_read_pos(u16, 2);
-        try Test.expect_equal_src(res[1].bytes, 5, @src(), "sub_read_write_n_types_varint bytes", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "sub_read_write_n_types_varint advances", .{});
-    }
-    {
-        var rw = RW.init(&varint_list, {}, {}, .{});
         const view = try rw.view_read_n_types_varint(u16, 2);
         try Test.expect_slices_equal_t_src(u8, view, varint_data[0..5], @src(), "view_read_n_types_varint bytes", .{});
         try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "view_read_n_types_varint preserves pos", .{});
@@ -751,17 +609,10 @@ test "ByteReaderWriter -> exact n types operations and error position preservati
         try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "peek_n_types_varint error preserves pos", .{});
         try Test.expect_specific_err_union_src(rw.skip_read_n_types_varint(u16, 3), Error.BYTE_READER_OUT_OF_DATA, @src(), "skip_read_n_types_varint partial error", .{});
         try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "skip_read_n_types_varint error preserves pos", .{});
-        try Test.expect_specific_err_union_src(rw.sub_read_n_types_varint(u16, 3), Error.BYTE_READER_OUT_OF_DATA, @src(), "sub_read_n_types_varint partial error", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "sub_read_n_types_varint error preserves pos", .{});
         try Test.expect_specific_err_union_src(rw.view_read_n_types_varint(u16, 3), Error.BYTE_READER_OUT_OF_DATA, @src(), "view_read_n_types_varint partial error", .{});
         try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "view_read_n_types_varint error preserves pos", .{});
         try Test.expect_specific_err_union_src(rw.view_advance_read_n_types_varint(u16, 3), Error.BYTE_READER_OUT_OF_DATA, @src(), "view_advance_read_n_types_varint partial error", .{});
         try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "view_advance_read_n_types_varint error preserves pos", .{});
-    }
-    {
-        var rw = RWRW.init(&varint_list, {}, {}, .{});
-        try Test.expect_specific_err_union_src(rw.sub_read_write_n_types_varint_from_read_pos(u16, 3), Error.BYTE_READER_OUT_OF_DATA, @src(), "sub_read_write_n_types_varint partial error", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "sub_read_write_n_types_varint error preserves pos", .{});
     }
 }
 
@@ -1241,10 +1092,9 @@ test "ByteReaderWriter -> generic read_op delimiters and delimiter patterns" {
     }
 }
 
-test "ByteReaderWriter -> generic read_op usages, encodings, and sub readers" {
+test "ByteReaderWriter -> generic read_op usages and encodings" {
     const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
     const RW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_FIXED });
-    const RWRW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_WRITER_FIXED });
 
     const data = [_]u8{ 10, 20, 30, 40, 50, 60, 70, 80 };
     var buf: [16]u8 = undefined;
@@ -1283,29 +1133,6 @@ test "ByteReaderWriter -> generic read_op usages, encodings, and sub readers" {
         const vtype_bytes: [*]const u8 = @ptrCast(vtype.view.ptr);
         try Test.expect_slices_equal_t_src(u8, vtype_bytes[0..4], data[3..7], @src(), "read_op view u16 raw bytes", .{});
         try Test.expect_equal_src(rw.local_read_pos, 7, @src(), "read_op view u16 until end advances", .{});
-    }
-
-    {
-        var rw = RW.init(&list, {}, {}, .{});
-        var out: [8]u8 = @splat(0);
-
-        const sub = try rw.read_op(.MAKE_SUB_READER_FOR, .bytes(), .UNTIL_DELIMITER_EXCLUDED, 40, .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, {}, {});
-        try Test.expect_equal_src(sub.bytes, 3, @src(), "read_op sub reader bytes", .{});
-        try Test.expect_equal_src(sub.elems, 3, @src(), "read_op sub reader elems", .{});
-        try Test.expect_equal_src(sub.sub_reader.list.get_len(), 3, @src(), "read_op sub reader list len", .{});
-        try Test.expect_equal_src(rw.local_read_pos, 3, @src(), "read_op sub reader parent advances", .{});
-        var sub_rw = sub.sub_reader;
-        try sub_rw.read_n(3, &out);
-        try Test.expect_slices_equal_t_src(u8, out[0..3], data[0..3], @src(), "read_op sub reader data", .{});
-
-        var rwrw = RWRW.init(&list, {}, {}, .{});
-        var sub_res = try rwrw.read_op(.MAKE_SUB_READER_WRITER_FOR, .bytes(), .EXACTLY, 3, .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, {}, {});
-        try Test.expect_equal_src(sub_res.bytes, 3, @src(), "read_op sub reader-writer bytes", .{});
-        try Test.expect_equal_src(sub_res.elems, 3, @src(), "read_op sub reader-writer elems", .{});
-        try Test.expect_equal_src(sub_res.sub_reader_writer.list.get_len(), 3, @src(), "read_op sub reader-writer len", .{});
-        try Test.expect_equal_src(rwrw.local_read_pos, 3, @src(), "read_op sub reader-writer advances", .{});
-        try sub_res.sub_reader_writer.read_n(3, &out);
-        try Test.expect_slices_equal_t_src(u8, out[0..3], data[0..3], @src(), "read_op sub reader-writer data", .{});
     }
 
     {
@@ -1945,11 +1772,10 @@ test "ByteReaderWriter -> write_op and read_op round trips" {
     }
 }
 
-test "ByteReaderWriter -> write_op growth, partial varints, errors, and sub writers" {
+test "ByteReaderWriter -> write_op growth, partial varints, and errors" {
     const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
     const RW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .WRITER_FIXED });
     const RR = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_FIXED });
-    const RRW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_WRITER_FIXED });
 
     {
         var buf: [7]u8 = undefined;
@@ -1981,38 +1807,6 @@ test "ByteReaderWriter -> write_op growth, partial varints, errors, and sub writ
         try Test.expect_equal_src(w.err_info.?.count.elements_written, 1, @src(), "write_op exact varint error elems written", .{});
         try Test.expect_equal_src(list.get_len(), 1, @src(), "write_op exact varint partial len", .{});
         try Test.expect_equal_src(list.get(0), 1, @src(), "write_op exact varint partial data", .{});
-    }
-
-    {
-        var buf: [16]u8 = undefined;
-        var list = L.from_slice_set_empty(buf[0..]);
-        var w = RRW.init(&list, {}, {}, .{});
-        var sub = try w.write_op(.MAKE_SUB_WRITER_FOR, .bytes(), .EXACTLY, 4, .AT_DATA_START, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, {}, {});
-        try Test.expect_equal_src(sub.bytes, 4, @src(), "write_op sub writer bytes", .{});
-        try Test.expect_equal_src(sub.elems, 4, @src(), "write_op sub writer elems", .{});
-        try Test.expect_equal_src(sub.sub_reader.list.get_len(), 4, @src(), "write_op sub writer slice len", .{});
-        try Test.expect_equal_src(w.local_write_pos, 4, @src(), "write_op sub writer parent advances", .{});
-
-        const sub_bytes = [_]u8{ 9, 8, 7, 6 };
-        _ = try sub.sub_reader.write_op(.COPY, .bytes(), .EXACTLY, 4, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, {}, .{ .src = &sub_bytes });
-        try Test.expect_slices_equal_t_src(u8, list.zig_slice(0, 4), &sub_bytes, @src(), "write_op sub writer mutates parent backing", .{});
-    }
-
-    {
-        var buf: [16]u8 = undefined;
-        var list = L.from_slice_set_empty(buf[0..]);
-        var w = RRW.init(&list, {}, {}, .{});
-        var sub = try w.write_op(.MAKE_SUB_READER_WRITER_FOR, .types(u16), .EXACTLY, 2, .AT_DATA_START, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, {}, {});
-        try Test.expect_equal_src(sub.bytes, 4, @src(), "write_op sub rw bytes", .{});
-        try Test.expect_equal_src(sub.elems, 2, @src(), "write_op sub rw elems", .{});
-        try Test.expect_equal_src(sub.sub_reader_writer.list.get_len(), 4, @src(), "write_op sub rw slice len", .{});
-        try Test.expect_equal_src(w.local_write_pos, 4, @src(), "write_op sub rw parent advances", .{});
-
-        const vals = [_]u16{ 0x1234, 0xABCD };
-        _ = try sub.sub_reader_writer.write_op(.COPY, .types(u16), .EXACTLY, 2, .AT_WRITE_POS, {}, .BIG_ENDIAN_BYTE_ORDER, .ADVANCE_WRITE_POS, {}, .{ .src = &vals });
-        var got: [2]u16 = @splat(0);
-        _ = try sub.sub_reader_writer.read_n_types(u16, .BIG_ENDIAN, 2, &got);
-        try Test.expect_slices_equal_t_src(u16, &got, &vals, @src(), "write_op sub rw roundtrip", .{});
     }
 
     {
@@ -2154,33 +1948,6 @@ test "ByteReaderWriter -> write helper aliases and symmetry" {
         var buf: [64]u8 = undefined;
         @memset(&buf, 0);
         var list = L.from_slice_set_empty(buf[0..]);
-        var w = RRW.init(&list, {}, {}, .{});
-        _ = try w.sub_write_n(4);
-        _ = try w.sub_write_up_to_n(4);
-        _ = try w.sub_write_type(u16);
-        _ = try w.sub_write_type_varint(u16);
-        _ = try w.sub_write_up_to_n_types(u16, 1);
-        _ = try w.sub_write_up_to_n_types_varint(u16, 1);
-        _ = try w.sub_write_n_types(u16, 1);
-        _ = try w.sub_write_n_types_varint(u16, 1);
-        try Test.expect_true_src(w.local_write_pos > 0, @src(), "sub_write aliases advance", .{});
-
-        var w2 = RRW.init(&list, {}, {}, .{});
-        _ = try w2.sub_read_write_n_from_write_pos(4);
-        _ = try w2.sub_read_write_up_to_n_from_write_pos(4);
-        _ = try w2.sub_read_write_up_to_n_types_from_write_pos(u16, 1);
-        _ = try w2.sub_read_write_up_to_n_types_varint_from_write_pos(u16, 1);
-        _ = try w2.sub_read_write_n_types_from_write_pos(u16, 1);
-        _ = try w2.sub_read_write_n_types_varint_from_write_pos(u16, 1);
-        _ = try w2.sub_read_write_type_from_write_pos(u16);
-        _ = try w2.sub_read_write_type_varint_from_write_pos(u16);
-        try Test.expect_true_src(w2.local_write_pos > 0, @src(), "sub_read_write from write pos aliases advance", .{});
-    }
-
-    {
-        var buf: [64]u8 = undefined;
-        @memset(&buf, 0);
-        var list = L.from_slice_set_empty(buf[0..]);
         var w = RW.init(&list, {}, {}, .{});
         _ = try w.view_write_n(2);
         _ = try w.view_write_up_to_n(2);
@@ -2237,8 +2004,8 @@ test "ByteReaderWriter -> lower and upper limits on reads" {
     const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
     const RW = ByteReaderWriter(L.LIST_DEF, .{
         .MODE = .READER_FIXED,
-        .HAS_LOWER_LIMIT = true,
-        .HAS_UPPER_LIMIT = true,
+        .INCLUDE_LOWER_LIMIT = true,
+        .INCLUDE_UPPER_LIMIT = true,
     });
     const data = [_]u8{ 10, 11, 12, 13, 14, 15, 16, 17 };
     var buf: [8]u8 = undefined;
@@ -2277,13 +2044,13 @@ test "ByteReaderWriter -> lower and upper limits on writes" {
     const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
     const RW = ByteReaderWriter(L.LIST_DEF, .{
         .MODE = .WRITER_FIXED,
-        .HAS_LOWER_LIMIT = true,
-        .HAS_UPPER_LIMIT = true,
+        .INCLUDE_LOWER_LIMIT = true,
+        .INCLUDE_UPPER_LIMIT = true,
     });
     const RWRW = ByteReaderWriter(L.LIST_DEF, .{
         .MODE = .READER_WRITER_FIXED,
-        .HAS_LOWER_LIMIT = true,
-        .HAS_UPPER_LIMIT = true,
+        .INCLUDE_LOWER_LIMIT = true,
+        .INCLUDE_UPPER_LIMIT = true,
     });
     var buf: [8]u8 = @splat(0);
     var list = L.from_slice_set_empty(buf[0..]);
@@ -2323,7 +2090,7 @@ test "ByteReaderWriter -> growable writer respects upper limit" {
         .MODE = .WRITER_WITH_GROW_ALLOCATOR,
         .GROWTH_CHUNK_SIZE = 16,
         .FILL_NEWLY_ALLOCATED_BYTES = 0x55,
-        .HAS_UPPER_LIMIT = true,
+        .INCLUDE_UPPER_LIMIT = true,
     });
     const alloc = std.testing.allocator;
     var list = LA.allocate_new(0, alloc);
@@ -2343,74 +2110,38 @@ test "ByteReaderWriter -> growable writer respects upper limit" {
     try Test.expect_equal_src(list.get_len(), 8, @src(), "grow writer up_to len", .{});
 }
 
-test "ByteReaderWriter -> sub writer preserves grow mode and syncs with parent" {
-    const LA = ListAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
-    const WG = ByteReaderWriter(LA.LIST_DEF, .{
-        .MODE = .WRITER_WITH_GROW_ALLOCATOR,
-        .GROWTH_CHUNK_SIZE = 4,
-        .FILL_NEWLY_ALLOCATED_BYTES = 0xAA,
+test "ByteReaderWriter -> write extent tracker" {
+    const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const RW_WRITTEN = ByteReaderWriter(L.LIST_DEF, .{
+        .MODE = .WRITER_FIXED,
+        .INCLUDE_WRITE_EXTENT_TRACKER = .TRACK_HIGHEST_WRITTEN,
     });
-    const alloc = std.testing.allocator;
-    var list = LA.allocate_new(0, alloc);
-    defer list.free(alloc);
-    var w = WG.init(&list, alloc, {}, .{});
-
-    var sub = try w.sub_write_n(10);
-    const first = [_]u8{ 1, 2, 3, 4 };
-    try sub.write_n(4, &first);
-    try Test.expect_equal_src(sub.local_write_pos, 4, @src(), "sub grow writer local pos", .{});
-    try Test.expect_equal_src(w.local_write_pos, 10, @src(), "sub creation advances parent write pos", .{});
-    try Test.expect_slices_equal_t_src(u8, list.zig_slice(0, 4), &first, @src(), "sub writer wrote backing storage", .{});
-
-    // Grow the parent while the child exists; child operations must refresh their view.
-    var w2 = WG.init(&list, alloc, {}, .{ .absolute_base_position = 0 });
-    w2.local_write_pos = 10;
-    const more = [_]u8{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 };
-    try w2.write_n(10, &more);
-    const second = [_]u8{ 20, 21, 22, 23, 24, 25 };
-    try sub.write_n(6, &second);
-    try Test.expect_slices_equal_t_src(u8, list.zig_slice(4, 10), &second, @src(), "sub writer writes after parent growth", .{});
-    w.sync_from_sub_writer(sub);
-    try Test.expect_true_src(list.get_cap() >= 20, @src(), "sub writer synced parent backing", .{});
-
-    // If the child's allowed limit is widened, the child itself can grow the backing list
-    // through the parent hooks and propagate the new pointer/length back.
-    sub.upper_limit = 32;
-    const far = [_]u8{ 0x30, 0x31, 0x32, 0x33 };
-    _ = try sub.write_op(.COPY, .bytes(), .EXACTLY, 4, .AT_ABSOLUTE_INDEX, 25, .NO_ENCODING, .ADVANCE_WRITE_POS, .GROW_BUFFER_IF_NEEDED, .{ .src = &far });
-    try Test.expect_equal_src(list.get_len(), 29, @src(), "sub writer grew and synced parent len", .{});
-    try Test.expect_slices_equal_t_src(u8, list.zig_slice(25, 29), &far, @src(), "sub writer grew backing data", .{});
-}
-
-test "ByteReaderWriter -> sub reader preserves source stream mode" {
-    const LA = ListAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
-    const RW = ByteReaderWriter(LA.LIST_DEF, .{
-        .MODE = .READER_WITH_SOURCE_STREAM,
-        .GROWTH_CHUNK_SIZE = 4,
+    const RW_SEEKED_OR_WRITTEN = ByteReaderWriter(L.LIST_DEF, .{
+        .MODE = .WRITER_FIXED,
+        .INCLUDE_WRITE_EXTENT_TRACKER = .TRACK_HIGHEST_SEEKED_OR_WRITTEN,
     });
-    const alloc = std.testing.allocator;
-    const source = [_]u8{ 1, 2, 3, 4, 5, 6 };
-    var source_reader = std.Io.Reader.fixed(&source);
-    var list = LA.allocate_new(1, alloc);
-    defer list.free(alloc);
-    var rw = RW.init(&list, alloc, &source_reader, .{});
+    var buf: [32]u8 = @splat(0);
+    var list = L.from_slice_set_empty(buf[0..]);
+    const data = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8 };
 
-    var sub = try rw.sub_read_n(4);
-    try Test.expect_equal_src(rw.local_read_pos, 4, @src(), "sub creation advances parent read pos", .{});
-    var out: [4]u8 = undefined;
-    try sub.read_n(4, &out);
-    try Test.expect_slices_equal_t_src(u8, &out, source[0..4], @src(), "sub source reader reads streamed data", .{});
-    // Compile/type check that the sub reader still exposes the stream-in option.
-    const STREAM_ENUM = @TypeOf(sub).DefReadOpStreamIn;
-    _ = STREAM_ENUM.STREAM_IN_EXTRA_DATA_IF_NEEDED;
+    var w = RW_WRITTEN.init(&list, {}, {}, .{});
+    try w.write_n(4, &data);
+    try Test.expect_equal_src(w.write_extent, 4, @src(), "written extent tracks write", .{});
+    _ = try w.seek_write_absolute(10, .CLAMP_SEEK_WITHIN_LIMITS);
+    try Test.expect_equal_src(w.write_extent, 4, @src(), "written extent ignores seek", .{});
+    try w.write_n(2, &data);
+    try Test.expect_equal_src(w.write_extent, 12, @src(), "written extent tracks later write", .{});
+    _ = try w.seek_write_absolute(1, .CLAMP_SEEK_WITHIN_LIMITS);
+    try w.set_n(1, &data);
+    try Test.expect_equal_src(w.write_extent, 12, @src(), "written extent never decreases", .{});
 
-    // If the sub-reader's upper limit is widened, reading can stream more data through
-    // the parent's source stream and extend the parent's backing list.
-    sub.upper_limit = 6;
-    var out2: [2]u8 = undefined;
-    const got = try sub.read_up_to_n(2, &out2);
-    try Test.expect_equal_src(got, 2, @src(), "sub reader streamed extra count", .{});
-    try Test.expect_slices_equal_t_src(u8, &out2, source[4..6], @src(), "sub reader streamed extra bytes", .{});
-    rw.sync_from_sub_reader(sub);
-    try Test.expect_equal_src(list.get_len(), 6, @src(), "parent synced streamed len", .{});
+    var sw = RW_SEEKED_OR_WRITTEN.init(&list, {}, {}, .{});
+    try sw.write_n(2, &data);
+    try Test.expect_equal_src(sw.write_extent, 2, @src(), "seeked_or_written extent tracks write", .{});
+    _ = try sw.seek_write_absolute(10, .CLAMP_SEEK_WITHIN_LIMITS);
+    try Test.expect_equal_src(sw.write_extent, 10, @src(), "seeked_or_written extent tracks seek", .{});
+    _ = try sw.seek_write_backward(.FROM_WRITE_POS, 3, .CLAMP_SEEK_WITHIN_LIMITS);
+    try Test.expect_equal_src(sw.write_extent, 10, @src(), "seeked_or_written extent ignores backward seek", .{});
+    try sw.write_n(5, &data);
+    try Test.expect_equal_src(sw.write_extent, 12, @src(), "seeked_or_written extent tracks write after backward seek", .{});
 }

@@ -800,15 +800,6 @@ pub fn serializer_for(comptime DEF: anytype) type {
         pub fn skip_write_type_varint(self: Self, comptime T: type) @TypeOf(self.rw().skip_write_type_varint(T)) {
             return self.rw().skip_write_type_varint(T);
         }
-        pub fn sub_write_n(self: Self, count: anytype) @TypeOf(self.rw().sub_write_n(count)) {
-            return self.rw().sub_write_n(count);
-        }
-        pub fn sub_write_up_to_n(self: Self, count: anytype) @TypeOf(self.rw().sub_write_up_to_n(count)) {
-            return self.rw().sub_write_up_to_n(count);
-        }
-        pub fn sub_write_type(self: Self, comptime T: type) @TypeOf(self.rw().sub_write_type(T)) {
-            return self.rw().sub_write_type(T);
-        }
         pub fn view_write_n(self: Self, count: anytype) @TypeOf(self.rw().view_write_n(count)) {
             return self.rw().view_write_n(count);
         }
@@ -1399,15 +1390,6 @@ pub fn deserializer_for(comptime DDEF: anytype) type {
         }
         pub fn skip_read_type_varint(self: Self, comptime T: type) @TypeOf(self.rw().skip_read_type_varint(T)) {
             return self.rw().skip_read_type_varint(T);
-        }
-        pub fn sub_read_n(self: Self, count: anytype) @TypeOf(self.rw().sub_read_n(count)) {
-            return self.rw().sub_read_n(count);
-        }
-        pub fn sub_read_up_to_n(self: Self, count: anytype) @TypeOf(self.rw().sub_read_up_to_n(count)) {
-            return self.rw().sub_read_up_to_n(count);
-        }
-        pub fn sub_read_type(self: Self, comptime T: type) @TypeOf(self.rw().sub_read_type(T)) {
-            return self.rw().sub_read_type(T);
         }
         pub fn view_read_n(self: Self, count: anytype) @TypeOf(self.rw().view_read_n(count)) {
             return self.rw().view_read_n(count);

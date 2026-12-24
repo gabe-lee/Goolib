@@ -157,22 +157,6 @@ pub const Op = enum(u8) {
     SKIP_READ_TO_ALIGN,
     SKIP_READ_TYPE,
     SKIP_READ_TYPE_VARINT,
-    SUB_READ_N,
-    SUB_READ_N_TYPES,
-    SUB_READ_UP_TO_N,
-    SUB_READ_N_TYPES_VARINT,
-    SUB_READ_UP_TO_N_TYPES,
-    SUB_READ_UP_TO_N_TYPES_VARINT,
-    SUB_READ_TYPE,
-    SUB_READ_TYPE_VARINT,
-    SUB_READ_WRITE_N_FROM_READ_POS,
-    SUB_READ_WRITE_N_TYPES_FROM_READ_POS,
-    SUB_READ_WRITE_UP_TO_N_FROM_READ_POS,
-    SUB_READ_WRITE_N_TYPES_VARINT_FROM_READ_POS,
-    SUB_READ_WRITE_UP_TO_N_TYPES_FROM_READ_POS,
-    SUB_READ_WRITE_UP_TO_N_TYPES_VARINT_FROM_READ_POS,
-    SUB_READ_WRITE_TYPE,
-    SUB_READ_WRITE_TYPE_VARINT,
     VIEW_READ_N,
     VIEW_READ_N_TYPES,
     VIEW_READ_N_TYPES_VARINT,
@@ -214,22 +198,6 @@ pub const Op = enum(u8) {
     SKIP_WRITE_UP_TO_N_TYPES_VARINT,
     SKIP_WRITE_TYPE,
     SKIP_WRITE_TYPE_VARINT,
-    SUB_WRITE_N,
-    SUB_WRITE_N_TYPES,
-    SUB_WRITE_UP_TO_N,
-    SUB_WRITE_N_TYPES_VARINT,
-    SUB_WRITE_UP_TO_N_TYPES,
-    SUB_WRITE_UP_TO_N_TYPES_VARINT,
-    SUB_WRITE_TYPE,
-    SUB_WRITE_TYPE_VARINT,
-    SUB_READ_WRITE_N_FROM_WRITE_POS,
-    SUB_READ_WRITE_N_TYPES_FROM_WRITE_POS,
-    SUB_READ_WRITE_UP_TO_N_FROM_WRITE_POS,
-    SUB_READ_WRITE_N_TYPES_VARINT_FROM_WRITE_POS,
-    SUB_READ_WRITE_UP_TO_N_TYPES_FROM_WRITE_POS,
-    SUB_READ_WRITE_UP_TO_N_TYPES_VARINT_FROM_WRITE_POS,
-    SUB_READ_WRITE_TYPE_FROM_WRITE_POS,
-    SUB_READ_WRITE_TYPE_VARINT_FROM_WRITE_POS,
     VIEW_WRITE_N,
     VIEW_WRITE_N_TYPES,
     VIEW_WRITE_N_TYPES_VARINT,
@@ -286,21 +254,10 @@ const Exact = enum {
     UP_TO_N_BYTES,
 };
 
-const LowerLimit = enum {
-    WITH_LOWER_LIMIT,
-    INHERIT_LOWER_LIMIT,
-};
-const UpperLimit = enum {
-    WITH_UPPER_LIMIT,
-    INHERIT_UPPER_LIMIT,
-};
-
 const ReadUsage = enum {
     CHECK_BYTES,
     COPY_BYTES,
     SKIP_BYTES,
-    SUB_READ_BYTES,
-    SUB_READ_WRITE_BYTES,
 };
 
 pub const SeekOrigin = enum {
@@ -445,28 +402,20 @@ pub const ReadOpUsage = enum {
     COPY,
     IGNORE,
     VIEW,
-    MAKE_SUB_READER_FOR,
-    MAKE_SUB_READER_WRITER_FOR,
 
     pub const copy = ReadOpUsage.COPY;
     pub const ignore = ReadOpUsage.IGNORE;
     pub const view = ReadOpUsage.VIEW;
-    pub const make_sub_reader_for = ReadOpUsage.MAKE_SUB_READER_FOR;
-    pub const make_sub_reader_writer_for = ReadOpUsage.MAKE_SUB_READER_WRITER_FOR;
 };
 
 pub const WriteOpUsage = enum {
     COPY,
     IGNORE,
     VIEW,
-    MAKE_SUB_WRITER_FOR,
-    MAKE_SUB_READER_WRITER_FOR,
 
     pub const copy = WriteOpUsage.COPY;
     pub const ignore = WriteOpUsage.IGNORE;
     pub const view = WriteOpUsage.VIEW;
-    pub const make_sub_writer_for = WriteOpUsage.MAKE_SUB_WRITER_FOR;
-    pub const make_sub_reader_writer_for = WriteOpUsage.MAKE_SUB_READER_WRITER_FOR;
 };
 
 pub const OpLocation = enum {
@@ -750,6 +699,12 @@ pub fn WriteOpGrow(comptime ENABLE: bool) type {
     }
 }
 
+pub const WriteExtentTracker = enum {
+    NO_WRITE_EXTENT_TRACKER,
+    TRACK_HIGHEST_WRITTEN,
+    TRACK_HIGHEST_SEEKED_OR_WRITTEN,
+};
+
 pub const ReaderWriterDef = struct {
     /// The mode to operate in
     MODE: ByteReaderWriterMode,
@@ -776,35 +731,16 @@ pub const ReaderWriterDef = struct {
     FILL_NEWLY_ALLOCATED_BYTES: ?u8 = null,
     /// If `true`, the ByteReaderWriter contains an additional lower-limit position, below which no operations can access for either reads or writes.
     /// This limit is separate from the `absolute_base_pos`, which is also a limit, and instead represents a lower bound of a slice of a reader-writer
-    HAS_LOWER_LIMIT: bool = false,
+    INCLUDE_LOWER_LIMIT: bool = false,
     /// If `true`, the ByteReaderWriter contains an additional upper-limit position, above which no operations can access for either reads or writes.
     /// This limit is separate from any other limits such as the write position (in some modes) or end of data,
     ///  and instead represents an upper bound of a slice of a reader-writer
-    HAS_UPPER_LIMIT: bool = false,
-    /// Internal marker set on sub reader/writer definitions. Sub views may preserve growable or streaming
-    /// modes while borrowing their parent's backing storage/state.
-    IS_SUB: bool = false,
-
-    fn sub_reader_mode(comptime mode: ByteReaderWriterMode) ByteReaderWriterMode {
-        return switch (comptime mode) {
-            .READER_WITH_SOURCE_STREAM => .READER_WITH_SOURCE_STREAM,
-            else => .READER_FIXED,
-        };
-    }
-
-    fn sub_writer_mode(comptime mode: ByteReaderWriterMode) ByteReaderWriterMode {
-        return switch (comptime mode) {
-            .WRITER_WITH_GROW_ALLOCATOR, .READER_WRITER_WITH_GROW_ALLOCATOR => .WRITER_WITH_GROW_ALLOCATOR,
-            else => .WRITER_FIXED,
-        };
-    }
-
-    fn sub_reader_writer_mode(comptime mode: ByteReaderWriterMode) ByteReaderWriterMode {
-        return switch (comptime mode) {
-            .READER_WRITER_WITH_GROW_ALLOCATOR => .READER_WRITER_WITH_GROW_ALLOCATOR,
-            else => .READER_WRITER_FIXED,
-        };
-    }
+    INCLUDE_UPPER_LIMIT: bool = false,
+    /// If not set to `NO_WRITE_EXTENT_TRACKER`, the ByteReaderWriter will always track the highest
+    /// offset that data was written to, and in `TRACK_HIGHEST_SEEKED_OR_WRITTEN` mode, also the highest point
+    /// ever seeked to. This is useful when defering serializaion to some external function and there is no hard guarantee that
+    /// the write position at the end of the function will actually be the end of the data it wrote.
+    INCLUDE_WRITE_EXTENT_TRACKER: WriteExtentTracker = .NO_WRITE_EXTENT_TRACKER,
 
     /// Check if invalid comptime options need to be fixed/normalized to prevent specialization bloat
     pub fn needs_fix(comptime self: ReaderWriterDef) bool {
@@ -846,51 +782,6 @@ pub const ReaderWriterDef = struct {
             out.ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR = false;
         }
         return out;
-    }
-
-    pub fn to_sub_reader(comptime self: ReaderWriterDef, comptime LOWER_LIMIT: LowerLimit, comptime UPPER_LIMIT: UpperLimit) ReaderWriterDef {
-        return ReaderWriterDef{
-            .MODE = sub_reader_mode(self.MODE),
-            .ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR = false,
-            .GROWTH_CHUNK_SIZE = if (self.MODE == .READER_WITH_SOURCE_STREAM) self.GROWTH_CHUNK_SIZE else 0,
-            .ERROR_INFO_SAVED_BYTES = self.ERROR_INFO_SAVED_BYTES,
-            .READS_REMOVE_BYTES_FROM_START_OF_LIST = false,
-            .INDEX_TYPE_OVERRIDE = self.INDEX_TYPE_OVERRIDE,
-            .FILL_NEWLY_ALLOCATED_BYTES = if (self.MODE == .READER_WITH_SOURCE_STREAM) self.FILL_NEWLY_ALLOCATED_BYTES else null,
-            .HAS_LOWER_LIMIT = if (LOWER_LIMIT == .INHERIT_LOWER_LIMIT) self.HAS_LOWER_LIMIT else true,
-            .HAS_UPPER_LIMIT = if (UPPER_LIMIT == .INHERIT_UPPER_LIMIT) self.HAS_UPPER_LIMIT else true,
-            .IS_SUB = true,
-        };
-    }
-
-    pub fn to_sub_writer(comptime self: ReaderWriterDef, comptime LOWER_LIMIT: LowerLimit, comptime UPPER_LIMIT: UpperLimit) ReaderWriterDef {
-        return ReaderWriterDef{
-            .MODE = sub_writer_mode(self.MODE),
-            .ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR = false,
-            .GROWTH_CHUNK_SIZE = if (sub_writer_mode(self.MODE) == .WRITER_WITH_GROW_ALLOCATOR) self.GROWTH_CHUNK_SIZE else 0,
-            .ERROR_INFO_SAVED_BYTES = self.ERROR_INFO_SAVED_BYTES,
-            .READS_REMOVE_BYTES_FROM_START_OF_LIST = false,
-            .INDEX_TYPE_OVERRIDE = self.INDEX_TYPE_OVERRIDE,
-            .FILL_NEWLY_ALLOCATED_BYTES = if (sub_writer_mode(self.MODE) == .WRITER_WITH_GROW_ALLOCATOR) self.FILL_NEWLY_ALLOCATED_BYTES else null,
-            .HAS_LOWER_LIMIT = if (LOWER_LIMIT == .INHERIT_LOWER_LIMIT) self.HAS_LOWER_LIMIT else true,
-            .HAS_UPPER_LIMIT = if (UPPER_LIMIT == .INHERIT_UPPER_LIMIT) self.HAS_UPPER_LIMIT else true,
-            .IS_SUB = true,
-        };
-    }
-
-    pub fn to_sub_reader_writer(comptime self: ReaderWriterDef, comptime LOWER_LIMIT: LowerLimit, comptime UPPER_LIMIT: UpperLimit) ReaderWriterDef {
-        return ReaderWriterDef{
-            .MODE = sub_reader_writer_mode(self.MODE),
-            .ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR = self.ENFORCE_READ_CURSOR_BEFORE_WRITE_CURSOR,
-            .GROWTH_CHUNK_SIZE = if (sub_reader_writer_mode(self.MODE) == .READER_WRITER_WITH_GROW_ALLOCATOR) self.GROWTH_CHUNK_SIZE else 0,
-            .ERROR_INFO_SAVED_BYTES = self.ERROR_INFO_SAVED_BYTES,
-            .READS_REMOVE_BYTES_FROM_START_OF_LIST = false,
-            .INDEX_TYPE_OVERRIDE = self.INDEX_TYPE_OVERRIDE,
-            .FILL_NEWLY_ALLOCATED_BYTES = if (sub_reader_writer_mode(self.MODE) == .READER_WRITER_WITH_GROW_ALLOCATOR) self.FILL_NEWLY_ALLOCATED_BYTES else null,
-            .HAS_LOWER_LIMIT = if (LOWER_LIMIT == .INHERIT_LOWER_LIMIT) self.HAS_LOWER_LIMIT else true,
-            .HAS_UPPER_LIMIT = if (UPPER_LIMIT == .INHERIT_UPPER_LIMIT) self.HAS_UPPER_LIMIT else true,
-            .IS_SUB = true,
-        };
     }
 };
 
@@ -977,7 +868,7 @@ pub const ListSliceByteReaderWriterDeserializerDef = struct {
 pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWriterDef) type {
     if (comptime RW_DEF.needs_fix()) return ByteReaderWriter(LIST_DEF, RW_DEF.fix());
     ct_assert_with_reason(LIST_DEF.ELEM == u8, @src(), "ByteReaderWriter is not compatible with any element type that is not `u8`, got `{s}`", .{@typeName(LIST_DEF.ELEM)});
-    ct_assert_with_reason(LIST_DEF.OWNERSHIP == .OWNED_ALLOCATED or RW_DEF.IS_SUB or (RW_DEF.MODE != .READER_WITH_SOURCE_STREAM and RW_DEF.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and RW_DEF.MODE != .WRITER_WITH_GROW_ALLOCATOR), @src(), "cannot use a mode that grows the backing list when the backing list is not `.OWNED_ALLOCATED`, got mode `{s}` with ownership `{s}`", .{ @tagName(RW_DEF.MODE), @tagName(LIST_DEF.OWNERSHIP) });
+    ct_assert_with_reason(LIST_DEF.OWNERSHIP == .OWNED_ALLOCATED or (RW_DEF.MODE != .READER_WITH_SOURCE_STREAM and RW_DEF.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and RW_DEF.MODE != .WRITER_WITH_GROW_ALLOCATOR), @src(), "cannot use a mode that grows the backing list when the backing list is not `.OWNED_ALLOCATED`, got mode `{s}` with ownership `{s}`", .{ @tagName(RW_DEF.MODE), @tagName(LIST_DEF.OWNERSHIP) });
     ct_assert_with_reason((RW_DEF.MODE != .READER_WRITER_FIXED and RW_DEF.MODE != .READER_WRITER_WITH_GROW_ALLOCATOR and RW_DEF.MODE != .WRITER_FIXED and RW_DEF.MODE != .WRITER_WITH_GROW_ALLOCATOR) or (LIST_DEF.OWNERSHIP != .REFERENCED_IMMUTABLE), @src(), "cannot use a mode that writes to the list when the backing list is `.REFERENCED_IMMUTABLE`, got mode `{s}`", .{@tagName(RW_DEF.MODE)});
     if (comptime RW_DEF.INDEX_TYPE_OVERRIDE) |IDX_OVER| ct_assert_with_reason(Type.type_is_unsigned_int(IDX_OVER), @src(), "override index type MUST be an unsigned integer type, got type `{s}`", .{@typeName(IDX_OVER)});
     return struct {
@@ -1008,17 +899,11 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         const SOURCE_STREAM_NIL: SourceStream = if (HAS_SOURCE_STREAM) undefined else {};
         const DEFAULT_STREAM_IN: ReadOpStreamIn(HAS_SOURCE_STREAM) = if (HAS_SOURCE_STREAM) ReadOpStreamIn(true).stream_in_extra_data_if_needed else {};
         const DEFAULT_GROW: WriteOpGrow(CAN_GROW) = if (CAN_GROW) WriteOpGrow(true).GROW_BUFFER_IF_NEEDED else {};
-        const HAS_LOWER_LIMIT = RW_DEF.HAS_LOWER_LIMIT;
-        const HAS_UPPER_LIMIT = RW_DEF.HAS_UPPER_LIMIT;
+        const HAS_LOWER_LIMIT = RW_DEF.INCLUDE_LOWER_LIMIT;
+        const HAS_UPPER_LIMIT = RW_DEF.INCLUDE_UPPER_LIMIT;
+        const INCLUDE_WRITE_EXTENT_TRACKER = RW_DEF.INCLUDE_WRITE_EXTENT_TRACKER;
+        const TRACK_WRITE_EXTENT = RW_DEF.INCLUDE_WRITE_EXTENT_TRACKER != .NO_WRITE_EXTENT_TRACKER;
         const FILL_NEWLY_ALLOCATED_BYTES = RW_DEF.FILL_NEWLY_ALLOCATED_BYTES;
-        const BackingHooks = struct {
-            ctx: *anyopaque,
-            ensure_root_capacity: *const fn (ctx: *anyopaque, root_cap_needed: usize) void,
-            refresh_writer_view: *const fn (ctx: *anyopaque, view_ptr: *anyopaque) void,
-            refresh_reader_view: *const fn (ctx: *anyopaque, view_ptr: *anyopaque) void,
-            sync_writer_view: *const fn (ctx: *anyopaque, view_ptr: *const anyopaque) void,
-            fill_from_stream: *const fn (ctx: *anyopaque, want: usize) anyerror!usize,
-        };
         inline fn read_op_encoding_from_endian(comptime DATA_ENDIAN: EndianAlias) OpEncoding {
             return if (DATA_ENDIAN == EndianAlias.little) OpEncoding.LITTLE_ENDIAN_BYTE_ORDER else OpEncoding.BIG_ENDIAN_BYTE_ORDER;
         }
@@ -1067,12 +952,11 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             return Serial.deserializer_for(SERIALIZER_DEF(TEMP_ALLOC_SOURCE).with_alloc_source(ALLOC_SOURCE));
         }
 
-        /// The backing data itself. This may be the original data or a sub-slice of the original data.
+        /// The backing data itself.
         list: if (List.IS_REFERENCE) List else *List,
         /// Absolute position that the local read/write position are offset from.
-        /// Propagated to child reader/writers. Acts as an absolute marker into the
-        /// original data, regardless of streaming, read-discard mode, or sub-readers/sub-writers
-        /// over slices of the original data.
+        /// Acts as an absolute marker into the original data, regardless of streaming,
+        /// read-discard mode, or lower/upper limits over slices of the original data.
         absolute_base_pos: IDX = 0,
         /// If present, this represents an additional local lower limit position of the reader/writer for operating on a constrained
         /// slice of bytes. No operation can read or write any bytes below this local position
@@ -1081,31 +965,23 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// slice of bytes. No operation can read or write any bytes at or above this local position
         upper_limit: if (HAS_UPPER_LIMIT) IDX else void = if (HAS_UPPER_LIMIT) math.maxInt(IDX) else {},
         /// Local read position relative to the List/Slice index 0 (this may not be relative to the
-        /// actual start of the original data if using mode `.READS_REMOVE_BYTES_FROM_START_OF_LIST` or if
-        /// this reader is a sub-reader of another)
+        /// actual start of the original data if using mode `.READS_REMOVE_BYTES_FROM_START_OF_LIST`)
         local_read_pos: if (READ) IDX else void = if (READ) 0 else {},
         /// Local write position relative to the List/Slice index 0 (this may not be relative to the
-        /// actual start of the original data if using mode `.READS_REMOVE_BYTES_FROM_START_OF_LIST` or if
-        /// this writer is a sub-writer of another)
+        /// actual start of the original data if using mode `.READS_REMOVE_BYTES_FROM_START_OF_LIST`)
         local_write_pos: if (WRITE) IDX else void = if (WRITE) 0 else {},
+        /// When a mode tracks the write extents, this value represents either the highest location ever written to,
+        /// or the highest location written OR seeked to, depending on mode.
+        write_extent: if (TRACK_WRITE_EXTENT) IDX else void = if (TRACK_WRITE_EXTENT) 0 else {},
         /// The 'passed allocator' type needed by the ListSlice, if any. It is cached here for ergonomics,
         /// the user must be aware of what methods may grow the list and allocate.
         passed_alloc: PassedAlloc = PASSED_ALLOC_NIL,
         /// If in `.READER_WITH_SOURCE_STREAM` mode, this is the source std.Io.Reader
         /// that will be drawn from to fill the list with more data if there is not enough to read from.
         source_stream: SourceStream = SOURCE_STREAM_NIL,
-        /// For sub reader/writers over a reference slice, hooks into the parent that owns the backing list.
-        /// This lets a sub-writer grow the parent's backing list and lets a sub-reader stream into it.
-        backing_hooks: if (List.IS_REFERENCE) ?BackingHooks else void = if (List.IS_REFERENCE) null else {},
         /// Info about any error that occured during the previous operation. It gets reset at the
         /// beginning of each new operation, but is safe to copy.
         err_info: ?ErrorInfo = null,
-
-        const SubReaderListDef = List.SliceConst.LIST_DEF;
-        const SubWriterListDef = List.Slice.LIST_DEF;
-        const SubReader = if (READ) ByteReaderWriter(SubReaderListDef, RW_DEF.to_sub_reader(.WITH_LOWER_LIMIT, .WITH_UPPER_LIMIT)) else void;
-        const SubWriter = if (WRITE) ByteReaderWriter(SubWriterListDef, RW_DEF.to_sub_writer(.WITH_LOWER_LIMIT, .WITH_UPPER_LIMIT)) else void;
-        const SubReaderWriter = if (READ and WRITE) ByteReaderWriter(SubWriterListDef, RW_DEF.to_sub_reader_writer(.WITH_LOWER_LIMIT, .WITH_UPPER_LIMIT)) else void;
 
         pub const ErrorInfo = struct {
             /// What operation caused the error.
@@ -1602,174 +1478,6 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             elements_written: IDX = 0,
         };
 
-        fn cbEnsureRootCapacity(ctx: *anyopaque, root_cap_needed: usize) void {
-            const parent: *Self = @ptrCast(@alignCast(ctx));
-            parent.ensure_root_capacity_for_sub(num_cast(root_cap_needed, IDX));
-        }
-
-        fn cbRefreshWriterView(ctx: *anyopaque, view_ptr: *anyopaque) void {
-            const parent: *Self = @ptrCast(@alignCast(ctx));
-            const view: *List.Slice = @ptrCast(@alignCast(view_ptr));
-            parent.copy_root_to_writer_view(view);
-        }
-
-        fn cbRefreshReaderView(ctx: *anyopaque, view_ptr: *anyopaque) void {
-            const parent: *Self = @ptrCast(@alignCast(ctx));
-            const view: *List.SliceConst = @ptrCast(@alignCast(view_ptr));
-            parent.copy_root_to_reader_view(view);
-        }
-
-        fn cbSyncWriterView(ctx: *anyopaque, view_ptr: *const anyopaque) void {
-            const parent: *Self = @ptrCast(@alignCast(ctx));
-            const view: *const List.Slice = @ptrCast(@alignCast(view_ptr));
-            parent.sync_backing_from_list(view.*);
-        }
-
-        fn cbFillFromStream(ctx: *anyopaque, want: usize) anyerror!usize {
-            if (comptime HAS_SOURCE_STREAM) {
-                const parent: *Self = @ptrCast(@alignCast(ctx));
-                const res = parent.fill_from_stream_bounded(num_cast(want, IDX));
-                if (res.err) |e| return e;
-                return @intCast(res.count);
-            }
-            return 0;
-        }
-
-        inline fn make_backing_hooks(self: *Self) BackingHooks {
-            return .{
-                .ctx = @ptrCast(self),
-                .ensure_root_capacity = &cbEnsureRootCapacity,
-                .refresh_writer_view = &cbRefreshWriterView,
-                .refresh_reader_view = &cbRefreshReaderView,
-                .sync_writer_view = &cbSyncWriterView,
-                .fill_from_stream = &cbFillFromStream,
-            };
-        }
-
-        inline fn copy_root_to_writer_view(self: *Self, view: *List.Slice) void {
-            view.root_ptr = self.list.root_ptr;
-            view.root_cap = self.list.root_cap;
-            if (comptime LIST_DEF.INDEX_LAYOUT != .SERIAL_INDEXES) {
-                view.root_offset = self.list.root_offset;
-            }
-            view.alloc = self.list.alloc;
-            if (comptime LIST_DEF.INDEX_LAYOUT == .GAP_BUFFER) {
-                if (comptime List.IS_REFERENCE) {
-                    view.gap_len = self.list.gap_len;
-                } else {
-                    view.gap_len = num_cast(self.list.get_unused_space(), LIDX);
-                }
-            }
-        }
-
-        inline fn copy_root_to_reader_view(self: *Self, view: *List.SliceConst) void {
-            if (comptime @TypeOf(view.root_ptr) == @TypeOf(self.list.root_ptr)) {
-                view.root_ptr = self.list.root_ptr;
-            } else {
-                view.root_ptr = self.list.root_ptr.to_const();
-            }
-            view.root_cap = self.list.root_cap;
-            if (comptime LIST_DEF.INDEX_LAYOUT != .SERIAL_INDEXES) {
-                view.root_offset = self.list.root_offset;
-            }
-            view.alloc = self.list.alloc;
-            if (comptime LIST_DEF.INDEX_LAYOUT == .GAP_BUFFER) {
-                if (comptime List.IS_REFERENCE) {
-                    view.gap_len = self.list.gap_len;
-                } else {
-                    view.gap_len = num_cast(self.list.get_unused_space(), LIDX);
-                }
-            }
-        }
-
-        inline fn refresh_list_view_from_hooks(self: *Self) void {
-            if (comptime List.IS_REFERENCE) {
-                if (self.backing_hooks) |h| {
-                    if (comptime List.IS_MUTABLE) {
-                        h.refresh_writer_view(h.ctx, @ptrCast(&self.list));
-                    } else {
-                        h.refresh_reader_view(h.ctx, @ptrCast(&self.list));
-                    }
-                }
-            }
-        }
-
-        inline fn notify_owner_view_changed(self: *Self) void {
-            if (comptime List.IS_REFERENCE and List.IS_MUTABLE) {
-                if (self.backing_hooks) |h| {
-                    h.sync_writer_view(h.ctx, @ptrCast(&self.list));
-                }
-            }
-        }
-
-        fn ensure_root_capacity_for_sub(self: *Self, root_cap_needed: IDX) void {
-            if (comptime List.IS_REFERENCE) {
-                if (self.backing_hooks) |h| {
-                    h.ensure_root_capacity(h.ctx, @intCast(root_cap_needed));
-                    self.refresh_list_view_from_hooks();
-                    return;
-                }
-                assert_with_reason(num_cast(self.list.root_cap, IDX) >= root_cap_needed, @src(), "referenced backing list cannot grow without a parent backing it", .{});
-            } else if (comptime CAN_GROW) {
-                const old_cap: IDX = num_cast(self.list.get_cap(), IDX);
-                self.list.grow_capacity_if_needed(root_cap_needed, .GROW_EXACT_NEEDED, self.passed_alloc);
-                self.fill_new_capacity_bytes(old_cap);
-            } else {
-                assert_with_reason(num_cast(self.list.get_cap(), IDX) >= root_cap_needed, @src(), "backing list cannot grow in fixed mode", .{});
-            }
-        }
-
-        fn sync_backing_from_list(self: *Self, view: anytype) void {
-            const child_ptr = view.root_ptr;
-            if (comptime @TypeOf(self.list.root_ptr) == @TypeOf(child_ptr)) {
-                self.list.root_ptr = child_ptr;
-            } else if (comptime List.IS_MUTABLE) {
-                self.list.root_ptr = child_ptr.to_mutable();
-            } else {
-                self.list.root_ptr = child_ptr.to_const();
-            }
-            self.list.root_cap = view.root_cap;
-            if (comptime LIST_DEF.INDEX_LAYOUT != .SERIAL_INDEXES) {
-                self.list.root_offset = view.root_offset;
-            }
-            if (comptime LIST_DEF.INDEX_LAYOUT == .GAP_BUFFER and List.IS_REFERENCE) {
-                self.list.gap_len = view.gap_len;
-            }
-            const child_start_abs: IDX = num_cast(view.slice_offset, IDX);
-            const parent_start_abs: IDX = if (comptime List.IS_REFERENCE) num_cast(self.list.slice_offset, IDX) else 0;
-            const child_start_local: IDX = if (child_start_abs >= parent_start_abs) child_start_abs - parent_start_abs else 0;
-            const desired_len: IDX = child_start_local + num_cast(view.data_len, IDX);
-            if (desired_len > num_cast(self.list.data_len, IDX)) {
-                self.list.data_len = num_cast(desired_len, LIDX);
-                self.notify_owner_view_changed();
-            }
-        }
-
-        /// Synchronize this parent reader/writer's backing list metadata from a child sub view.
-        pub fn sync_from_sub(self: *Self, sub: anytype) void {
-            self.sync_backing_from_list(sub.list);
-        }
-
-        pub fn sync_from_sub_writer(self: *Self, sub: anytype) void {
-            self.sync_backing_from_list(sub.list);
-        }
-
-        pub fn sync_from_sub_reader(self: *Self, sub: anytype) void {
-            self.sync_backing_from_list(sub.list);
-        }
-
-        pub fn update_from_sub(self: *Self, sub: anytype) void {
-            self.sync_backing_from_list(sub.list);
-        }
-
-        pub fn update_from_sub_writer(self: *Self, sub: anytype) void {
-            self.sync_backing_from_list(sub.list);
-        }
-
-        pub fn update_from_sub_reader(self: *Self, sub: anytype) void {
-            self.sync_backing_from_list(sub.list);
-        }
-
         inline fn clear_err(self: *Self) void {
             self.err_info = null;
         }
@@ -1941,25 +1649,6 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 offset_from_original_pos_to_start_pos: SIDX,
             };
         }
-        pub const BytesElementsSubReader = struct {
-            bytes: IDX,
-            elems: IDX,
-            sub_reader: SubReader,
-            offset_from_original_pos_to_start_pos: SIDX,
-        };
-        pub const BytesElementsSubWriter = struct {
-            bytes: IDX,
-            elems: IDX,
-            sub_reader: SubWriter,
-            offset_from_original_pos_to_start_pos: SIDX,
-        };
-
-        pub const BytesElementsSubReaderWriter = struct {
-            bytes: IDX,
-            elems: IDX,
-            sub_reader_writer: SubReaderWriter,
-            offset_from_original_pos_to_start_pos: SIDX,
-        };
 
         pub const ByteView = if (List.IS_MUTABLE) (if (SECOND_SLICE) [2][]u8 else []u8) else (if (SECOND_SLICE) [2][]const u8 else []const u8);
         /// A view of elements of type `T` directly over the byte buffer. The elements are only
@@ -1994,22 +1683,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         };
 
         fn fill_from_stream_bounded(self: *Self, want_bytes: IDX) ErrorAndCount {
-            if (comptime List.IS_REFERENCE) {
-                if (self.backing_hooks) |h| {
-                    const got = h.fill_from_stream(h.ctx, @intCast(want_bytes)) catch |e| return .new_err(e);
-                    self.refresh_list_view_from_hooks();
-                    if (got > 0) {
-                        const old_len: IDX = @intCast(self.list.get_len());
-                        const new_len: IDX = @min(old_len +| @as(IDX, @intCast(got)), num_cast(self.list.get_cap(), IDX));
-                        if (new_len > old_len) {
-                            self.list.data_len = num_cast(new_len, LIDX);
-                            self.notify_owner_view_changed();
-                        }
-                    }
-                    return .new_count(@intCast(got));
-                }
-                return .new_count(0);
-            }
+            if (comptime List.IS_REFERENCE) return .new_count(0);
             var want = want_bytes;
             if (comptime HAS_UPPER_LIMIT) {
                 const len_now: IDX = @intCast(self.list.get_len());
@@ -2145,8 +1819,6 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         .VARINT_ENCODING, .VARINT_ZIGZAG_ENCODING => BytesElementsByteView,
                     },
                 },
-                .MAKE_SUB_READER_FOR => BytesElementsSubReader,
-                .MAKE_SUB_READER_WRITER_FOR => BytesElementsSubReaderWriter,
             };
         }
         pub inline fn WriteOpResult(comptime USAGE: WriteOpUsage, comptime ELEM: OpElem, comptime ENC: OpEncoding) type {
@@ -2159,8 +1831,6 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         .VARINT_ENCODING, .VARINT_ZIGZAG_ENCODING => BytesElementsByteView,
                     },
                 },
-                .MAKE_SUB_WRITER_FOR => BytesElementsSubWriter,
-                .MAKE_SUB_READER_WRITER_FOR => BytesElementsSubReaderWriter,
             };
         }
 
@@ -2412,41 +2082,6 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         },
                     },
                 },
-                .MAKE_SUB_READER_FOR => blk: {
-                    var sub = SubReader{
-                        .list = self.list.slice_const(@intCast(start_pos), num_cast(start_pos, LIDX) + num_cast(bytes, LIDX)),
-                        .absolute_base_pos = self.absolute_base_pos + start_pos,
-                        .lower_limit = 0,
-                        .upper_limit = bytes,
-                        .backing_hooks = self.make_backing_hooks(),
-                    };
-                    if (comptime HAS_SOURCE_STREAM) {
-                        sub.source_stream = self.source_stream;
-                        sub.passed_alloc = self.passed_alloc;
-                    }
-                    break :blk .{
-                        .bytes = bytes,
-                        .elems = elems,
-                        .sub_reader = sub,
-                        .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
-                    };
-                },
-                .MAKE_SUB_READER_WRITER_FOR => blk: {
-                    var sub = SubReaderWriter{
-                        .list = self.list.slice(@intCast(start_pos), num_cast(start_pos, LIDX) + num_cast(bytes, LIDX)),
-                        .absolute_base_pos = self.absolute_base_pos + start_pos,
-                        .lower_limit = 0,
-                        .upper_limit = bytes,
-                        .backing_hooks = self.make_backing_hooks(),
-                    };
-                    if (comptime CAN_GROW) sub.passed_alloc = self.passed_alloc;
-                    break :blk .{
-                        .bytes = bytes,
-                        .elems = elems,
-                        .sub_reader_writer = sub,
-                        .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
-                    };
-                },
             };
         }
 
@@ -2508,9 +2143,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         target = @min(target, self.upper_limit);
                         if (target < required_end) target = required_end;
                     }
-                    const root_target: IDX = if (comptime List.IS_REFERENCE) num_cast(self.list.slice_offset, IDX) +| target else target;
-                    self.ensure_root_capacity_for_sub(root_target);
-                    if (comptime List.IS_REFERENCE) self.refresh_list_view_from_hooks();
+                    self.list.grow_capacity_if_needed(target, .GROW_EXACT_NEEDED, self.passed_alloc);
                     self.fill_new_capacity_bytes(cap_now);
                 }
             }
@@ -2523,7 +2156,6 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 if (comptime FILL_NEWLY_ALLOCATED_BYTES) |fill_val| {
                     self.list.memset_range(fill_val, num_cast(old_len, LIDX), num_cast(end_pos, LIDX));
                 }
-                self.notify_owner_view_changed();
             }
         }
 
@@ -2683,43 +2315,26 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         },
                     },
                 },
-                .MAKE_SUB_WRITER_FOR => blk: {
-                    var sub = SubWriter{
-                        .list = self.list.slice(num_cast(start_pos, LIDX), num_cast(start_pos, LIDX) + num_cast(bytes, LIDX)),
-                        .absolute_base_pos = self.absolute_base_pos + start_pos,
-                        .lower_limit = 0,
-                        .upper_limit = bytes,
-                        .backing_hooks = self.make_backing_hooks(),
-                    };
-                    if (comptime CAN_GROW) sub.passed_alloc = self.passed_alloc;
-                    break :blk .{
-                        .bytes = bytes,
-                        .elems = elems,
-                        .sub_reader = sub,
-                        .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
-                    };
-                },
-                .MAKE_SUB_READER_WRITER_FOR => blk: {
-                    var sub = SubReaderWriter{
-                        .list = self.list.slice(num_cast(start_pos, LIDX), num_cast(start_pos, LIDX) + num_cast(bytes, LIDX)),
-                        .absolute_base_pos = self.absolute_base_pos + start_pos,
-                        .lower_limit = 0,
-                        .upper_limit = bytes,
-                        .backing_hooks = self.make_backing_hooks(),
-                    };
-                    if (comptime CAN_GROW) sub.passed_alloc = self.passed_alloc;
-                    break :blk .{
-                        .bytes = bytes,
-                        .elems = elems,
-                        .sub_reader_writer = sub,
-                        .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
-                    };
-                },
             };
         }
 
         inline fn apply_write_op_advance(self: *Self, start_pos: IDX, bytes: IDX) void {
             self.local_write_pos = start_pos + bytes;
+        }
+
+        inline fn record_written_extent(self: *Self, start_pos: IDX, bytes: IDX) void {
+            if (comptime TRACK_WRITE_EXTENT) {
+                if (bytes > 0) {
+                    const end_pos = start_pos + bytes;
+                    if (end_pos > self.write_extent) self.write_extent = end_pos;
+                }
+            }
+        }
+
+        inline fn record_seeked_extent(self: *Self, pos: IDX) void {
+            if (comptime INCLUDE_WRITE_EXTENT_TRACKER == .TRACK_HIGHEST_SEEKED_OR_WRITTEN) {
+                if (pos > self.write_extent) self.write_extent = pos;
+            }
         }
 
         fn read_op_impl(
@@ -2764,14 +2379,11 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             if (comptime LOC_BASE == .AT_WRITE_POS or LOC_BASE == .AT_OFFSET_FROM_WRITE_POS or LOC_BASE == .AT_POS_OFFSET_FROM_WRITE_POS or LOC_BASE == .AT_NEG_OFFSET_FROM_WRITE_POS) {
                 assert_write(@src());
             }
-            if (comptime USAGE == .MAKE_SUB_READER_WRITER_FOR) assert_write(@src());
-            if (comptime USAGE == .MAKE_SUB_READER_FOR or USAGE == .MAKE_SUB_READER_WRITER_FOR) assert_no_read_remove(@src());
             if (comptime USAGE == .VIEW and ADVANCE == .ADVANCE_READ_POS) assert_no_read_remove(@src());
             if (comptime IS_VARINT) {
                 ct_assert_with_reason(AS_UINT.CAN_TREAT_AS_UINT, @src(), "cannot read a VarInt encoding into type `{s}` because it can't be converted to an unigned integer, or array of unsigned integers", .{@typeName(T)});
             }
             self.err_info = null;
-            if (comptime List.IS_REFERENCE) self.refresh_list_view_from_hooks();
             if (comptime IS_STATIC_LEN and ORDER == .REVERSE and !AS_UINT.CAN_TREAT_AS_UINT) {
                 return self.make_error(OP, Error.BYTE_READER_REVERSE_ENDIAN_UNSUPPORTED_TYPE, .reverse_endian_unsupported_type(), .{}, RESULT);
             }
@@ -3405,13 +3017,10 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             assert_write(@src());
             if (comptime QUANT == .UNTIL_READ_POSITION) assert_read(@src());
             if (comptime LOC_USES_READ_POS) assert_read(@src());
-            if (comptime USAGE == .MAKE_SUB_READER_WRITER_FOR) assert_read(@src());
-            if (comptime USAGE == .MAKE_SUB_WRITER_FOR or USAGE == .MAKE_SUB_READER_WRITER_FOR) assert_no_read_remove(@src());
             if (comptime IS_VARINT) {
                 ct_assert_with_reason(AS_UINT.CAN_TREAT_AS_UINT, @src(), "cannot write a VarInt encoding from type `{s}` because it can't be converted to an unsigned integer, or array of unsigned integers", .{@typeName(T)});
             }
             self.err_info = null;
-            if (comptime List.IS_REFERENCE) self.refresh_list_view_from_hooks();
             if (comptime IS_STATIC_LEN and ORDER == .REVERSE and !AS_UINT.CAN_TREAT_AS_UINT) {
                 return self.make_error(OP, Error.BYTE_WRITER_REVERSE_ENDIAN_UNSUPPORTED_TYPE, .reverse_endian_unsupported_type(), .{}, RESULT);
             }
@@ -3626,11 +3235,8 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             };
 
             if (is_zero_length) {
-                if (comptime USAGE == .MAKE_SUB_WRITER_FOR or USAGE == .MAKE_SUB_READER_WRITER_FOR) {
-                    if (start_pos > num_cast(self.list.get_len(), IDX)) {
-                        if (comptime GROW_ALLOWED) self.grow_write_range(start_pos);
-                        if (start_pos <= num_cast(self.list.get_cap(), IDX)) self.ensure_write_len(start_pos);
-                    }
+                if (comptime (ADVANCE == .ADVANCE_WRITE_POS and INCLUDE_WRITE_EXTENT_TRACKER == .TRACK_HIGHEST_SEEKED_OR_WRITTEN)) {
+                    self.record_seeked_extent(start_pos);
                 }
                 const result = self.build_write_op_result(USAGE, ELEM, ENC, start_pos, 0, 0, offset_from_original_pos_to_start_pos);
                 if (comptime ADVANCE == .ADVANCE_WRITE_POS) self.apply_write_op_advance(start_pos, 0);
@@ -3783,6 +3389,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         if (comptime HAS_UPPER_LIMIT) {
                             if (next_end > self.upper_limit) {
                                 if (comptime QUANT == .EXACTLY) {
+                                    self.record_written_extent(start_pos, total_bytes);
                                     return self.make_error(OP, Error.BYTE_WRITER_WRITE_BEYOND_UPPER_LIMIT, .upper_limit_violation(self.limit_violation_info(true, @intCast(next_end), self.upper_limit)), written_counts_from(total_bytes, total_elems), RESULT);
                                 }
                                 stop_reason = .AT_LIMIT;
@@ -3807,6 +3414,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     }
                     if (comptime QUANT == .EXACTLY) {
                         if (total_elems < max_elems) {
+                            self.record_written_extent(start_pos, total_bytes);
                             const cap_now: IDX = num_cast(self.list.get_cap(), IDX);
                             const available: IDX = if (cap_now > start_pos) cap_now - start_pos else 0;
                             return self.make_error(OP, Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, .out_of_space_to_write(self.write_out_of_space_info(start_pos, total_bytes + 1, available)), written_counts_from(total_bytes, total_elems), RESULT);
@@ -3880,6 +3488,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 }
             }
 
+            self.record_written_extent(start_pos, total_bytes);
             const result = self.build_write_op_result(USAGE, ELEM, ENC, start_pos, total_bytes, total_elems, offset_from_original_pos_to_start_pos);
             if (comptime ADVANCE == .ADVANCE_WRITE_POS) self.apply_write_op_advance(start_pos, total_bytes);
             if (comptime FORCE_READ_BEFORE_WRITE) {
@@ -4255,159 +3864,6 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             assert_read(@src());
             const res = try self.read_op_impl(.SKIP_READ_N_TYPES_VARINT, .IGNORE, .types(T), .EXACTLY, count, .AT_READ_POS, {}, .VARINT_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
             return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
-        }
-        /// Starts a sub-reader that can read exactly `count` bytes from a sub-slice of the data, and advances the
-        /// read position. Never makes partial sub-readers.
-        pub inline fn sub_read_n(self: *Self, count: IDX) anyerror!SubReader {
-            assert_read(@src());
-            assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.SUB_READ_N, .MAKE_SUB_READER_FOR, .bytes(), .EXACTLY, @intCast(count), .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return res.sub_reader;
-        }
-        /// Starts a sub-reader that can read up to `count` bytes from a sub-slice of the data, and advances the
-        /// read position. Partial sub-readers are possible, and returns the number of bytes the sub-reader can read.
-        pub inline fn sub_read_up_to_n(self: *Self, count: IDX) anyerror!struct { SubReader, IDX } {
-            assert_read(@src());
-            assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.SUB_READ_UP_TO_N, .MAKE_SUB_READER_FOR, .bytes(), .UP_TO, @intCast(count), .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return .{ res.sub_reader, res.bytes };
-        }
-        /// Starts a sub-reader that can read exactly `@sizeOf(T)` bytes in the data, and advances the
-        /// read position. Never makes partial sub-readers.
-        pub inline fn sub_read_type(self: *Self, comptime T: type) anyerror!SubReader {
-            assert_read(@src());
-            assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.SUB_READ_TYPE, .MAKE_SUB_READER_FOR, .types(T), .EXACTLY, 1, .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return res.sub_reader;
-        }
-        /// Starts a sub-reader that can read as many bytes in the data as needed for varint encoding, and advances the
-        /// read position by that amount. Never makes partial sub-readers.
-        pub inline fn sub_read_type_varint(self: *Self, comptime T: type) anyerror!struct { SubReader, IDX } {
-            assert_read(@src());
-            assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.SUB_READ_TYPE_VARINT, .MAKE_SUB_READER_FOR, .types(T), .EXACTLY, 1, .AT_READ_POS, {}, .VARINT_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return .{ res.sub_reader, res.bytes };
-        }
-        /// Starts a sub-reader that can read up to `count` elements of type `T` from a sub-slice of the data, and
-        /// advances the read position. Partial sub-readers are possible, and stop on whole elements if there is not
-        /// enough data. Returns the number of elements the sub-reader can read.
-        pub inline fn sub_read_up_to_n_types(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReader, IDX } {
-            assert_read(@src());
-            assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.SUB_READ_UP_TO_N_TYPES, .MAKE_SUB_READER_FOR, .types(T), .UP_TO, count, .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return .{ res.sub_reader, res.elems };
-        }
-        /// Starts a sub-reader that can read up to `count` varint-encoded elements of type `T` from a sub-slice of
-        /// the data, and advances the read position. Partial sub-readers are possible, and stop on whole elements if
-        /// there is not enough data. Returns the number of elements and bytes the sub-reader can read.
-        pub inline fn sub_read_up_to_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReader, BytesElements } {
-            assert_read(@src());
-            assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.SUB_READ_UP_TO_N_TYPES_VARINT, .MAKE_SUB_READER_FOR, .types(T), .UP_TO, count, .AT_READ_POS, {}, .VARINT_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return .{ res.sub_reader, BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos } };
-        }
-        /// Starts a sub-reader that can read exactly `count` elements of type `T` from a sub-slice of the data, and
-        /// advances the read position. Never makes partial sub-readers and does not advance the read position on
-        /// error. Returns the number of elements the sub-reader can read.
-        pub inline fn sub_read_n_types(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReader, IDX } {
-            assert_read(@src());
-            assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.SUB_READ_N_TYPES, .MAKE_SUB_READER_FOR, .types(T), .EXACTLY, count, .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return .{ res.sub_reader, res.elems };
-        }
-        /// Starts a sub-reader that can read exactly `count` varint-encoded elements of type `T` from a sub-slice
-        /// of the data, and advances the read position. Never makes partial sub-readers and does not advance the
-        /// read position on error. Returns the number of elements and bytes the sub-reader can read.
-        pub inline fn sub_read_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReader, BytesElements } {
-            assert_read(@src());
-            assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.SUB_READ_N_TYPES_VARINT, .MAKE_SUB_READER_FOR, .types(T), .EXACTLY, count, .AT_READ_POS, {}, .VARINT_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return .{ res.sub_reader, BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos } };
-        }
-        /// Starts a sub-reader-writer that can read/write exactly `count` bytes from a sub-slice of the data, starting from the current read position,
-        /// and advances the read position. Never makes partial sub-reader-writers. Write position and read position both
-        /// initialize at the start of the slice.
-        pub inline fn sub_read_write_n_from_read_pos(self: *Self, count: IDX) anyerror!SubReaderWriter {
-            assert_read(@src());
-            assert_write(@src());
-            assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.SUB_READ_WRITE_N_FROM_READ_POS, .MAKE_SUB_READER_WRITER_FOR, .bytes(), .EXACTLY, @intCast(count), .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return res.sub_reader_writer;
-        }
-        /// Starts a sub-reader-writer that can read/write up to `count` bytes from a sub-slice of the data, starting from the current read position,
-        /// and advances the read position. Partial sub-readers are possible, and returns the number of bytes the sub-reader-writer can access. Write position and read position both
-        /// initialize at the start of the slice.
-        pub inline fn sub_read_write_up_to_n_from_read_pos(self: *Self, count: IDX) anyerror!struct { SubReaderWriter, IDX } {
-            assert_read(@src());
-            assert_write(@src());
-            assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.SUB_READ_WRITE_UP_TO_N_FROM_READ_POS, .MAKE_SUB_READER_WRITER_FOR, .bytes(), .UP_TO, @intCast(count), .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return .{ res.sub_reader_writer, res.bytes };
-        }
-        /// Starts a sub-reader-writer that can read/write up to `count` elements of type `T` from a sub-slice of the
-        /// data, starting from the current read position, and advances the read position. Partial sub-reader-writers
-        /// are possible, and stop on whole elements if there is not enough data. Returns the number of elements the
-        /// sub-reader-writer can access. Write position and read position both initialize at the start of the slice.
-        pub inline fn sub_read_write_up_to_n_types_from_read_pos(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReaderWriter, IDX } {
-            assert_read(@src());
-            assert_write(@src());
-            assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.SUB_READ_WRITE_UP_TO_N_TYPES_FROM_READ_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .UP_TO, count, .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return .{ res.sub_reader_writer, res.elems };
-        }
-        /// Starts a sub-reader-writer that can read/write up to `count` varint-encoded elements of type `T` from a
-        /// sub-slice of the data, starting from the current read position, and advances the read position. Partial
-        /// sub-reader-writers are possible, and stop on whole elements if there is not enough data. Returns the number
-        /// of elements and bytes the sub-reader-writer can access. Write position and read position both initialize
-        /// at the start of the slice.
-        pub inline fn sub_read_write_up_to_n_types_varint_from_read_pos(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReaderWriter, BytesElements } {
-            assert_read(@src());
-            assert_write(@src());
-            assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.SUB_READ_WRITE_UP_TO_N_TYPES_VARINT_FROM_READ_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .UP_TO, count, .AT_READ_POS, {}, .VARINT_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return .{ res.sub_reader_writer, BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos } };
-        }
-        /// Starts a sub-reader-writer that can read/write exactly `count` elements of type `T` from a sub-slice of
-        /// the data, starting from the current read position, and advances the read position. Never makes partial
-        /// sub-reader-writers and does not advance the read position on error. Returns the number of elements the
-        /// sub-reader-writer can access. Write position and read position both initialize at the start of the slice.
-        pub inline fn sub_read_write_n_types_from_read_pos(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReaderWriter, IDX } {
-            assert_read(@src());
-            assert_write(@src());
-            assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.SUB_READ_WRITE_N_TYPES_FROM_READ_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .EXACTLY, count, .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return .{ res.sub_reader_writer, res.elems };
-        }
-        /// Starts a sub-reader-writer that can read/write exactly `count` varint-encoded elements of type `T` from
-        /// a sub-slice of the data, starting from the current read position, and advances the read position. Never
-        /// makes partial sub-reader-writers and does not advance the read position on error. Returns the number of
-        /// elements and bytes the sub-reader-writer can access. Write position and read position both initialize at
-        /// the start of the slice.
-        pub inline fn sub_read_write_n_types_varint_from_read_pos(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReaderWriter, BytesElements } {
-            assert_read(@src());
-            assert_write(@src());
-            assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.SUB_READ_WRITE_N_TYPES_VARINT_FROM_READ_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .EXACTLY, count, .AT_READ_POS, {}, .VARINT_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return .{ res.sub_reader_writer, BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos } };
-        }
-        /// Starts a sub-reader-writer that can read/write exactly `@sizeOf(T)` bytes in the data, starting from the current read position, and advances the
-        /// read position. Never makes partial sub-readers.
-        pub inline fn sub_read_write_type(self: *Self, comptime T: type) anyerror!SubReaderWriter {
-            assert_read(@src());
-            assert_write(@src());
-            assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.SUB_READ_WRITE_TYPE, .MAKE_SUB_READER_WRITER_FOR, .types(T), .EXACTLY, 1, .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return res.sub_reader_writer;
-        }
-        /// Starts a sub-reader-writer that can read as many bytes in the data as needed for varint encoding, starting from the current read position, and advances the
-        /// read position by that amount. Never makes partial sub-readers.
-        /// Returns the number of bytes the sub-reader can read.
-        pub inline fn sub_read_write_type_varint(self: *Self, comptime T: type) anyerror!struct { SubReaderWriter, IDX } {
-            assert_read(@src());
-            assert_write(@src());
-            assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.SUB_READ_WRITE_TYPE_VARINT, .MAKE_SUB_READER_WRITER_FOR, .types(T), .EXACTLY, 1, .AT_READ_POS, {}, .VARINT_ENCODING, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            return .{ res.sub_reader_writer, res.bytes };
         }
         /// Returns a slice (or 2 logical slices) of exactly `count` bytes directly in the data buffer, starting from the read position,
         /// without advancing the read position
@@ -4799,120 +4255,6 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             assert_write(@src());
             const res = try self.write_op_impl(.SKIP_WRITE_N_TYPES_VARINT, .IGNORE, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
             return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
-        }
-
-        /// Starts a sub-writer that can write exactly `count` bytes in a sub-slice of the data, and advances the
-        /// write position. Never makes partial sub-writers.
-        pub inline fn sub_write_n(self: *Self, count: IDX) anyerror!SubWriter {
-            assert_write(@src());
-            const res = try self.write_op_impl(.SUB_WRITE_N, .MAKE_SUB_WRITER_FOR, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-            return res.sub_reader;
-        }
-        /// Starts a sub-writer that can write up to `count` bytes in a sub-slice of the data, and advances the
-        /// write position. Returns the number of bytes the sub-writer can access.
-        pub inline fn sub_write_up_to_n(self: *Self, count: IDX) anyerror!struct { SubWriter, IDX } {
-            assert_write(@src());
-            const res = try self.write_op_impl(.SUB_WRITE_UP_TO_N, .MAKE_SUB_WRITER_FOR, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-            return .{ res.sub_reader, res.bytes };
-        }
-        /// Starts a sub-writer that can write exactly `@sizeOf(T)` bytes in a sub-slice of the data, and advances the
-        /// write position. Never makes partial sub-writers.
-        pub inline fn sub_write_type(self: *Self, comptime T: type) anyerror!SubWriter {
-            assert_write(@src());
-            const res = try self.write_op_impl(.SUB_WRITE_TYPE, .MAKE_SUB_WRITER_FOR, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-            return res.sub_reader;
-        }
-        /// Starts a sub-writer over the bytes needed for a varint-encoded value of type `T`, and advances the
-        /// write position. Returns the sub-writer and number of bytes it can access.
-        pub inline fn sub_write_type_varint(self: *Self, comptime T: type) anyerror!struct { SubWriter, IDX } {
-            assert_write(@src());
-            const res = try self.write_op_impl(.SUB_WRITE_TYPE_VARINT, .MAKE_SUB_WRITER_FOR, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-            return .{ res.sub_reader, res.bytes };
-        }
-        /// Starts a sub-writer that can write up to `count` elements of type `T` in a sub-slice of the data, and
-        /// advances the write position. Returns the number of elements the sub-writer can access.
-        pub inline fn sub_write_up_to_n_types(self: *Self, comptime T: type, count: usize) anyerror!struct { SubWriter, IDX } {
-            assert_write(@src());
-            const res = try self.write_op_impl(.SUB_WRITE_UP_TO_N_TYPES, .MAKE_SUB_WRITER_FOR, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-            return .{ res.sub_reader, res.elems };
-        }
-        /// Starts a sub-writer that can write up to `count` varint-encoded elements of type `T`, and advances the
-        /// write position. Returns the number of elements and bytes the sub-writer can access.
-        pub inline fn sub_write_up_to_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!struct { SubWriter, BytesElements } {
-            assert_write(@src());
-            const res = try self.write_op_impl(.SUB_WRITE_UP_TO_N_TYPES_VARINT, .MAKE_SUB_WRITER_FOR, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-            return .{ res.sub_reader, BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos } };
-        }
-        /// Starts a sub-writer that can write exactly `count` elements of type `T`, and advances the write position.
-        /// Returns the number of elements the sub-writer can access.
-        pub inline fn sub_write_n_types(self: *Self, comptime T: type, count: usize) anyerror!struct { SubWriter, IDX } {
-            assert_write(@src());
-            const res = try self.write_op_impl(.SUB_WRITE_N_TYPES, .MAKE_SUB_WRITER_FOR, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-            return .{ res.sub_reader, res.elems };
-        }
-        /// Starts a sub-writer that can write exactly `count` varint-encoded elements of type `T`, and advances the
-        /// write position. Returns the number of elements and bytes the sub-writer can access.
-        pub inline fn sub_write_n_types_varint(self: *Self, comptime T: type, count: usize) anyerror!struct { SubWriter, BytesElements } {
-            assert_write(@src());
-            const res = try self.write_op_impl(.SUB_WRITE_N_TYPES_VARINT, .MAKE_SUB_WRITER_FOR, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-            return .{ res.sub_reader, BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos } };
-        }
-
-        /// Starts a sub-reader-writer over exactly `count` bytes starting at the write position and advances the write position.
-        pub inline fn sub_read_write_n_from_write_pos(self: *Self, count: IDX) anyerror!SubReaderWriter {
-            assert_read(@src());
-            assert_write(@src());
-            const res = try self.write_op_impl(.SUB_READ_WRITE_N_FROM_WRITE_POS, .MAKE_SUB_READER_WRITER_FOR, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-            return res.sub_reader_writer;
-        }
-        /// Starts a sub-reader-writer over up to `count` bytes starting at the write position and advances the write position.
-        pub inline fn sub_read_write_up_to_n_from_write_pos(self: *Self, count: IDX) anyerror!struct { SubReaderWriter, IDX } {
-            assert_read(@src());
-            assert_write(@src());
-            const res = try self.write_op_impl(.SUB_READ_WRITE_UP_TO_N_FROM_WRITE_POS, .MAKE_SUB_READER_WRITER_FOR, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-            return .{ res.sub_reader_writer, res.bytes };
-        }
-        /// Starts a sub-reader-writer over up to `count` elements of type `T` starting at the write position and advances the write position.
-        pub inline fn sub_read_write_up_to_n_types_from_write_pos(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReaderWriter, IDX } {
-            assert_read(@src());
-            assert_write(@src());
-            const res = try self.write_op_impl(.SUB_READ_WRITE_UP_TO_N_TYPES_FROM_WRITE_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-            return .{ res.sub_reader_writer, res.elems };
-        }
-        /// Starts a sub-reader-writer over up to `count` varint-encoded elements of type `T` starting at the write position and advances the write position.
-        pub inline fn sub_read_write_up_to_n_types_varint_from_write_pos(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReaderWriter, BytesElements } {
-            assert_read(@src());
-            assert_write(@src());
-            const res = try self.write_op_impl(.SUB_READ_WRITE_UP_TO_N_TYPES_VARINT_FROM_WRITE_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-            return .{ res.sub_reader_writer, BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos } };
-        }
-        /// Starts a sub-reader-writer over exactly `count` elements of type `T` starting at the write position and advances the write position.
-        pub inline fn sub_read_write_n_types_from_write_pos(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReaderWriter, IDX } {
-            assert_read(@src());
-            assert_write(@src());
-            const res = try self.write_op_impl(.SUB_READ_WRITE_N_TYPES_FROM_WRITE_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-            return .{ res.sub_reader_writer, res.elems };
-        }
-        /// Starts a sub-reader-writer over exactly `count` varint-encoded elements of type `T` starting at the write position and advances the write position.
-        pub inline fn sub_read_write_n_types_varint_from_write_pos(self: *Self, comptime T: type, count: usize) anyerror!struct { SubReaderWriter, BytesElements } {
-            assert_read(@src());
-            assert_write(@src());
-            const res = try self.write_op_impl(.SUB_READ_WRITE_N_TYPES_VARINT_FROM_WRITE_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-            return .{ res.sub_reader_writer, BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos } };
-        }
-        /// Starts a sub-reader-writer over exactly `@sizeOf(T)` bytes starting at the write position and advances the write position.
-        pub inline fn sub_read_write_type_from_write_pos(self: *Self, comptime T: type) anyerror!SubReaderWriter {
-            assert_read(@src());
-            assert_write(@src());
-            const res = try self.write_op_impl(.SUB_READ_WRITE_TYPE_FROM_WRITE_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-            return res.sub_reader_writer;
-        }
-        /// Starts a sub-reader-writer over the bytes needed for a varint-encoded value of type `T` starting at the write position and advances the write position.
-        pub inline fn sub_read_write_type_varint_from_write_pos(self: *Self, comptime T: type) anyerror!struct { SubReaderWriter, IDX } {
-            assert_read(@src());
-            assert_write(@src());
-            const res = try self.write_op_impl(.SUB_READ_WRITE_TYPE_VARINT_FROM_WRITE_POS, .MAKE_SUB_READER_WRITER_FOR, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, .VARINT_ENCODING, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-            return .{ res.sub_reader_writer, res.bytes };
         }
 
         /// Returns a slice (or 2 logical slices) of exactly `count` bytes directly in the data buffer, starting from the write position,
