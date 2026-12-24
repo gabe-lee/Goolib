@@ -401,7 +401,7 @@ const EndianAlias = enum(std.meta.Tag(std.lang.Endian)) {
     pub const BE: EndianAlias = @fromBackingInt(@backingInt(Endian.big));
     pub const LE: EndianAlias = @fromBackingInt(@backingInt(Endian.little));
     pub const BIG_ENDIAN: EndianAlias = @fromBackingInt(@backingInt(Endian.big));
-    pub const LITTLE_ENIAN: EndianAlias = @fromBackingInt(@backingInt(Endian.little));
+    pub const LITTLE_ENDIAN: EndianAlias = @fromBackingInt(@backingInt(Endian.little));
     pub const NATIVE_ENDIAN: EndianAlias = @fromBackingInt(@backingInt(Endian.native));
     pub const FOREIGN_ENDIAN: EndianAlias = @fromBackingInt(@backingInt(Endian.foreign));
     pub const IGNORE_ENDIAN: EndianAlias = @fromBackingInt(@backingInt(Endian.native));
@@ -412,6 +412,26 @@ const EndianAlias = enum(std.meta.Tag(std.lang.Endian)) {
     pub inline fn order_to_native(comptime data: EndianAlias) Order {
         return if (comptime data != native) .REVERSE else .SAME_ORDER;
     }
+};
+
+const EncodingAlias = enum(u8) {
+    LITTLE_ENDIAN = 0,
+    BIG_ENDIAN = 1,
+    VARINT = 2,
+    VARINT_ZIGZAG = 3,
+
+    pub const NATIVE_ENDIAN: EncodingAlias = if (Endian.native == .little) EncodingAlias.LITTLE_ENDIAN else EncodingAlias.BIG_ENDIAN;
+    pub const FOREIGN_ENDIAN: EncodingAlias = if (Endian.native == .little) EncodingAlias.BIG_ENDIAN else EncodingAlias.LITTLE_ENDIAN;
+    pub const BE = EncodingAlias.BIG_ENDIAN;
+    pub const LE = EncodingAlias.LITTLE_ENDIAN;
+    pub const NE = EncodingAlias.NATIVE_ENDIAN;
+    pub const FE = EncodingAlias.FOREIGN_ENDIAN;
+    pub const CANNONICAL = EncodingAlias.LITTLE_ENDIAN;
+    pub const NATIVE = EncodingAlias.NATIVE_ENDIAN;
+    pub const FOREIGN = EncodingAlias.FOREIGN_ENDIAN;
+    pub const LITTLE = EncodingAlias.LITTLE_ENDIAN;
+    pub const BIG = EncodingAlias.BIG_ENDIAN;
+    pub const ZIGZAG = EncodingAlias.VARINT_ZIGZAG;
 };
 
 pub const ReadOpUsage = enum {
@@ -2492,7 +2512,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             }
             if (comptime USAGE == .VIEW and ADVANCE == .ADVANCE_READ_POS) assert_no_read_remove(@src());
             if (comptime IS_VARINT) {
-                ct_assert_with_reason(AS_UINT.CAN_TREAT_AS_UINT, @src(), "cannot read a VarInt encoding into type `{s}` because it can't be converted to an unigned integer, or array of unsigned integers", .{@typeName(T)});
+                ct_assert_with_reason(AS_UINT.CAN_TREAT_AS_UINT, @src(), "cannot read a VarInt encoding into type `{s}` because it can't be converted to an unsigned integer, or array of unsigned integers", .{@typeName(T)});
             }
             self.err_info = null;
             if (comptime IS_STATIC_LEN and ORDER == .REVERSE and !AS_UINT.CAN_TREAT_AS_UINT) {
