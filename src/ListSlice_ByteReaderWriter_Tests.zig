@@ -99,10 +99,10 @@ test "ByteReaderWriter -> typed reads and endianness across slices" {
     var rw = RW.init(&list, {}, {}, .{});
 
     var v: u16 = 0;
-    try rw.read_type(u16, .NATIVE_ENDIAN, &v);
+    _ = try rw.read_type(u16, .NATIVE_ENDIAN, &v);
     try Test.expect_equal_src(v, @as(u16, 0x1234), @src(), "native endian u16", .{});
     try Test.expect_equal_src(rw.local_read_pos, 2, @src(), "read_type advances", .{});
-    try rw.read_type(u16, .BIG_ENDIAN, &v);
+    _ = try rw.read_type(u16, .BIG_ENDIAN, &v);
     try Test.expect_equal_src(v, @as(u16, 0x1234), @src(), "big endian u16", .{});
 
     {
@@ -114,7 +114,7 @@ test "ByteReaderWriter -> typed reads and endianness across slices" {
         for ([_]u8{ 0x12, 0x34 }) |b| rlist.append_one_assume_cap(b);
         var rrw = RWR.init(&rlist, {}, {}, .{});
         var rv: u16 = 0;
-        try rrw.read_type(u16, .BIG_ENDIAN, &rv);
+        _ = try rrw.read_type(u16, .BIG_ENDIAN, &rv);
         try Test.expect_equal_src(rv, @as(u16, 0x1234), @src(), "ring big endian u16", .{});
     }
 
@@ -125,7 +125,7 @@ test "ByteReaderWriter -> typed reads and endianness across slices" {
         for (1..11) |i| appendBeU32(&alist, @intCast(i));
         var arw = RW.init(&alist, {}, {}, .{});
         var arr: Arr = undefined;
-        try arw.read_type(Arr, .BIG_ENDIAN, &arr);
+        _ = try arw.read_type(Arr, .BIG_ENDIAN, &arr);
         for (1..11) |i| {
             try Test.expect_equal_src(arr[i - 1], @as(u32, @intCast(i)), @src(), "serial array per-element swap", .{});
         }
@@ -140,7 +140,7 @@ test "ByteReaderWriter -> typed reads and endianness across slices" {
         for (1..5) |i| appendBeU32(&rlist, @intCast(i));
         var rrw = RWR.init(&rlist, {}, {}, .{});
         var arr: [4]u32 = undefined;
-        try rrw.read_type(@TypeOf(arr), .BIG_ENDIAN, &arr);
+        _ = try rrw.read_type(@TypeOf(arr), .BIG_ENDIAN, &arr);
         for (1..5) |i| {
             try Test.expect_equal_src(arr[i - 1], @as(u32, @intCast(i)), @src(), "ring array per-element swap", .{});
         }
@@ -157,7 +157,7 @@ test "ByteReaderWriter -> typed reads and endianness across slices" {
         try Test.expect_equal_src(prw.err_info.?.op, Op.READ_TYPE, @src(), "unsupported reverse op", .{});
         try Test.expect_equal_src(std.meta.activeTag(prw.err_info.?.info), .REVERSE_ENDIAN_UNSUPPORTED_TYPE, @src(), "unsupported reverse error kind", .{});
         try Test.expect_equal_src(prw.local_read_pos, 0, @src(), "unsupported reverse preserves pos", .{});
-        try prw.read_type(Pair, .NATIVE_ENDIAN, &pair);
+        _ = try prw.read_type(Pair, .NATIVE_ENDIAN, &pair);
         try Test.expect_equal_src(pair.a, @as(u16, 1), @src(), "same-order struct field a", .{});
         try Test.expect_equal_src(pair.b, @as(u16, 2), @src(), "same-order struct field b", .{});
     }
@@ -168,10 +168,10 @@ test "ByteReaderWriter -> typed reads and endianness across slices" {
     for (data) |b| plist.append_one_assume_cap(b);
     var prw = RW.init(&plist, {}, {}, .{});
     var pv: u16 = 0;
-    try prw.peek_type(u16, .NATIVE_ENDIAN, &pv);
+    _ = try prw.peek_type(u16, .NATIVE_ENDIAN, &pv);
     try Test.expect_equal_src(pv, @as(u16, 0x1234), @src(), "peek_type value", .{});
     try Test.expect_equal_src(prw.local_read_pos, 0, @src(), "peek_type preserves pos", .{});
-    try prw.skip_read_type(u16, .NATIVE_ENDIAN);
+    _ = try prw.skip_read_type(u16, .NATIVE_ENDIAN);
     try Test.expect_equal_src(prw.local_read_pos, 2, @src(), "skip_read_type advances", .{});
 }
 
@@ -188,23 +188,23 @@ test "ByteReaderWriter -> varints, overflow, and skip" {
 
     var v16: u16 = 0;
     const peeked = try rw.peek_type(u16, .VARINT, &v16);
-    try Test.expect_equal_src(peeked, 3, @src(), "peek_type_varint count", .{});
+    try Test.expect_equal_src(peeked.bytes, 3, @src(), "peek_type_varint count", .{});
     try Test.expect_equal_src(v16, @as(u16, 40000), @src(), "peek_type_varint value", .{});
     try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "peek_type_varint preserves pos", .{});
 
     const n1 = try rw.read_type(u16, .VARINT, &v16);
-    try Test.expect_equal_src(n1, 3, @src(), "u16 varint byte count", .{});
+    try Test.expect_equal_src(n1.bytes, 3, @src(), "u16 varint byte count", .{});
     try Test.expect_equal_src(v16, @as(u16, 40000), @src(), "u16 varint value", .{});
     try Test.expect_equal_src(rw.local_read_pos, 3, @src(), "u16 varint advances", .{});
 
     var v8: u8 = 0;
     const n2 = try rw.read_type(u8, .VARINT, &v8);
-    try Test.expect_equal_src(n2, 2, @src(), "u8 varint byte count", .{});
+    try Test.expect_equal_src(n2.bytes, 2, @src(), "u8 varint byte count", .{});
     try Test.expect_equal_src(v8, @as(u8, 255), @src(), "u8 varint value", .{});
 
     var vi: i16 = 0;
     const n3 = try rw.read_type(i16, .VARINT_ZIGZAG, &vi);
-    try Test.expect_equal_src(n3, 1, @src(), "zigzag varint byte count", .{});
+    try Test.expect_equal_src(n3.bytes, 1, @src(), "zigzag varint byte count", .{});
     try Test.expect_equal_src(vi, @as(i16, -2), @src(), "zigzag varint value", .{});
     try Test.expect_equal_src(rw.local_read_pos, 6, @src(), "varints advance", .{});
 
@@ -216,7 +216,7 @@ test "ByteReaderWriter -> varints, overflow, and skip" {
 
     _ = try rw.seek_read_absolute(0, .CLAMP_SEEK_WITHIN_LIMITS);
     const skipped = try rw.skip_read_type(u16, .VARINT);
-    try Test.expect_equal_src(skipped, 3, @src(), "skip_read_type_varint count", .{});
+    try Test.expect_equal_src(skipped.bytes, 3, @src(), "skip_read_type_varint count", .{});
     try Test.expect_equal_src(rw.local_read_pos, 3, @src(), "skip_read_type_varint advances", .{});
 
     {
@@ -226,7 +226,7 @@ test "ByteReaderWriter -> varints, overflow, and skip" {
         var arw = RW.init(&alist, {}, {}, .{});
         var arr: [2]u8 = .{ 0, 0 };
         const an = try arw.read_type([2]u8, .VARINT, &arr);
-        try Test.expect_equal_src(an, 2, @src(), "array varint count", .{});
+        try Test.expect_equal_src(an.bytes, 2, @src(), "array varint count", .{});
         try Test.expect_slices_equal_t_src(u8, &arr, &.{ 1, 2 }, @src(), "array varint values", .{});
     }
 }
@@ -244,7 +244,7 @@ test "ByteReaderWriter -> reads and varints across ring buffer wrap" {
 
         var v: u16 = 0;
         const n = try rw.read_type(u16, .VARINT, &v);
-        try Test.expect_equal_src(n, 3, @src(), "ring varint count", .{});
+        try Test.expect_equal_src(n.bytes, 3, @src(), "ring varint count", .{});
         try Test.expect_equal_src(v, @as(u16, 40000), @src(), "ring varint value", .{});
         try Test.expect_equal_src(rw.local_read_pos, 3, @src(), "ring varint advances", .{});
     }
@@ -280,7 +280,7 @@ test "ByteReaderWriter -> source stream fills reads, varints, and seeks" {
         var rw = RW.init(&list, alloc, &source_reader, .{});
         var v: u16 = 0;
         const n = try rw.read_type(u16, .VARINT, &v);
-        try Test.expect_equal_src(n, 3, @src(), "stream varint count", .{});
+        try Test.expect_equal_src(n.bytes, 3, @src(), "stream varint count", .{});
         try Test.expect_equal_src(v, @as(u16, 40000), @src(), "stream varint value", .{});
         try Test.expect_equal_src(list.get_len(), 3, @src(), "stream varint filled list", .{});
         try Test.expect_equal_src(rw.local_read_pos, 3, @src(), "stream varint advances", .{});
@@ -395,7 +395,7 @@ test "ByteReaderWriter -> typed up-to-n operations, views, and partial results" 
         var rw = RW.init(&fixed_list, {}, {}, .{});
         var vals: [5]u16 = undefined;
         const n = try rw.read_up_to_n_types(u16, .BIG_ENDIAN, 5, &vals);
-        try Test.expect_equal_src(n, 3, @src(), "read_up_to_n_types partial count", .{});
+        try Test.expect_equal_src(n.elems, 3, @src(), "read_up_to_n_types partial count", .{});
         try Test.expect_equal_src(vals[0], @as(u16, 0x1122), @src(), "read_up_to_n_types elem 0", .{});
         try Test.expect_equal_src(vals[1], @as(u16, 0x3344), @src(), "read_up_to_n_types elem 1", .{});
         try Test.expect_equal_src(vals[2], @as(u16, 0x5566), @src(), "read_up_to_n_types elem 2", .{});
@@ -405,14 +405,14 @@ test "ByteReaderWriter -> typed up-to-n operations, views, and partial results" 
         var rw = RW.init(&fixed_list, {}, {}, .{});
         var vals: [5]u16 = undefined;
         const n = try rw.peek_up_to_n_types(u16, .BIG_ENDIAN, 5, &vals);
-        try Test.expect_equal_src(n, 3, @src(), "peek_up_to_n_types partial count", .{});
+        try Test.expect_equal_src(n.elems, 3, @src(), "peek_up_to_n_types partial count", .{});
         try Test.expect_equal_src(vals[1], @as(u16, 0x3344), @src(), "peek_up_to_n_types elem 1", .{});
         try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "peek_up_to_n_types preserves pos", .{});
     }
     {
         var rw = RW.init(&fixed_list, {}, {}, .{});
         const n = try rw.skip_read_up_to_n_types(u16, .NATIVE_ENDIAN, 5);
-        try Test.expect_equal_src(n, 3, @src(), "skip_read_up_to_n_types partial count", .{});
+        try Test.expect_equal_src(n.elems, 3, @src(), "skip_read_up_to_n_types partial count", .{});
         try Test.expect_equal_src(rw.local_read_pos, 6, @src(), "skip_read_up_to_n_types advances", .{});
     }
     {
@@ -510,20 +510,20 @@ test "ByteReaderWriter -> exact n types operations and error position preservati
     {
         var rw = RW.init(&fixed_list, {}, {}, .{});
         var vals: [4]u16 = undefined;
-        try Test.expect_equal_src(try rw.read_n_types(u16, .BIG_ENDIAN, 2, &vals), 2, @src(), "read_n_types count", .{});
+        try Test.expect_equal_src((try rw.read_n_types(u16, .BIG_ENDIAN, 2, &vals)).elems, 2, @src(), "read_n_types count", .{});
         try Test.expect_equal_src(vals[1], @as(u16, 0x3344), @src(), "read_n_types val 1", .{});
         try Test.expect_equal_src(rw.local_read_pos, 4, @src(), "read_n_types advances", .{});
     }
     {
         var rw = RW.init(&fixed_list, {}, {}, .{});
         var vals: [4]u16 = undefined;
-        try Test.expect_equal_src(try rw.peek_n_types(u16, .BIG_ENDIAN, 2, &vals), 2, @src(), "peek_n_types count", .{});
+        try Test.expect_equal_src((try rw.peek_n_types(u16, .BIG_ENDIAN, 2, &vals)).elems, 2, @src(), "peek_n_types count", .{});
         try Test.expect_equal_src(vals[1], @as(u16, 0x3344), @src(), "peek_n_types val 1", .{});
         try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "peek_n_types preserves pos", .{});
     }
     {
         var rw = RW.init(&fixed_list, {}, {}, .{});
-        try Test.expect_equal_src(try rw.skip_read_n_types(u16, .NATIVE_ENDIAN, 2), 2, @src(), "skip_read_n_types count", .{});
+        try Test.expect_equal_src((try rw.skip_read_n_types(u16, .NATIVE_ENDIAN, 2)).elems, 2, @src(), "skip_read_n_types count", .{});
         try Test.expect_equal_src(rw.local_read_pos, 4, @src(), "skip_read_n_types advances", .{});
     }
     {
@@ -662,30 +662,30 @@ test "ByteReaderWriter -> generic read_op quantities and locations" {
         var rw = RW.init(&list, {}, {}, .{});
         var out: [16]u8 = @splat(0xAA);
 
-        const exact = try rw.read_op(.COPY, .bytes(), .EXACTLY, 3, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const exact = try rw.read_op(.COPY, .bytes(), .EXACTLY, 3, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(exact.bytes, 3, @src(), "read_op exact bytes", .{});
         try Test.expect_equal_src(exact.elems, 3, @src(), "read_op exact elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..3], data[0..3], @src(), "read_op exact data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 3, @src(), "read_op exact advances", .{});
 
-        const kept = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_READ_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
+        const kept = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(kept.bytes, 2, @src(), "read_op kept bytes", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..2], data[3..5], @src(), "read_op kept data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 3, @src(), "read_op kept preserves pos", .{});
 
-        const up = try rw.read_op(.COPY, .bytes(), .UP_TO, 100, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const up = try rw.read_op(.COPY, .bytes(), .UP_TO, 100, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(up.bytes, 5, @src(), "read_op up_to bytes", .{});
         try Test.expect_equal_src(up.elems, 5, @src(), "read_op up_to elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..5], data[3..8], @src(), "read_op up_to data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 8, @src(), "read_op up_to advances", .{});
 
-        const zero = try rw.read_op(.COPY, .bytes(), .UP_TO, 0, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const zero = try rw.read_op(.COPY, .bytes(), .UP_TO, 0, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(zero.bytes, 0, @src(), "read_op zero bytes", .{});
         try Test.expect_equal_src(zero.elems, 0, @src(), "read_op zero elems", .{});
         try Test.expect_equal_src(rw.local_read_pos, 8, @src(), "read_op zero preserves end pos", .{});
 
         _ = try rw.seek_read_absolute(1, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
-        const to_end = try rw.read_op(.COPY, .bytes(), .UNTIL_END_OF_DATA, {}, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const to_end = try rw.read_op(.COPY, .bytes(), .UNTIL_END_OF_DATA, {}, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(to_end.bytes, 7, @src(), "read_op until end bytes", .{});
         try Test.expect_equal_src(to_end.elems, 7, @src(), "read_op until end elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..7], data[1..8], @src(), "read_op until end data", .{});
@@ -766,60 +766,60 @@ test "ByteReaderWriter -> generic read_op quantities and locations" {
         var rw = RW.init(&list, {}, {}, .{});
         var out: [16]u8 = @splat(0);
 
-        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_ABSOLUTE_INDEX, 2, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
+        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_ABSOLUTE_INDEX, 2, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
         try Test.expect_slices_equal_t_src(u8, out[0..2], data[2..4], @src(), "read_op at absolute index", .{});
 
-        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_OFFSET_FROM_DATA_START, 6, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
+        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_OFFSET_FROM_DATA_START, 6, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
         try Test.expect_slices_equal_t_src(u8, out[0..2], data[6..8], @src(), "read_op at offset from data start", .{});
 
-        const at_end = try rw.read_op(.COPY, .bytes(), .UP_TO, 4, .AT_DATA_END, {}, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
+        const at_end = try rw.read_op(.COPY, .bytes(), .UP_TO, 4, .AT_DATA_END, {}, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(at_end.bytes, 0, @src(), "read_op at data end bytes", .{});
         try Test.expect_equal_src(at_end.elems, 0, @src(), "read_op at data end elems", .{});
 
-        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_OFFSET_FROM_DATA_END, -2, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
+        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_OFFSET_FROM_DATA_END, -2, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
         try Test.expect_slices_equal_t_src(u8, out[0..2], data[6..8], @src(), "read_op at signed offset from data end", .{});
 
-        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_NEG_OFFSET_FROM_DATA_END, 2, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
+        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_NEG_OFFSET_FROM_DATA_END, 2, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
         try Test.expect_slices_equal_t_src(u8, out[0..2], data[6..8], @src(), "read_op at negative offset from data end", .{});
 
-        try Test.expect_specific_err_union_src(rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_POS_OFFSET_FROM_DATA_END, 2, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, @src(), "read_op beyond data end", .{});
+        try Test.expect_specific_err_union_src(rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_POS_OFFSET_FROM_DATA_END, 2, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_SEEK_READ_BEYOND_DATA_END, @src(), "read_op beyond data end", .{});
         try Test.expect_equal_src(rw.err_info.?.op, Op.READ_OP, @src(), "read_op beyond end error op", .{});
         try Test.expect_equal_src(std.meta.activeTag(rw.err_info.?.info), .SEEK_READ_BEYOND_DATA_END, @src(), "read_op beyond end error info", .{});
 
         rw.local_read_pos = 4;
-        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_READ_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
+        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
         try Test.expect_slices_equal_t_src(u8, out[0..2], data[4..6], @src(), "read_op at read pos", .{});
 
-        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_OFFSET_FROM_READ_POS, -1, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
+        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_OFFSET_FROM_READ_POS, -1, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
         try Test.expect_slices_equal_t_src(u8, out[0..2], data[3..5], @src(), "read_op at signed offset from read pos", .{});
 
-        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_POS_OFFSET_FROM_READ_POS, 2, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
+        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_POS_OFFSET_FROM_READ_POS, 2, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
         try Test.expect_slices_equal_t_src(u8, out[0..2], data[6..8], @src(), "read_op at positive offset from read pos", .{});
 
-        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_NEG_OFFSET_FROM_READ_POS, 3, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
+        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_NEG_OFFSET_FROM_READ_POS, 3, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
         try Test.expect_slices_equal_t_src(u8, out[0..2], data[1..3], @src(), "read_op at negative offset from read pos", .{});
 
-        try Test.expect_specific_err_union_src(rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_NEG_OFFSET_FROM_READ_POS, 5, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, @src(), "read_op negative offset before read pos", .{});
+        try Test.expect_specific_err_union_src(rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_NEG_OFFSET_FROM_READ_POS, 5, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, @src(), "read_op negative offset before read pos", .{});
         try Test.expect_equal_src(std.meta.activeTag(rw.err_info.?.info), .SEEK_READ_BEFORE_DATA_START, @src(), "read_op negative offset error info", .{});
-        try Test.expect_specific_err_union_src(rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_OFFSET_FROM_READ_POS, -5, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, @src(), "read_op signed offset before read pos", .{});
+        try Test.expect_specific_err_union_src(rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_OFFSET_FROM_READ_POS, -5, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, @src(), "read_op signed offset before read pos", .{});
 
         rw.absolute_base_pos = 4;
-        try Test.expect_specific_err_union_src(rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_ABSOLUTE_INDEX, 3, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, @src(), "read_op absolute before base pos", .{});
+        try Test.expect_specific_err_union_src(rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_ABSOLUTE_INDEX, 3, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, @src(), "read_op absolute before base pos", .{});
 
         rw.absolute_base_pos = 0;
         rw.local_read_pos = 2;
-        const to_abs = try rw.read_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 5, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const to_abs = try rw.read_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 5, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(to_abs.bytes, 3, @src(), "read_op until absolute bytes", .{});
         try Test.expect_equal_src(to_abs.elems, 3, @src(), "read_op until absolute elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..3], data[2..5], @src(), "read_op until absolute data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "read_op until absolute advances", .{});
 
-        try Test.expect_specific_err_union_src(rw.read_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 3, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_LIMIT_BEFORE_START, @src(), "read_op absolute limit before read pos", .{});
+        try Test.expect_specific_err_union_src(rw.read_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 3, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_LIMIT_BEFORE_START, @src(), "read_op absolute limit before read pos", .{});
         try Test.expect_equal_src(std.meta.activeTag(rw.err_info.?.info), .READ_LIMIT_BEFORE_START, @src(), "read_op absolute limit error info", .{});
 
         rw.absolute_base_pos = 4;
         rw.local_read_pos = 0;
-        try Test.expect_specific_err_union_src(rw.read_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 3, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_LIMIT_BEFORE_START, @src(), "read_op absolute limit before base", .{});
+        try Test.expect_specific_err_union_src(rw.read_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 3, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_LIMIT_BEFORE_START, @src(), "read_op absolute limit before base", .{});
     }
 
     {
@@ -828,30 +828,30 @@ test "ByteReaderWriter -> generic read_op quantities and locations" {
         rw.local_write_pos = 6;
         rw.local_read_pos = 2;
 
-        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
+        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
         try Test.expect_slices_equal_t_src(u8, out[0..2], data[6..8], @src(), "read_op at write pos", .{});
 
-        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_OFFSET_FROM_WRITE_POS, -2, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
+        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_OFFSET_FROM_WRITE_POS, -2, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
         try Test.expect_slices_equal_t_src(u8, out[0..2], data[4..6], @src(), "read_op at signed offset from write pos", .{});
 
-        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_POS_OFFSET_FROM_WRITE_POS, 1, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
+        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_POS_OFFSET_FROM_WRITE_POS, 1, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(out[0], data[7], @src(), "read_op at positive offset from write pos", .{});
 
-        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_NEG_OFFSET_FROM_WRITE_POS, 2, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
+        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_NEG_OFFSET_FROM_WRITE_POS, 2, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
         try Test.expect_slices_equal_t_src(u8, out[0..2], data[4..6], @src(), "read_op at negative offset from write pos", .{});
 
-        try Test.expect_specific_err_union_src(rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_NEG_OFFSET_FROM_WRITE_POS, 7, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, @src(), "read_op negative offset before write pos", .{});
+        try Test.expect_specific_err_union_src(rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_NEG_OFFSET_FROM_WRITE_POS, 7, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_SEEK_READ_BEFORE_DATA_START, @src(), "read_op negative offset before write pos", .{});
 
         rw.local_write_pos = 5;
         rw.local_read_pos = 1;
-        const to_write = try rw.read_op(.COPY, .bytes(), .UNTIL_WRITE_POSITION, {}, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const to_write = try rw.read_op(.COPY, .bytes(), .UNTIL_WRITE_POSITION, {}, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(to_write.bytes, 4, @src(), "read_op until write bytes", .{});
         try Test.expect_equal_src(to_write.elems, 4, @src(), "read_op until write elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..4], data[1..5], @src(), "read_op until write data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "read_op until write advances", .{});
 
         rw.local_read_pos = 6;
-        try Test.expect_specific_err_union_src(rw.read_op(.COPY, .bytes(), .UNTIL_WRITE_POSITION, {}, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_LIMIT_BEFORE_START, @src(), "read_op write limit before read pos", .{});
+        try Test.expect_specific_err_union_src(rw.read_op(.COPY, .bytes(), .UNTIL_WRITE_POSITION, {}, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_LIMIT_BEFORE_START, @src(), "read_op write limit before read pos", .{});
         try Test.expect_equal_src(std.meta.activeTag(rw.err_info.?.info), .READ_LIMIT_BEFORE_START, @src(), "read_op write limit error info", .{});
     }
 }
@@ -869,36 +869,36 @@ test "ByteReaderWriter -> generic read_op delimiters and delimiter patterns" {
         var rw = RW.init(&list, {}, {}, .{});
         var out: [16]u8 = @splat(0);
 
-        const inc = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_INCLUDED, 2, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const inc = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_INCLUDED, 2, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(inc.bytes, 2, @src(), "delimiter included bytes", .{});
         try Test.expect_equal_src(inc.elems, 2, @src(), "delimiter included elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..2], data[0..2], @src(), "delimiter included data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 2, @src(), "delimiter included advances", .{});
 
-        const exc = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_EXCLUDED, 3, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const exc = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_EXCLUDED, 3, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(exc.bytes, 2, @src(), "delimiter excluded bytes", .{});
         try Test.expect_equal_src(exc.elems, 2, @src(), "delimiter excluded elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..2], data[2..4], @src(), "delimiter excluded data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 4, @src(), "delimiter excluded advances", .{});
 
-        const at_delim = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_INCLUDED, 3, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const at_delim = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_INCLUDED, 3, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(at_delim.bytes, 1, @src(), "delimiter at cursor included bytes", .{});
         try Test.expect_equal_src(out[0], 3, @src(), "delimiter at cursor included data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "delimiter at cursor advances", .{});
 
         rw.local_read_pos = 0;
-        const exc_at_start = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_EXCLUDED, 1, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const exc_at_start = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_EXCLUDED, 1, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(exc_at_start.bytes, 0, @src(), "delimiter at start excluded bytes", .{});
         try Test.expect_equal_src(exc_at_start.elems, 0, @src(), "delimiter at start excluded elems", .{});
         try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "delimiter at start excluded keeps pos", .{});
 
-        const inc_at_start = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_INCLUDED, 1, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const inc_at_start = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_INCLUDED, 1, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(inc_at_start.bytes, 1, @src(), "delimiter at start included bytes", .{});
         try Test.expect_equal_src(out[0], 1, @src(), "delimiter at start included data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 1, @src(), "delimiter at start included advances", .{});
 
         rw.local_read_pos = 0;
-        const absent = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_EXCLUDED, 99, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const absent = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_EXCLUDED, 99, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(absent.bytes, data.len, @src(), "absent delimiter consumes all bytes", .{});
         try Test.expect_equal_src(absent.elems, data.len, @src(), "absent delimiter consumes all elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..data.len], data[0..], @src(), "absent delimiter data", .{});
@@ -915,31 +915,31 @@ test "ByteReaderWriter -> generic read_op delimiters and delimiter patterns" {
         var out: [16]u8 = @splat(0);
         const pattern = [_]u8{ 1, 2, 1, 3 };
 
-        const excl = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_EXCLUDED, pattern[0..], .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const excl = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_EXCLUDED, pattern[0..], .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(excl.bytes, 2, @src(), "pattern excluded overlapping bytes", .{});
         try Test.expect_equal_src(excl.elems, 2, @src(), "pattern excluded overlapping elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..2], data[0..2], @src(), "pattern excluded overlapping data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 2, @src(), "pattern excluded stops at match start", .{});
 
         rw.local_read_pos = 0;
-        const incl = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_INCLUDED, pattern[0..], .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const incl = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_INCLUDED, pattern[0..], .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(incl.bytes, 6, @src(), "pattern included overlapping bytes", .{});
         try Test.expect_equal_src(incl.elems, 6, @src(), "pattern included overlapping elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..6], data[0..6], @src(), "pattern included overlapping data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 6, @src(), "pattern included includes entire pattern", .{});
 
         rw.local_read_pos = 0;
-        const at_start_excl = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_EXCLUDED, &.{ 1, 2 }, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const at_start_excl = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_EXCLUDED, &.{ 1, 2 }, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(at_start_excl.bytes, 0, @src(), "pattern at start excluded bytes", .{});
         try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "pattern at start excluded keeps pos", .{});
 
-        const at_start_incl = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_INCLUDED, &.{ 1, 2 }, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const at_start_incl = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_INCLUDED, &.{ 1, 2 }, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(at_start_incl.bytes, 2, @src(), "pattern at start included bytes", .{});
         try Test.expect_equal_src(at_start_incl.elems, 2, @src(), "pattern at start included elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..2], data[0..2], @src(), "pattern at start included data", .{});
 
         rw.local_read_pos = 0;
-        const absent = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_EXCLUDED, &.{ 9, 9 }, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const absent = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_EXCLUDED, &.{ 9, 9 }, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(absent.bytes, data.len, @src(), "absent pattern consumes all bytes", .{});
         try Test.expect_equal_src(absent.elems, data.len, @src(), "absent pattern consumes all elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..data.len], data[0..], @src(), "absent pattern data", .{});
@@ -947,7 +947,7 @@ test "ByteReaderWriter -> generic read_op delimiters and delimiter patterns" {
 
         rw.local_read_pos = 0;
         const empty_pattern: []const u8 = &.{};
-        const empty_res = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_INCLUDED, empty_pattern, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const empty_res = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_INCLUDED, empty_pattern, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(empty_res.bytes, 0, @src(), "empty pattern bytes", .{});
         try Test.expect_equal_src(empty_res.elems, 0, @src(), "empty pattern elems", .{});
         try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "empty pattern preserves pos", .{});
@@ -1069,7 +1069,7 @@ test "ByteReaderWriter -> generic read_op delimiters and delimiter patterns" {
         var rw = RWR.init(&list, {}, {}, .{});
         var out: [16]u8 = @splat(0);
 
-        const delim = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_EXCLUDED, 7, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const delim = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_EXCLUDED, 7, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(delim.bytes, 6, @src(), "ring delimiter bytes", .{});
         try Test.expect_equal_src(delim.elems, 6, @src(), "ring delimiter elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..6], data[0..6], @src(), "ring delimiter data", .{});
@@ -1077,13 +1077,13 @@ test "ByteReaderWriter -> generic read_op delimiters and delimiter patterns" {
 
         rw.local_read_pos = 0;
         const pattern = [_]u8{ 1, 2, 3 };
-        const pat_excl = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_EXCLUDED, pattern[0..], .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const pat_excl = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_EXCLUDED, pattern[0..], .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(pat_excl.bytes, 3, @src(), "ring pattern excluded bytes", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..3], data[0..3], @src(), "ring pattern excluded data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 3, @src(), "ring pattern excluded advances", .{});
 
         rw.local_read_pos = 0;
-        const pat_incl = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_INCLUDED, pattern[0..], .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const pat_incl = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_INCLUDED, pattern[0..], .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(pat_incl.bytes, 6, @src(), "ring pattern included bytes", .{});
         try Test.expect_equal_src(pat_incl.elems, 6, @src(), "ring pattern included elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..6], data[0..6], @src(), "ring pattern included data", .{});
@@ -1102,23 +1102,23 @@ test "ByteReaderWriter -> generic read_op usages and encodings" {
 
     {
         var rw = RW.init(&list, {}, {}, .{});
-        const ign = try rw.read_op(.IGNORE, .bytes(), .UNTIL_DELIMITER_EXCLUDED, 40, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, {});
+        const ign = try rw.read_op(.IGNORE, .bytes(), .UNTIL_DELIMITER_EXCLUDED, 40, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, {});
         try Test.expect_equal_src(ign.bytes, 3, @src(), "read_op ignore delimiter bytes", .{});
         try Test.expect_equal_src(ign.elems, 3, @src(), "read_op ignore delimiter elems", .{});
         try Test.expect_equal_src(rw.local_read_pos, 3, @src(), "read_op ignore advances", .{});
 
         const pattern = [_]u8{ 50, 60 };
-        const vres = try rw.read_op(.VIEW, .bytes(), .UNTIL_DELIMITER_PATTERN_EXCLUDED, pattern[0..], .AT_READ_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, {});
+        const vres = try rw.read_op(.VIEW, .bytes(), .UNTIL_DELIMITER_PATTERN_EXCLUDED, pattern[0..], .AT_READ_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, {});
         try Test.expect_equal_src(vres.bytes, 1, @src(), "read_op view pattern bytes", .{});
         try Test.expect_equal_src(vres.elems, 1, @src(), "read_op view pattern elems", .{});
         try Test.expect_slices_equal_t_src(u8, vres.view, data[3..4], @src(), "read_op view pattern data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 3, @src(), "read_op view pattern preserves pos", .{});
 
-        const vraw = try rw.read_op(.VIEW, .bytes(), .EXACTLY, 3, .AT_DATA_START, {}, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, {});
+        const vraw = try rw.read_op(.VIEW, .bytes(), .EXACTLY, 3, .AT_DATA_START, {}, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, {});
         try Test.expect_equal_src(vraw.bytes, 3, @src(), "read_op view bytes", .{});
         try Test.expect_slices_equal_t_src(u8, vraw.view, data[0..3], @src(), "read_op view bytes data", .{});
 
-        const v8 = try rw.read_op(.VIEW, .types(u8), .EXACTLY, 3, .AT_DATA_START, {}, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, {});
+        const v8 = try rw.read_op(.VIEW, .types(u8), .EXACTLY, 3, .AT_DATA_START, {}, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, {});
         try Test.expect_equal_src(v8.bytes, 3, @src(), "read_op view u8 bytes", .{});
         try Test.expect_equal_src(v8.elems, 3, @src(), "read_op view u8 elems", .{});
         try Test.expect_equal_src(v8.view.len, 3, @src(), "read_op view u8 len", .{});
@@ -1186,14 +1186,14 @@ test "ByteReaderWriter -> generic read_op with source stream and remove mode" {
         var rw = RW_STREAM.init(&list, alloc, &source_reader, .{});
         var out: [8]u8 = @splat(0);
 
-        const delim = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_INCLUDED, 3, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
+        const delim = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_INCLUDED, 3, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
         try Test.expect_equal_src(delim.bytes, 3, @src(), "stream delimiter bytes", .{});
         try Test.expect_equal_src(delim.elems, 3, @src(), "stream delimiter elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..3], &.{ 1, 2, 3 }, @src(), "stream delimiter data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 3, @src(), "stream delimiter advances", .{});
         try Test.expect_equal_src(list.get_len(), 3, @src(), "stream delimiter filled list", .{});
 
-        const rest = try rw.read_op(.COPY, .bytes(), .UP_TO, 10, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
+        const rest = try rw.read_op(.COPY, .bytes(), .UP_TO, 10, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
         try Test.expect_equal_src(rest.bytes, 3, @src(), "stream up_to bytes", .{});
         try Test.expect_equal_src(rest.elems, 3, @src(), "stream up_to elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..3], &.{ 9, 4, 5 }, @src(), "stream up_to data", .{});
@@ -1212,14 +1212,14 @@ test "ByteReaderWriter -> generic read_op with source stream and remove mode" {
         var out: [8]u8 = @splat(0);
         const pattern = [_]u8{ 2, 3 };
 
-        const excl = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_EXCLUDED, pattern[0..], .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
+        const excl = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_EXCLUDED, pattern[0..], .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
         try Test.expect_equal_src(excl.bytes, 1, @src(), "stream pattern excluded bytes", .{});
         try Test.expect_equal_src(excl.elems, 1, @src(), "stream pattern excluded elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..1], &.{1}, @src(), "stream pattern excluded data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 1, @src(), "stream pattern excluded advances", .{});
         try Test.expect_equal_src(list.get_len(), 3, @src(), "stream pattern filled list", .{});
 
-        const incl = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_INCLUDED, pattern[0..], .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
+        const incl = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_INCLUDED, pattern[0..], .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
         try Test.expect_equal_src(incl.bytes, 2, @src(), "stream pattern included bytes", .{});
         try Test.expect_equal_src(incl.elems, 2, @src(), "stream pattern included elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..2], &.{ 2, 3 }, @src(), "stream pattern included data", .{});
@@ -1237,7 +1237,7 @@ test "ByteReaderWriter -> generic read_op with source stream and remove mode" {
         var rw = RW_STREAM.init(&list, alloc, &source_reader, .{});
         var out: [8]u8 = @splat(0);
 
-        const no_stream = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_INCLUDED, 9, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, .DO_NOT_STREAM_IN_DATA, .{ .dest = &out });
+        const no_stream = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_INCLUDED, 9, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, .DO_NOT_STREAM_IN_DATA, .{ .dest = &out });
         try Test.expect_equal_src(no_stream.bytes, 2, @src(), "no-stream read bytes", .{});
         try Test.expect_equal_src(no_stream.elems, 2, @src(), "no-stream read elems", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..2], &.{ 1, 2 }, @src(), "no-stream read data", .{});
@@ -1260,7 +1260,7 @@ test "ByteReaderWriter -> generic read_op with source stream and remove mode" {
     var rw = RW_REMOVE.init(&list, {}, {}, .{});
     var out: [8]u8 = @splat(0);
 
-    const first = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_EXCLUDED, 4, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+    const first = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_EXCLUDED, 4, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
     try Test.expect_equal_src(first.bytes, 3, @src(), "remove-mode read_op bytes", .{});
     try Test.expect_equal_src(first.elems, 3, @src(), "remove-mode read_op elems", .{});
     try Test.expect_slices_equal_t_src(u8, out[0..3], data[0..3], @src(), "remove-mode read_op data", .{});
@@ -1269,7 +1269,7 @@ test "ByteReaderWriter -> generic read_op with source stream and remove mode" {
     try Test.expect_equal_src(rw.absolute_base_pos, 3, @src(), "remove-mode read_op base advanced", .{});
     try Test.expect_equal_src(rw.local_read_pos, 0, @src(), "remove-mode read_op local pos reset", .{});
 
-    const second = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+    const second = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
     try Test.expect_equal_src(second.bytes, 2, @src(), "remove-mode read_op second bytes", .{});
     try Test.expect_slices_equal_t_src(u8, out[0..2], data[3..5], @src(), "remove-mode read_op second data", .{});
     try Test.expect_equal_src(list.get_len(), 1, @src(), "remove-mode read_op second list shortened", .{});
@@ -1295,18 +1295,18 @@ test "ByteReaderWriter -> generic read_op clamped locations and start offset" {
         var out: [8]u8 = @splat(0);
         rw.local_read_pos = 5;
 
-        const back = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_NEG_OFFSET_FROM_DATA_END_CLAMPED, 100, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const back = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_NEG_OFFSET_FROM_DATA_END_CLAMPED, 100, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_slices_equal_t_src(u8, out[0..2], data[0..2], @src(), "clamped backward read data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 2, @src(), "clamped backward read advances from clamped start", .{});
         try Test.expect_equal_src(@as(i64, @intCast(back.offset_from_original_pos_to_start_pos)), -5, @src(), "clamped backward start offset", .{});
 
         rw.local_read_pos = 1;
-        const back2 = try rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_OFFSET_FROM_READ_POS_CLAMPED, -10, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const back2 = try rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_OFFSET_FROM_READ_POS_CLAMPED, -10, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(out[0], data[0], @src(), "clamped signed backward read data", .{});
         try Test.expect_equal_src(@as(i64, @intCast(back2.offset_from_original_pos_to_start_pos)), -1, @src(), "clamped signed backward start offset", .{});
 
         rw.local_read_pos = 3;
-        const fwd = try rw.read_op(.COPY, .bytes(), .UP_TO, 2, .AT_ABSOLUTE_INDEX_CLAMPED, 100, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const fwd = try rw.read_op(.COPY, .bytes(), .UP_TO, 2, .AT_ABSOLUTE_INDEX_CLAMPED, 100, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(fwd.bytes, 0, @src(), "clamped forward at data end bytes", .{});
         try Test.expect_equal_src(rw.local_read_pos, 8, @src(), "clamped forward advances to data end", .{});
         try Test.expect_equal_src(@as(i64, @intCast(fwd.offset_from_original_pos_to_start_pos)), 5, @src(), "clamped forward start offset", .{});
@@ -1318,14 +1318,14 @@ test "ByteReaderWriter -> generic read_op clamped locations and start offset" {
         rw.local_write_pos = 6;
         rw.local_read_pos = 2;
 
-        const fwd = try rw.read_op(.COPY, .bytes(), .UP_TO, 2, .AT_ABSOLUTE_INDEX_CLAMPED, 100, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const fwd = try rw.read_op(.COPY, .bytes(), .UP_TO, 2, .AT_ABSOLUTE_INDEX_CLAMPED, 100, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(fwd.bytes, 0, @src(), "clamped to write pos bytes", .{});
         try Test.expect_equal_src(rw.local_read_pos, 6, @src(), "clamped to write pos advances", .{});
         try Test.expect_equal_src(@as(i64, @intCast(fwd.offset_from_original_pos_to_start_pos)), 4, @src(), "clamped to write pos offset", .{});
 
         rw.local_write_pos = 3;
         rw.local_read_pos = 2;
-        const back = try rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_OFFSET_FROM_WRITE_POS_CLAMPED, -10, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const back = try rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_OFFSET_FROM_WRITE_POS_CLAMPED, -10, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(out[0], data[0], @src(), "clamped write-relative backward data", .{});
         try Test.expect_equal_src(@as(i64, @intCast(back.offset_from_original_pos_to_start_pos)), -2, @src(), "clamped write-relative backward offset", .{});
     }
@@ -1347,7 +1347,7 @@ test "ByteReaderWriter -> generic read_op clamped locations and start offset" {
         var rw = RW_STREAM.init(&stream_list, alloc, &source_reader, .{});
         var out: [8]u8 = @splat(0);
 
-        const reached = try rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_OFFSET_FROM_DATA_END_CLAMPED, 2, .NO_ENCODING, .{}, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
+        const reached = try rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_OFFSET_FROM_DATA_END_CLAMPED, 2, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
         try Test.expect_equal_src(out[0], 5, @src(), "clamped streamed start data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 5, @src(), "clamped streamed start advances", .{});
         try Test.expect_equal_src(@as(i64, @intCast(reached.offset_from_original_pos_to_start_pos)), 4, @src(), "clamped streamed start offset", .{});
@@ -1370,7 +1370,7 @@ test "ByteReaderWriter -> generic read_op clamped locations and start offset" {
         var rw = RW_STREAM.init(&stream_list, alloc, &source_reader, .{});
         var out: [8]u8 = @splat(0);
 
-        const partial = try rw.read_op(.COPY, .bytes(), .UP_TO, 1, .AT_OFFSET_FROM_DATA_END_CLAMPED, 10, .NO_ENCODING, .{}, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
+        const partial = try rw.read_op(.COPY, .bytes(), .UP_TO, 1, .AT_OFFSET_FROM_DATA_END_CLAMPED, 10, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
         try Test.expect_equal_src(partial.bytes, 0, @src(), "clamped partial stream bytes", .{});
         try Test.expect_equal_src(stream_list.get_len(), 4, @src(), "clamped partial stream filled list", .{});
         try Test.expect_equal_src(rw.local_read_pos, 4, @src(), "clamped partial stream clamps to reached end", .{});
@@ -1390,7 +1390,7 @@ test "ByteReaderWriter -> write_op quantities, views, and ignore" {
         var w = RW.init(&list, {}, {}, .{});
         const src = [_]u8{ 1, 2, 3, 4, 5, 6 };
 
-        const exact = try w.write_op(.COPY, .bytes(), .EXACTLY, 3, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
+        const exact = try w.write_op(.COPY, .bytes(), .EXACTLY, 3, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(exact.bytes, 3, @src(), "write_op exact bytes", .{});
         try Test.expect_equal_src(exact.elems, 3, @src(), "write_op exact elems", .{});
         try Test.expect_equal_src(w.local_write_pos, 3, @src(), "write_op exact advances", .{});
@@ -1398,13 +1398,13 @@ test "ByteReaderWriter -> write_op quantities, views, and ignore" {
         try Test.expect_slices_equal_t_src(u8, list.zig_slice(0, 3), src[0..3], @src(), "write_op exact data", .{});
 
         w.local_write_pos = 0;
-        const until_abs = try w.write_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 5, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
+        const until_abs = try w.write_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 5, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(until_abs.bytes, 5, @src(), "write_op until abs bytes", .{});
         try Test.expect_slices_equal_t_src(u8, list.zig_slice(0, 5), src[0..5], @src(), "write_op until abs data", .{});
 
         var ign = RW.init(&list, {}, {}, .{});
         ign.local_write_pos = 5;
-        const ig = try ign.write_op(.IGNORE, .types(u16), .EXACTLY, 2, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, {});
+        const ig = try ign.write_op(.IGNORE, .types(u16), .EXACTLY, 2, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, {});
         try Test.expect_equal_src(ig.bytes, 4, @src(), "write_op ignore bytes", .{});
         try Test.expect_equal_src(ig.elems, 2, @src(), "write_op ignore elems", .{});
         try Test.expect_equal_src(ign.local_write_pos, 9, @src(), "write_op ignore advances", .{});
@@ -1416,7 +1416,7 @@ test "ByteReaderWriter -> write_op quantities, views, and ignore" {
         var list = L.from_slice_set_empty(buf[0..]);
         var w = RW.init(&list, {}, {}, .{});
         const src = [_]u8{ 1, 2, 3, 4, 5, 6 };
-        const up = try w.write_op(.COPY, .bytes(), .UP_TO, 6, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
+        const up = try w.write_op(.COPY, .bytes(), .UP_TO, 6, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(up.bytes, 5, @src(), "write_op up_to partial bytes", .{});
         try Test.expect_equal_src(up.elems, 5, @src(), "write_op up_to partial elems", .{});
         try Test.expect_equal_src(w.local_write_pos, 5, @src(), "write_op up_to partial advances", .{});
@@ -1428,7 +1428,7 @@ test "ByteReaderWriter -> write_op quantities, views, and ignore" {
         var buf: [7]u8 = undefined;
         var list = L.from_slice_set_empty(buf[0..]);
         var w = RW.init(&list, {}, {}, .{});
-        const free = try w.write_op(.COPY, .bytes(), .UNTIL_END_OF_FREE_SPACE, {}, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &free_src });
+        const free = try w.write_op(.COPY, .bytes(), .UNTIL_END_OF_FREE_SPACE, {}, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &free_src });
         try Test.expect_equal_src(free.bytes, 7, @src(), "write_op until free bytes", .{});
         try Test.expect_equal_src(w.local_write_pos, 7, @src(), "write_op until free advances", .{});
         try Test.expect_slices_equal_t_src(u8, list.zig_slice(0, 7), free_src[0..7], @src(), "write_op until free data", .{});
@@ -1439,11 +1439,11 @@ test "ByteReaderWriter -> write_op quantities, views, and ignore" {
         var list = L.from_slice_set_empty(buf[0..]);
         const src = [_]u8{ 10, 20, 30, 40, 50, 60 };
         var w = RRW.init(&list, {}, {}, .{});
-        const first = try w.write_op(.COPY, .bytes(), .EXACTLY, 6, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
+        const first = try w.write_op(.COPY, .bytes(), .EXACTLY, 6, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(first.bytes, 6, @src(), "write_op until read setup bytes", .{});
         w.local_write_pos = 0;
         w.local_read_pos = 4;
-        const to_read = try w.write_op(.COPY, .bytes(), .UNTIL_READ_POSITION, {}, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &[_]u8{ 7, 8, 9, 10 } });
+        const to_read = try w.write_op(.COPY, .bytes(), .UNTIL_READ_POSITION, {}, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &[_]u8{ 7, 8, 9, 10 } });
         try Test.expect_equal_src(to_read.bytes, 4, @src(), "write_op until read bytes", .{});
         try Test.expect_slices_equal_t_src(u8, list.zig_slice(0, 4), &[_]u8{ 7, 8, 9, 10 }, @src(), "write_op until read data", .{});
     }
@@ -1452,7 +1452,7 @@ test "ByteReaderWriter -> write_op quantities, views, and ignore" {
         var buf: [16]u8 = undefined;
         var list = L.from_slice_set_empty(buf[0..]);
         var w = RW.init(&list, {}, {}, .{});
-        const v = try w.write_op(.VIEW, .bytes(), .EXACTLY, 3, .AT_ABSOLUTE_INDEX, 10, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, {}, {});
+        const v = try w.write_op(.VIEW, .bytes(), .EXACTLY, 3, .AT_ABSOLUTE_INDEX, 10, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, {}, {});
         try Test.expect_equal_src(v.bytes, 3, @src(), "write_op view unused bytes", .{});
         try Test.expect_equal_src(v.view.len, 3, @src(), "write_op view unused len", .{});
         try Test.expect_equal_src(v.offset_from_original_pos_to_start_pos, 10, @src(), "write_op view unused offset", .{});
@@ -1464,10 +1464,10 @@ test "ByteReaderWriter -> write_op quantities, views, and ignore" {
         v.view[2] = 0xCC;
         var r = RR.init(&list, {}, {}, .{});
         var out: [3]u8 = @splat(0);
-        _ = try r.read_op(.COPY, .bytes(), .EXACTLY, 3, .AT_ABSOLUTE_INDEX, 10, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
+        _ = try r.read_op(.COPY, .bytes(), .EXACTLY, 3, .AT_ABSOLUTE_INDEX, 10, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, .{ .dest = &out });
         try Test.expect_slices_equal_t_src(u8, &out, &[_]u8{ 0xAA, 0xBB, 0xCC }, @src(), "write_op view filled bytes readable", .{});
 
-        const av = try w.write_op(.VIEW, .types(u16), .EXACTLY, 2, .AT_DATA_START, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, {});
+        const av = try w.write_op(.VIEW, .types(u16), .EXACTLY, 2, .AT_DATA_START, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, {});
         try Test.expect_equal_src(av.view.len, 2, @src(), "write_op view typed len", .{});
         try Test.expect_equal_src(w.local_write_pos, 4, @src(), "write_op view advance", .{});
         av.view[0] = 0x1234;
@@ -1510,73 +1510,73 @@ test "ByteReaderWriter -> write_op locations, clamping, errors, and cursor enfor
 
     {
         var w = RW.init(&list, {}, {}, .{});
-        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 2, .AT_ABSOLUTE_INDEX, 2, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
+        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 2, .AT_ABSOLUTE_INDEX, 2, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_slices_equal_t_src(u8, list.zig_slice(2, 4), &[_]u8{ 0xA0, 0xA1 }, @src(), "write_op abs index", .{});
 
-        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_OFFSET_FROM_DATA_START, 5, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
+        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_OFFSET_FROM_DATA_START, 5, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(list.get(5), 0xA0, @src(), "write_op offset from data start", .{});
 
-        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 2, .AT_DATA_END, {}, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
+        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 2, .AT_DATA_END, {}, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(list.get_len(), 10, @src(), "write_op data end grows len", .{});
         try Test.expect_slices_equal_t_src(u8, list.zig_slice(8, 10), &[_]u8{ 0xA0, 0xA1 }, @src(), "write_op data end data", .{});
 
-        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 2, .AT_OFFSET_FROM_DATA_END, -2, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
+        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 2, .AT_OFFSET_FROM_DATA_END, -2, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_slices_equal_t_src(u8, list.zig_slice(8, 10), &[_]u8{ 0xA0, 0xA1 }, @src(), "write_op signed offset from data end", .{});
 
-        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_NEG_OFFSET_FROM_DATA_END, 1, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
+        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_NEG_OFFSET_FROM_DATA_END, 1, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(list.get(9), 0xA0, @src(), "write_op neg offset from data end", .{});
 
         w.local_write_pos = 5;
-        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
+        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(list.get(5), 0xA0, @src(), "write_op at write pos", .{});
-        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_OFFSET_FROM_WRITE_POS, -2, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
+        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_OFFSET_FROM_WRITE_POS, -2, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(list.get(3), 0xA0, @src(), "write_op signed offset from write pos", .{});
-        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_POS_OFFSET_FROM_WRITE_POS, 1, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
+        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_POS_OFFSET_FROM_WRITE_POS, 1, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(list.get(6), 0xA0, @src(), "write_op pos offset from write pos", .{});
-        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_NEG_OFFSET_FROM_WRITE_POS, 2, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
+        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_NEG_OFFSET_FROM_WRITE_POS, 2, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(list.get(3), 0xA0, @src(), "write_op neg offset from write pos", .{});
 
-        const back = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_NEG_OFFSET_FROM_DATA_END_CLAMPED, 100, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
+        const back = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_NEG_OFFSET_FROM_DATA_END_CLAMPED, 100, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(list.get(0), 0xA0, @src(), "write_op clamped backward data", .{});
         try Test.expect_equal_src(@as(i64, @intCast(back.offset_from_original_pos_to_start_pos)), -5, @src(), "write_op clamped backward offset", .{});
 
-        const fwd = try w.write_op(.COPY, .bytes(), .UP_TO, 1, .AT_ABSOLUTE_INDEX_CLAMPED, 100, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
+        const fwd = try w.write_op(.COPY, .bytes(), .UP_TO, 1, .AT_ABSOLUTE_INDEX_CLAMPED, 100, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(fwd.bytes, 0, @src(), "write_op clamped forward at cap bytes", .{});
         try Test.expect_equal_src(w.local_write_pos, 12, @src(), "write_op clamped forward advances to cap", .{});
 
-        const negative_delta = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_OFFSET_FROM_DATA_START_CLAMPED, 0, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
+        const negative_delta = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_OFFSET_FROM_DATA_START_CLAMPED, 0, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(negative_delta.bytes, 1, @src(), "write_op clamped zero start bytes", .{});
     }
 
     {
         var rw = RRW.init(&list, {}, {}, .{});
         rw.local_read_pos = 4;
-        _ = try rw.write_op(.COPY, .bytes(), .EXACTLY, 2, .AT_OFFSET_FROM_READ_POS, -1, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
+        _ = try rw.write_op(.COPY, .bytes(), .EXACTLY, 2, .AT_OFFSET_FROM_READ_POS, -1, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_slices_equal_t_src(u8, list.zig_slice(3, 5), &[_]u8{ 0xA0, 0xA1 }, @src(), "write_op signed offset from read pos", .{});
-        _ = try rw.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_POS_OFFSET_FROM_READ_POS, 2, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
+        _ = try rw.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_POS_OFFSET_FROM_READ_POS, 2, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(list.get(6), 0xA0, @src(), "write_op pos offset from read pos", .{});
-        _ = try rw.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_NEG_OFFSET_FROM_READ_POS, 3, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
+        _ = try rw.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_NEG_OFFSET_FROM_READ_POS, 3, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(list.get(1), 0xA0, @src(), "write_op neg offset from read pos", .{});
     }
 
     {
         var w = RW.init(&list, {}, {}, .{});
         w.local_write_pos = 5;
-        try Test.expect_specific_err_union_src(w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_NEG_OFFSET_FROM_WRITE_POS, 10, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src }), Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, @src(), "write_op negative offset before start", .{});
+        try Test.expect_specific_err_union_src(w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_NEG_OFFSET_FROM_WRITE_POS, 10, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src }), Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, @src(), "write_op negative offset before start", .{});
         try Test.expect_equal_src(w.err_info.?.op, Op.WRITE_OP, @src(), "write_op before start op", .{});
         try Test.expect_equal_src(std.meta.activeTag(w.err_info.?.info), .SEEK_WRITE_BEFORE_DATA_START, @src(), "write_op before start info", .{});
 
-        try Test.expect_specific_err_union_src(w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_ABSOLUTE_INDEX, 20, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src }), Error.BYTE_WRITER_SEEK_WRITE_BEYOND_DATA_END, @src(), "write_op beyond cap", .{});
+        try Test.expect_specific_err_union_src(w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_ABSOLUTE_INDEX, 20, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src }), Error.BYTE_WRITER_SEEK_WRITE_BEYOND_DATA_END, @src(), "write_op beyond cap", .{});
         try Test.expect_equal_src(std.meta.activeTag(w.err_info.?.info), .SEEK_WRITE_BEYOND_DATA_END, @src(), "write_op beyond cap info", .{});
 
         w.local_write_pos = 8;
-        try Test.expect_specific_err_union_src(w.write_op(.COPY, .bytes(), .EXACTLY, 5, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src }), Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, @src(), "write_op out of space", .{});
+        try Test.expect_specific_err_union_src(w.write_op(.COPY, .bytes(), .EXACTLY, 5, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src }), Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, @src(), "write_op out of space", .{});
         try Test.expect_equal_src(w.local_write_pos, 8, @src(), "write_op out of space preserves pos", .{});
         try Test.expect_equal_src(std.meta.activeTag(w.err_info.?.info), .OUT_OF_SPACE_TO_WRITE, @src(), "write_op out of space info", .{});
         try Test.expect_equal_src(w.err_info.?.count.bytes_written, 0, @src(), "write_op out of space counts", .{});
 
         w.local_write_pos = 4;
-        try Test.expect_specific_err_union_src(w.write_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 2, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src }), Error.BYTE_WRITER_LIMIT_BEFORE_START, @src(), "write_op abs limit before start", .{});
+        try Test.expect_specific_err_union_src(w.write_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 2, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src }), Error.BYTE_WRITER_LIMIT_BEFORE_START, @src(), "write_op abs limit before start", .{});
 
         const Pair = struct { a: u16, b: u16 };
         const pairs = [_]Pair{.{ .a = 1, .b = 2 }};
@@ -1586,7 +1586,7 @@ test "ByteReaderWriter -> write_op locations, clamping, errors, and cursor enfor
 
     {
         var wb = RW.init(&list, {}, {}, .{ .absolute_base_position = 4 });
-        try Test.expect_specific_err_union_src(wb.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_ABSOLUTE_INDEX, 2, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src }), Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, @src(), "write_op abs before base", .{});
+        try Test.expect_specific_err_union_src(wb.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_ABSOLUTE_INDEX, 2, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src }), Error.BYTE_WRITER_SEEK_WRITE_BEFORE_DATA_START, @src(), "write_op abs before base", .{});
         try Test.expect_equal_src(std.meta.activeTag(wb.err_info.?.info), .SEEK_WRITE_BEFORE_DATA_START, @src(), "write_op abs before base info", .{});
     }
 
@@ -1594,17 +1594,17 @@ test "ByteReaderWriter -> write_op locations, clamping, errors, and cursor enfor
         var rw = RRW.init(&list, {}, {}, .{});
         rw.local_read_pos = 2;
         rw.local_write_pos = 5;
-        try Test.expect_specific_err_union_src(rw.write_op(.COPY, .bytes(), .UNTIL_READ_POSITION, {}, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src }), Error.BYTE_WRITER_LIMIT_BEFORE_START, @src(), "write_op read limit before start", .{});
+        try Test.expect_specific_err_union_src(rw.write_op(.COPY, .bytes(), .UNTIL_READ_POSITION, {}, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src }), Error.BYTE_WRITER_LIMIT_BEFORE_START, @src(), "write_op read limit before start", .{});
     }
 
     {
         var fw = RRF.init(&list, {}, {}, .{});
         fw.local_read_pos = 4;
         fw.local_write_pos = 6;
-        try Test.expect_specific_err_union_src(fw.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_ABSOLUTE_INDEX, 2, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src }), Error.BYTE_WRITER_SEEK_WRITE_BEFORE_READ_POS, @src(), "write_op enforced before read", .{});
+        try Test.expect_specific_err_union_src(fw.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_ABSOLUTE_INDEX, 2, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src }), Error.BYTE_WRITER_SEEK_WRITE_BEFORE_READ_POS, @src(), "write_op enforced before read", .{});
         try Test.expect_equal_src(std.meta.activeTag(fw.err_info.?.info), .SEEK_WRITE_BEFORE_READ, @src(), "write_op enforced before read info", .{});
 
-        const clamped = try fw.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_ABSOLUTE_INDEX_CLAMPED, 2, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
+        const clamped = try fw.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_ABSOLUTE_INDEX_CLAMPED, 2, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(clamped.bytes, 1, @src(), "write_op enforced clamped bytes", .{});
         try Test.expect_equal_src(fw.local_read_pos, 2, @src(), "write_op enforced clamped moves read cursor", .{});
         try Test.expect_equal_src(fw.local_write_pos, 3, @src(), "write_op enforced clamped advances write cursor", .{});
@@ -1622,7 +1622,7 @@ test "ByteReaderWriter -> write_op and read_op round trips" {
         var w = W.init(&list, {}, {}, .{});
 
         const bytes = [_]u8{ 0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x11 };
-        const wb = try w.write_op(.COPY, .bytes(), .EXACTLY, bytes.len, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &bytes });
+        const wb = try w.write_op(.COPY, .bytes(), .EXACTLY, bytes.len, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &bytes });
         try Test.expect_equal_src(wb.bytes, bytes.len, @src(), "roundtrip write bytes count", .{});
         try Test.expect_equal_src(w.local_write_pos, 6, @src(), "roundtrip write bytes pos", .{});
 
@@ -1643,7 +1643,7 @@ test "ByteReaderWriter -> write_op and read_op round trips" {
 
         var r = R.init(&list, {}, {}, .{});
         var got_bytes: [6]u8 = undefined;
-        const rb = try r.read_op(.COPY, .bytes(), .EXACTLY, 6, .AT_ABSOLUTE_INDEX, 0, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &got_bytes });
+        const rb = try r.read_op(.COPY, .bytes(), .EXACTLY, 6, .AT_ABSOLUTE_INDEX, 0, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &got_bytes });
         try Test.expect_slices_equal_t_src(u8, &got_bytes, &bytes, @src(), "roundtrip read bytes", .{});
         try Test.expect_equal_src(rb.offset_from_original_pos_to_start_pos, 0, @src(), "roundtrip read bytes offset", .{});
         try Test.expect_equal_src(r.local_read_pos, 6, @src(), "roundtrip read bytes pos", .{});
@@ -1718,20 +1718,20 @@ test "ByteReaderWriter -> write_op and read_op round trips" {
         var w = WR.init(&list, {}, {}, .{});
 
         const bytes = [_]u8{ 1, 2, 3, 4, 5 };
-        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, bytes.len, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &bytes });
+        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, bytes.len, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &bytes });
         const u32s = [_]u32{ 0x11223344, 0x55667788 };
         _ = try w.write_op(.COPY, .types(u32), .EXACTLY, 2, .AT_WRITE_POS, {}, .BIG_ENDIAN_BYTE_ORDER, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &u32s });
         const v16 = [_]u16{ 300, 40000 };
         const wv = try w.write_op(.COPY, .types(u16), .EXACTLY, 2, .AT_WRITE_POS, {}, .VARINT_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &v16 });
         try Test.expect_equal_src(wv.bytes, 5, @src(), "ring roundtrip write varint bytes", .{});
 
-        const view = try w.write_op(.VIEW, .bytes(), .EXACTLY, 4, .AT_ABSOLUTE_INDEX, 2, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, {}, {});
+        const view = try w.write_op(.VIEW, .bytes(), .EXACTLY, 4, .AT_ABSOLUTE_INDEX, 2, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, {}, {});
         try Test.expect_equal_src(view.view[0].len, 1, @src(), "ring write view split first", .{});
         try Test.expect_equal_src(view.view[1].len, 3, @src(), "ring write view split second", .{});
 
         var r = RR.init(&list, {}, {}, .{});
         var got_bytes: [5]u8 = undefined;
-        _ = try r.read_op(.COPY, .bytes(), .EXACTLY, 5, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &got_bytes });
+        _ = try r.read_op(.COPY, .bytes(), .EXACTLY, 5, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &got_bytes });
         try Test.expect_slices_equal_t_src(u8, &got_bytes, &bytes, @src(), "ring roundtrip read bytes", .{});
 
         var got_u32s: [2]u32 = @splat(0);
@@ -1751,7 +1751,7 @@ test "ByteReaderWriter -> write_op and read_op round trips" {
         var list = LG.from_slice_set_empty(buf[0..]);
         var w = WG.init(&list, {}, {}, .{});
         const bytes = [_]u8{ 9, 8, 7, 6 };
-        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 4, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &bytes });
+        _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 4, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &bytes });
         const u16s = [_]u16{ 0x1234, 0xABCD };
         _ = try w.write_op(.COPY, .types(u16), .EXACTLY, 2, .AT_WRITE_POS, {}, .BIG_ENDIAN_BYTE_ORDER, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &u16s });
         const v16 = [_]u16{ 40000, 300 };
@@ -1821,7 +1821,7 @@ test "ByteReaderWriter -> write_op growth, partial varints, and errors" {
         var w = WG.init(&list, alloc, {}, .{});
 
         const bytes = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8, 9 };
-        const wb = try w.write_op(.COPY, .bytes(), .EXACTLY, bytes.len, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, .GROW_BUFFER_IF_NEEDED, .{ .src = &bytes });
+        const wb = try w.write_op(.COPY, .bytes(), .EXACTLY, bytes.len, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, .GROW_BUFFER_IF_NEEDED, .{ .src = &bytes });
         try Test.expect_equal_src(wb.bytes, 9, @src(), "grow write_op bytes", .{});
         try Test.expect_equal_src(list.get_len(), 9, @src(), "grow write_op len", .{});
         try Test.expect_true_src(list.get_cap() >= 9, @src(), "grow write_op cap", .{});
@@ -1865,13 +1865,13 @@ test "ByteReaderWriter -> write helper aliases and symmetry" {
         try Test.expect_equal_src(w.local_write_pos, 4, @src(), "write_n advances", .{});
         const up = try w.write_up_to_n_bytes(2, &bytes);
         try Test.expect_equal_src(up, 2, @src(), "write_up_to_n count", .{});
-        try w.write_type(u16, .BIG_ENDIAN, &vals[0]);
+        _ = try w.write_type(u16, .BIG_ENDIAN, &vals[0]);
         const up_types = try w.write_up_to_n_types(u16, .BIG_ENDIAN, 2, &vals);
-        try Test.expect_equal_src(up_types, 2, @src(), "write_up_to_n_types count", .{});
+        try Test.expect_equal_src(up_types.elems, 2, @src(), "write_up_to_n_types count", .{});
         const n_types = try w.write_n_types(u16, .BIG_ENDIAN, 2, &vals);
-        try Test.expect_equal_src(n_types, 2, @src(), "write_n_types count", .{});
+        try Test.expect_equal_src(n_types.elems, 2, @src(), "write_n_types count", .{});
         const tv = try w.write_type(u16, .VARINT, &vvals[0]);
-        try Test.expect_equal_src(tv, 3, @src(), "write_type_varint bytes", .{});
+        try Test.expect_equal_src(tv.bytes, 3, @src(), "write_type_varint bytes", .{});
         const upv = try w.write_up_to_n_types(u16, .VARINT, 2, &vvals);
         try Test.expect_equal_src(upv.elems, 2, @src(), "write_up_to_n_types_varint elems", .{});
         const nv = try w.write_n_types(u16, .VARINT, 2, &vvals);
@@ -1882,13 +1882,13 @@ test "ByteReaderWriter -> write helper aliases and symmetry" {
         try w.set_n_bytes(2, &bytes);
         const set_up = try w.set_up_to_n_bytes(2, &bytes);
         try Test.expect_equal_src(set_up, 2, @src(), "set_up_to_n count", .{});
-        try w.set_type(u16, .BIG_ENDIAN, &vals[0]);
+        _ = try w.set_type(u16, .BIG_ENDIAN, &vals[0]);
         const set_nt = try w.set_n_types(u16, .BIG_ENDIAN, 2, &vals);
-        try Test.expect_equal_src(set_nt, 2, @src(), "set_n_types count", .{});
+        try Test.expect_equal_src(set_nt.elems, 2, @src(), "set_n_types count", .{});
         const set_upt = try w.set_up_to_n_types(u16, .BIG_ENDIAN, 2, &vals);
-        try Test.expect_equal_src(set_upt, 2, @src(), "set_up_to_n_types count", .{});
+        try Test.expect_equal_src(set_upt.elems, 2, @src(), "set_up_to_n_types count", .{});
         const set_tv = try w.set_type(u16, .VARINT, &vvals[0]);
-        try Test.expect_equal_src(set_tv, 3, @src(), "set_type_varint bytes", .{});
+        try Test.expect_equal_src(set_tv.bytes, 3, @src(), "set_type_varint bytes", .{});
         const set_nv = try w.set_n_types(u16, .VARINT, 2, &vvals);
         try Test.expect_equal_src(set_nv.elems, 2, @src(), "set_n_types_varint elems", .{});
         const set_upv = try w.set_up_to_n_types(u16, .VARINT, 2, &vvals);
@@ -1934,7 +1934,7 @@ test "ByteReaderWriter -> write helper aliases and symmetry" {
         _ = try w.seek_write_absolute(0, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
         try w.skip_write_n_bytes(1);
         _ = try w.skip_write_up_to_n_bytes(1);
-        try w.skip_write_type(u16, .NATIVE_ENDIAN);
+        _ = try w.skip_write_type(u16, .NATIVE_ENDIAN);
         _ = try w.skip_write_type(u16, .VARINT);
         _ = try w.skip_write_up_to_n_types(u16, .NATIVE_ENDIAN, 1);
         _ = try w.skip_write_up_to_n_types(u16, .VARINT, 1);
@@ -1991,7 +1991,7 @@ test "ByteReaderWriter -> FILL_NEWLY_ALLOCATED_BYTES fills growth and gaps" {
 
     // Write past current length leaving a gap; the gap should be filled.
     const tail = [_]u8{9};
-    _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_ABSOLUTE_INDEX, 8, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, .GROW_BUFFER_IF_NEEDED, .{ .src = &tail });
+    _ = try w.write_op(.COPY, .bytes(), .EXACTLY, 1, .AT_ABSOLUTE_INDEX, 8, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, .GROW_BUFFER_IF_NEEDED, .{ .src = &tail });
     const all = list.zig_slice(0, 9);
     try Test.expect_equal_src(all[5], 0xAA, @src(), "fill gap byte 5", .{});
     try Test.expect_equal_src(all[6], 0xAA, @src(), "fill gap byte 6", .{});
@@ -2035,7 +2035,7 @@ test "ByteReaderWriter -> lower and upper limits on reads" {
     try Test.expect_equal_src(n, 3, @src(), "read up to stops at upper", .{});
 
     rw.local_read_pos = 2;
-    const limited = try rw.read_op(.COPY, .bytes(), .UP_TO, 100, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+    const limited = try rw.read_op(.COPY, .bytes(), .UP_TO, 100, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
     try Test.expect_equal_src(limited.bytes, 3, @src(), "read_op up to stops at upper", .{});
 }
 
@@ -2166,11 +2166,11 @@ test "ByteReaderWriter -> limits across views, skips, seek, and until operations
     var out: [8]u8 = undefined;
 
     // Start is clamped to lower by clamped ops or errors unclamped.
-    try Test.expect_specific_err_union_src(r.read_op(.VIEW, .bytes(), .EXACTLY, 4, .AT_ABSOLUTE_INDEX, 1, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, {}), Error.BYTE_READER_SEEK_READ_BEFORE_LOWER_LIMIT, @src(), "view below lower unclamped", .{});
-    const v1 = try r.read_op(.VIEW, .bytes(), .EXACTLY, 4, .AT_ABSOLUTE_INDEX, 2, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, {});
+    try Test.expect_specific_err_union_src(r.read_op(.VIEW, .bytes(), .EXACTLY, 4, .AT_ABSOLUTE_INDEX, 1, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, {}), Error.BYTE_READER_SEEK_READ_BEFORE_LOWER_LIMIT, @src(), "view below lower unclamped", .{});
+    const v1 = try r.read_op(.VIEW, .bytes(), .EXACTLY, 4, .AT_ABSOLUTE_INDEX, 2, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, {});
     try Test.expect_slices_equal_t_src(u8, v1.view, data[2..6], @src(), "view within limits", .{});
-    try Test.expect_specific_err_union_src(r.read_op(.VIEW, .bytes(), .EXACTLY, 5, .AT_ABSOLUTE_INDEX, 2, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, {}), Error.BYTE_READER_READ_BEYOND_UPPER_LIMIT, @src(), "view beyond upper", .{});
-    const v2 = try r.read_op(.VIEW, .bytes(), .UP_TO, 100, .AT_ABSOLUTE_INDEX, 4, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, {}, {});
+    try Test.expect_specific_err_union_src(r.read_op(.VIEW, .bytes(), .EXACTLY, 5, .AT_ABSOLUTE_INDEX, 2, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, {}), Error.BYTE_READER_READ_BEYOND_UPPER_LIMIT, @src(), "view beyond upper", .{});
+    const v2 = try r.read_op(.VIEW, .bytes(), .UP_TO, 100, .AT_ABSOLUTE_INDEX, 4, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, {}, {});
     try Test.expect_slices_equal_t_src(u8, v2.view, data[4..6], @src(), "view up to stops at upper", .{});
     try Test.expect_specific_err_union_src(r.peek_n_bytes(3, &out), Error.BYTE_READER_SEEK_READ_BEFORE_LOWER_LIMIT, @src(), "peek below lower", .{});
     _ = try r.seek_read_absolute(3, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
@@ -2186,13 +2186,13 @@ test "ByteReaderWriter -> limits across views, skips, seek, and until operations
 
     // Until quantities respect upper.
     _ = try r.seek_read_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
-    const ue = try r.read_op(.COPY, .bytes(), .UNTIL_END_OF_DATA, {}, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+    const ue = try r.read_op(.COPY, .bytes(), .UNTIL_END_OF_DATA, {}, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
     try Test.expect_equal_src(ue.bytes, 4, @src(), "until end of data clipped to upper", .{});
     _ = try r.seek_read_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
-    try Test.expect_specific_err_union_src(r.read_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 7, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_SEEK_READ_BEYOND_UPPER_LIMIT, @src(), "until abs beyond upper", .{});
+    try Test.expect_specific_err_union_src(r.read_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 7, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out }), Error.BYTE_READER_SEEK_READ_BEYOND_UPPER_LIMIT, @src(), "until abs beyond upper", .{});
     _ = try r.seek_read_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
     const delim = [_]u8{6};
-    const ud = try r.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_EXCLUDED, &delim, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+    const ud = try r.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_EXCLUDED, &delim, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &out });
     try Test.expect_equal_src(ud.bytes, 4, @src(), "delimiter pattern scan stops at upper", .{});
 
     // Writes with limits.
@@ -2208,9 +2208,9 @@ test "ByteReaderWriter -> limits across views, skips, seek, and until operations
     const wskip = try w.skip_write_up_to_n_bytes(100);
     try Test.expect_equal_src(wskip, 4, @src(), "write skip up to stops upper", .{});
     w.local_write_pos = 2;
-    try Test.expect_specific_err_union_src(w.write_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 7, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &data }), Error.BYTE_WRITER_WRITE_BEYOND_UPPER_LIMIT, @src(), "write until abs beyond upper", .{});
+    try Test.expect_specific_err_union_src(w.write_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 7, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &data }), Error.BYTE_WRITER_WRITE_BEYOND_UPPER_LIMIT, @src(), "write until abs beyond upper", .{});
     w.local_write_pos = 2;
-    const wfree = try w.write_op(.COPY, .bytes(), .UNTIL_END_OF_FREE_SPACE, {}, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &data });
+    const wfree = try w.write_op(.COPY, .bytes(), .UNTIL_END_OF_FREE_SPACE, {}, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &data });
     try Test.expect_equal_src(wfree.bytes, 4, @src(), "write until free space capped upper", .{});
 }
 
@@ -2316,7 +2316,7 @@ test "ByteReaderWriter -> write extent tracker skip, seek, zero-length, growth, 
     try Test.expect_equal_src(sw.write_extent, 10, @src(), "seeked written tracker tracks seek", .{});
     try sw.write_n_bytes(0, &data);
     _ = try sw.seek_write_absolute(6, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
-    const zw = try sw.write_op(.COPY, .bytes(), .EXACTLY, 0, .AT_ABSOLUTE_INDEX, 12, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &data });
+    const zw = try sw.write_op(.COPY, .bytes(), .EXACTLY, 0, .AT_ABSOLUTE_INDEX, 12, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &data });
     _ = zw;
     try Test.expect_equal_src(sw.write_extent, 12, @src(), "seeked written tracker tracks zero length at pos", .{});
 
@@ -2404,24 +2404,24 @@ test "ByteReaderWriter -> oversized counts and zero-sized types are safe" {
     try std.testing.expectError(error.BYTE_READER_OUT_OF_DATA, r.read_n_types(u16, .NATIVE_ENDIAN, 128, &out));
     try std.testing.expectEqual(@as(u8, 0), r.local_read_pos);
     try std.testing.expectError(error.BYTE_READER_OUT_OF_DATA, r.read_n_types(u16, .NATIVE_ENDIAN, std.math.maxInt(usize), &out));
-    try std.testing.expectEqual(@as(u8, 2), try r.read_up_to_n_types(u16, .NATIVE_ENDIAN, std.math.maxInt(usize), &out));
+    try std.testing.expectEqual(@as(u8, 2), (try r.read_up_to_n_types(u16, .NATIVE_ENDIAN, std.math.maxInt(usize), &out)).elems);
 
     var wlist = SmallL.from_slice_set_empty(buf[0..]);
     var w = W.init(&wlist, {}, {}, .{});
     try std.testing.expectError(error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, w.write_n_types(u16, .NATIVE_ENDIAN, 128, &values));
     try std.testing.expectEqual(@as(u8, 0), w.local_write_pos);
-    try std.testing.expectEqual(@as(u8, 2), try w.write_up_to_n_types(u16, .NATIVE_ENDIAN, std.math.maxInt(usize), &values));
+    try std.testing.expectEqual(@as(u8, 2), (try w.write_up_to_n_types(u16, .NATIVE_ENDIAN, std.math.maxInt(usize), &values)).elems);
 
     var zout: [3]void = .{ {}, {}, {} };
     var zr = R.init(&list, {}, {}, .{});
-    try std.testing.expectEqual(@as(u8, 3), try zr.read_up_to_n_types(void, .NATIVE_ENDIAN, 3, &zout));
-    const zuntil = try zr.read_op(.IGNORE, .types(void), .UNTIL_END_OF_DATA, {}, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, {});
+    try std.testing.expectEqual(@as(u8, 3), (try zr.read_up_to_n_types(void, .NATIVE_ENDIAN, 3, &zout)).elems);
+    const zuntil = try zr.read_op(.IGNORE, .types(void), .UNTIL_END_OF_DATA, {}, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, {});
     try std.testing.expectEqual(@as(u8, 0), zuntil.elems);
 
     var zwlist = SmallL.from_slice_set_empty(buf[0..]);
     var zw = W.init(&zwlist, {}, {}, .{});
-    try std.testing.expectEqual(@as(u8, 3), try zw.write_up_to_n_types(void, .NATIVE_ENDIAN, 3, &zout));
-    const zw_until = try zw.write_op(.IGNORE, .types(void), .UNTIL_END_OF_FREE_SPACE, {}, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, {});
+    try std.testing.expectEqual(@as(u8, 3), (try zw.write_up_to_n_types(void, .NATIVE_ENDIAN, 3, &zout)).elems);
+    const zw_until = try zw.write_op(.IGNORE, .types(void), .UNTIL_END_OF_FREE_SPACE, {}, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, {});
     try std.testing.expectEqual(@as(u8, 0), zw_until.elems);
     try std.testing.expectEqual(@as(u8, 0), zwlist.get_len());
 
@@ -2441,7 +2441,7 @@ test "ByteReaderWriter -> oversized counts and zero-sized types are safe" {
     var glist = SmallAllocL.allocate_new(0, std.testing.allocator);
     defer glist.free(std.testing.allocator);
     var gw = GW.init(&glist, std.testing.allocator, {}, .{});
-    const grown = try gw.write_op(.IGNORE, .types(u16), .UP_TO, std.math.maxInt(usize), .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, .GROW_BUFFER_IF_NEEDED, {});
+    const grown = try gw.write_op(.IGNORE, .types(u16), .UP_TO, std.math.maxInt(usize), .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, .GROW_BUFFER_IF_NEEDED, {});
     try std.testing.expectEqual(@as(u8, 127), grown.elems);
     try std.testing.expectEqual(@as(u8, 254), grown.bytes);
     try std.testing.expectEqual(@as(u8, 254), glist.get_len());
@@ -2466,16 +2466,16 @@ test "ByteReaderWriter -> canonical narrow types in both byte orders" {
     var f80v: f80 = -1.5;
     var enumv: NarrowEnum = .B;
     var packedv: NarrowPacked = .{ .a = 0x123, .b = 0x456 };
-    try w.write_type(u12, .LITTLE_ENDIAN, &u12v);
-    try w.write_type(u12, .BIG_ENDIAN, &u12v);
-    try w.write_type(u24, .LITTLE_ENDIAN, &u24v);
-    try w.write_type(u24, .BIG_ENDIAN, &u24v);
-    try w.write_type(u129, .LITTLE_ENDIAN, &u129v);
-    try w.write_type(u129, .BIG_ENDIAN, &u129v);
-    try w.write_type(i130, .LITTLE_ENDIAN, &i130v);
-    try w.write_type(f80, .LITTLE_ENDIAN, &f80v);
-    try w.write_type(NarrowEnum, .LITTLE_ENDIAN, &enumv);
-    try w.write_type(NarrowPacked, .LITTLE_ENDIAN, &packedv);
+    _ = try w.write_type(u12, .LITTLE_ENDIAN, &u12v);
+    _ = try w.write_type(u12, .BIG_ENDIAN, &u12v);
+    _ = try w.write_type(u24, .LITTLE_ENDIAN, &u24v);
+    _ = try w.write_type(u24, .BIG_ENDIAN, &u24v);
+    _ = try w.write_type(u129, .LITTLE_ENDIAN, &u129v);
+    _ = try w.write_type(u129, .BIG_ENDIAN, &u129v);
+    _ = try w.write_type(i130, .LITTLE_ENDIAN, &i130v);
+    _ = try w.write_type(f80, .LITTLE_ENDIAN, &f80v);
+    _ = try w.write_type(NarrowEnum, .LITTLE_ENDIAN, &enumv);
+    _ = try w.write_type(NarrowPacked, .LITTLE_ENDIAN, &packedv);
     try Test.expect_equal_src(list.get_len(), 2 + 2 + 3 + 3 + 17 + 17 + 17 + 10 + 2 + 3, @src(), "narrow canonical wire sizes", .{});
 
     const bytes = list.zig_slice(0, list.get_len());
@@ -2496,16 +2496,16 @@ test "ByteReaderWriter -> canonical narrow types in both byte orders" {
     var got_f80: f80 = 0;
     var got_enum: NarrowEnum = .A;
     var got_packed: NarrowPacked = undefined;
-    try r.read_type(u12, .LITTLE_ENDIAN, &got_u12);
-    try r.read_type(u12, .BIG_ENDIAN, &got_u12);
-    try r.read_type(u24, .LITTLE_ENDIAN, &got_u24);
-    try r.read_type(u24, .BIG_ENDIAN, &got_u24);
-    try r.read_type(u129, .LITTLE_ENDIAN, &got_u129);
-    try r.read_type(u129, .BIG_ENDIAN, &got_u129);
-    try r.read_type(i130, .LITTLE_ENDIAN, &got_i130);
-    try r.read_type(f80, .LITTLE_ENDIAN, &got_f80);
-    try r.read_type(NarrowEnum, .LITTLE_ENDIAN, &got_enum);
-    try r.read_type(NarrowPacked, .LITTLE_ENDIAN, &got_packed);
+    _ = try r.read_type(u12, .LITTLE_ENDIAN, &got_u12);
+    _ = try r.read_type(u12, .BIG_ENDIAN, &got_u12);
+    _ = try r.read_type(u24, .LITTLE_ENDIAN, &got_u24);
+    _ = try r.read_type(u24, .BIG_ENDIAN, &got_u24);
+    _ = try r.read_type(u129, .LITTLE_ENDIAN, &got_u129);
+    _ = try r.read_type(u129, .BIG_ENDIAN, &got_u129);
+    _ = try r.read_type(i130, .LITTLE_ENDIAN, &got_i130);
+    _ = try r.read_type(f80, .LITTLE_ENDIAN, &got_f80);
+    _ = try r.read_type(NarrowEnum, .LITTLE_ENDIAN, &got_enum);
+    _ = try r.read_type(NarrowPacked, .LITTLE_ENDIAN, &got_packed);
     try Test.expect_equal_src(got_u12, u12v, @src(), "u12 roundtrip", .{});
     try Test.expect_equal_src(got_u24, u24v, @src(), "u24 roundtrip", .{});
     try Test.expect_equal_src(got_u129, u129v, @src(), "u129 roundtrip", .{});
@@ -2610,7 +2610,7 @@ test "ByteReaderWriter -> strict and lenient bool and varint reads" {
         var w = WRITER.init(&wlist, {}, {}, .{});
         var big: u129 = std.math.maxInt(u129);
         const written = try w.write_type(u129, .VARINT, &big);
-        try Test.expect_equal_src(written, 19, @src(), "u129 max varint byte count", .{});
+        try Test.expect_equal_src(written.bytes, 19, @src(), "u129 max varint byte count", .{});
         var r = RW.init(&wlist, {}, {}, .{});
         var got: u129 = 0;
         _ = try r.read_op(.COPY, .types(u129), .EXACTLY, 1, .AT_READ_POS, {}, .VARINT_ENCODING, Strict, .ADVANCE_READ_POS, {}, .{ .dest = @as([*]u129, @ptrCast(&got)) });
@@ -2704,21 +2704,21 @@ test "ByteReaderWriter -> trusted extra settings skip read limit checks" {
         var out: [8]u8 = undefined;
 
         _ = try rw.seek_read_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
-        const exact = try rw.read_op(.COPY, .bytes(), .EXACTLY, 4, .AT_READ_POS, {}, .NO_ENCODING, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const exact = try rw.read_op(.COPY, .bytes(), .EXACTLY, 4, .AT_READ_POS, {}, .native_endian_byte_order, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(exact.bytes, 4, @src(), "trusted exact read bytes", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..4], data[2..6], @src(), "trusted exact read data", .{});
         try Test.expect_equal_src(rw.local_read_pos, 6, @src(), "trusted exact read advances to upper", .{});
 
         rw.local_read_pos = 2;
-        const until = try rw.read_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 6, .AT_READ_POS, {}, .NO_ENCODING, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const until = try rw.read_op(.COPY, .bytes(), .UNTIL_ABSOLUTE_POSITION, 6, .AT_READ_POS, {}, .native_endian_byte_order, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(until.bytes, 4, @src(), "trusted until absolute bytes", .{});
         try Test.expect_equal_src(rw.local_read_pos, 6, @src(), "trusted until absolute advances", .{});
 
-        const clamped = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_ABSOLUTE_INDEX_CLAMPED, 4, .NO_ENCODING, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const clamped = try rw.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_ABSOLUTE_INDEX_CLAMPED, 4, .native_endian_byte_order, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(clamped.bytes, 2, @src(), "trusted clamped location bytes", .{});
         try Test.expect_equal_src(rw.local_read_pos, 6, @src(), "trusted clamped location advances without clamping", .{});
 
-        const back = try rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_NEG_OFFSET_FROM_READ_POS_CLAMPED, 2, .NO_ENCODING, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const back = try rw.read_op(.COPY, .bytes(), .EXACTLY, 1, .AT_NEG_OFFSET_FROM_READ_POS_CLAMPED, 2, .native_endian_byte_order, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(back.bytes, 1, @src(), "trusted clamped backward bytes", .{});
         try Test.expect_equal_src(out[0], data[4], @src(), "trusted clamped backward data", .{});
 
@@ -2739,11 +2739,11 @@ test "ByteReaderWriter -> trusted extra settings skip read limit checks" {
         var rw = RW.init(&list, {}, {}, .{});
         var out: [8]u8 = undefined;
 
-        const delim = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_INCLUDED, 13, .AT_READ_POS, {}, .NO_ENCODING, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const delim = try rw.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_INCLUDED, 13, .AT_READ_POS, {}, .native_endian_byte_order, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(delim.bytes, 4, @src(), "trusted delimiter read bytes", .{});
         try Test.expect_equal_src(delim.elems, 4, @src(), "trusted delimiter read elems", .{});
 
-        const tail = try rw.read_op(.COPY, .bytes(), .EXACTLY, 4, .AT_READ_POS, {}, .NO_ENCODING, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const tail = try rw.read_op(.COPY, .bytes(), .EXACTLY, 4, .AT_READ_POS, {}, .native_endian_byte_order, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(tail.bytes, 4, @src(), "trusted read ends exactly at data end", .{});
         try Test.expect_equal_src(rw.local_read_pos, 8, @src(), "trusted read reaches data end", .{});
     }
@@ -2756,12 +2756,12 @@ test "ByteReaderWriter -> trusted extra settings skip read limit checks" {
         const bytes = [_]u8{ 1, 2, 3, 4, 5, 6 };
         var out: [8]u8 = undefined;
 
-        _ = try rw.write_op(.COPY, .bytes(), .EXACTLY, 4, .AT_WRITE_POS, {}, .NO_ENCODING, TrustedWrite, .ADVANCE_WRITE_POS, {}, .{ .src = &bytes });
-        _ = try rw.write_op(.COPY, .bytes(), .EXACTLY, 2, .AT_WRITE_POS, {}, .NO_ENCODING, TrustedWrite, .ADVANCE_WRITE_POS, {}, .{ .src = &bytes });
+        _ = try rw.write_op(.COPY, .bytes(), .EXACTLY, 4, .AT_WRITE_POS, {}, .native_endian_byte_order, TrustedWrite, .ADVANCE_WRITE_POS, {}, .{ .src = &bytes });
+        _ = try rw.write_op(.COPY, .bytes(), .EXACTLY, 2, .AT_WRITE_POS, {}, .native_endian_byte_order, TrustedWrite, .ADVANCE_WRITE_POS, {}, .{ .src = &bytes });
 
-        const exact = try rw.read_op(.COPY, .bytes(), .EXACTLY, 4, .AT_READ_POS, {}, .NO_ENCODING, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const exact = try rw.read_op(.COPY, .bytes(), .EXACTLY, 4, .AT_READ_POS, {}, .native_endian_byte_order, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(exact.bytes, 4, @src(), "trusted enforced read to write pos boundary bytes", .{});
-        const until_write = try rw.read_op(.COPY, .bytes(), .UNTIL_WRITE_POSITION, {}, .AT_READ_POS, {}, .NO_ENCODING, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const until_write = try rw.read_op(.COPY, .bytes(), .UNTIL_WRITE_POSITION, {}, .AT_READ_POS, {}, .native_endian_byte_order, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(until_write.bytes, 2, @src(), "trusted read until write pos bytes", .{});
         try Test.expect_equal_src(rw.local_read_pos, 6, @src(), "trusted reads reach the write pos", .{});
         try Test.expect_slices_equal_t_src(u8, list.zig_slice(0, 6), &.{ 1, 2, 3, 4, 1, 2 }, @src(), "trusted read write roundtrip", .{});
@@ -2783,12 +2783,12 @@ test "ByteReaderWriter -> trusted extra settings skip write limit checks" {
     const src = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8 };
 
     _ = try w.seek_write_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
-    const exact = try w.write_op(.COPY, .bytes(), .EXACTLY, 4, .AT_WRITE_POS, {}, .NO_ENCODING, TrustedWrite, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
+    const exact = try w.write_op(.COPY, .bytes(), .EXACTLY, 4, .AT_WRITE_POS, {}, .native_endian_byte_order, TrustedWrite, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
     try Test.expect_equal_src(exact.bytes, 4, @src(), "trusted exact write bytes", .{});
     try Test.expect_equal_src(w.local_write_pos, 6, @src(), "trusted exact write advances to upper", .{});
     try Test.expect_slices_equal_t_src(u8, list.zig_slice(2, 6), src[0..4], @src(), "trusted exact write data", .{});
 
-    const clamped = try w.write_op(.COPY, .bytes(), .EXACTLY, 2, .AT_ABSOLUTE_INDEX_CLAMPED, 4, .NO_ENCODING, TrustedWrite, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
+    const clamped = try w.write_op(.COPY, .bytes(), .EXACTLY, 2, .AT_ABSOLUTE_INDEX_CLAMPED, 4, .native_endian_byte_order, TrustedWrite, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
     try Test.expect_equal_src(clamped.bytes, 2, @src(), "trusted clamped write bytes", .{});
     try Test.expect_equal_src(w.local_write_pos, 6, @src(), "trusted clamped write advances without clamping", .{});
     try Test.expect_slices_equal_t_src(u8, list.zig_slice(4, 6), src[0..2], @src(), "trusted clamped write data", .{});
@@ -2806,7 +2806,7 @@ test "ByteReaderWriter -> trusted extra settings skip write limit checks" {
     try Test.expect_equal_src(w.local_write_pos, 6, @src(), "trusted varint write advances to upper", .{});
     try Test.expect_equal_src(list.get(2), 0xAC, @src(), "trusted varint write first byte", .{});
 
-    const free = try w.write_op(.IGNORE, .bytes(), .UNTIL_END_OF_FREE_SPACE, {}, .AT_WRITE_POS, {}, .NO_ENCODING, TrustedWrite, .KEEP_SAME_WRITE_POS, {}, {});
+    const free = try w.write_op(.IGNORE, .bytes(), .UNTIL_END_OF_FREE_SPACE, {}, .AT_WRITE_POS, {}, .native_endian_byte_order, TrustedWrite, .KEEP_SAME_WRITE_POS, {}, {});
     try Test.expect_equal_src(free.bytes, 0, @src(), "trusted until free space at upper is zero length", .{});
 
     try Test.expect_true_src(w.err_info == null, @src(), "trusted writes record no errors", .{});
@@ -2828,12 +2828,12 @@ test "ByteReaderWriter -> trusted stream fills and growth settings" {
         var rw = RS.init(&list, alloc, &source_reader, .{});
         var out: [8]u8 = undefined;
 
-        const seek = try rw.read_op(.IGNORE, .bytes(), .EXACTLY, 0, .AT_POS_OFFSET_FROM_READ_POS, 3, .NO_ENCODING, TrustedStream, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, {});
+        const seek = try rw.read_op(.IGNORE, .bytes(), .EXACTLY, 0, .AT_POS_OFFSET_FROM_READ_POS, 3, .native_endian_byte_order, TrustedStream, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, {});
         try Test.expect_equal_src(@as(i64, @intCast(seek.offset_from_original_pos_to_start_pos)), 3, @src(), "trusted stream seek delta", .{});
         try Test.expect_equal_src(rw.local_read_pos, 3, @src(), "trusted stream seek pos", .{});
         try Test.expect_equal_src(list.get_len(), 3, @src(), "trusted stream seek filled list", .{});
 
-        const exact = try rw.read_op(.COPY, .bytes(), .EXACTLY, 4, .AT_READ_POS, {}, .NO_ENCODING, TrustedStream, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
+        const exact = try rw.read_op(.COPY, .bytes(), .EXACTLY, 4, .AT_READ_POS, {}, .native_endian_byte_order, TrustedStream, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
         try Test.expect_equal_src(exact.bytes, 4, @src(), "trusted stream exact bytes", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..4], source[2..6], @src(), "trusted stream exact data", .{});
 
@@ -2862,7 +2862,7 @@ test "ByteReaderWriter -> trusted stream fills and growth settings" {
         var w = WG.init(&list, alloc, {}, .{});
 
         const bytes = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8, 9 };
-        const wb = try w.write_op(.COPY, .bytes(), .EXACTLY, bytes.len, .AT_WRITE_POS, {}, .NO_ENCODING, TrustedGrow, .ADVANCE_WRITE_POS, .GROW_BUFFER_IF_NEEDED, .{ .src = &bytes });
+        const wb = try w.write_op(.COPY, .bytes(), .EXACTLY, bytes.len, .AT_WRITE_POS, {}, .native_endian_byte_order, TrustedGrow, .ADVANCE_WRITE_POS, .GROW_BUFFER_IF_NEEDED, .{ .src = &bytes });
         try Test.expect_equal_src(wb.bytes, 9, @src(), "trusted growth write bytes", .{});
         try Test.expect_equal_src(list.get_len(), 9, @src(), "trusted growth write len", .{});
         try Test.expect_true_src(list.get_cap() >= 9, @src(), "trusted growth write cap", .{});
@@ -2900,19 +2900,19 @@ test "ByteReaderWriter -> trusted settings across quantities, usages, and modes"
 
     {
         var r = RR.init(&list, {}, {}, .{});
-        const res = try r.read_op(.COPY, .bytes(), .UNTIL_END_OF_DATA, {}, .AT_READ_POS, {}, .NO_ENCODING, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const res = try r.read_op(.COPY, .bytes(), .UNTIL_END_OF_DATA, {}, .AT_READ_POS, {}, .native_endian_byte_order, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(res.bytes, 8, @src(), "trusted until end of data bytes", .{});
         try Test.expect_equal_src(r.local_read_pos, 8, @src(), "trusted until end of data advances", .{});
     }
     {
         var r = RR.init(&list, {}, {}, .{});
-        const res = try r.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_EXCLUDED, 7, .AT_READ_POS, {}, .NO_ENCODING, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const res = try r.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_EXCLUDED, 7, .AT_READ_POS, {}, .native_endian_byte_order, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(res.bytes, 3, @src(), "trusted delimiter excluded bytes", .{});
     }
     {
         var r = RR.init(&list, {}, {}, .{});
         const pattern = [_]u8{ 0xAC, 0x02 };
-        const res = try r.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_EXCLUDED, pattern[0..], .AT_READ_POS, {}, .NO_ENCODING, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
+        const res = try r.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_PATTERN_EXCLUDED, pattern[0..], .AT_READ_POS, {}, .native_endian_byte_order, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out });
         try Test.expect_equal_src(res.bytes, 1, @src(), "trusted delimiter pattern excluded bytes", .{});
     }
     {
@@ -2931,10 +2931,10 @@ test "ByteReaderWriter -> trusted settings across quantities, usages, and modes"
     }
     {
         var r = RR.init(&list, {}, {}, .{});
-        const viewed = try r.read_op(.VIEW, .bytes(), .EXACTLY, 3, .AT_READ_POS, {}, .NO_ENCODING, Trusted, .KEEP_SAME_READ_POS, {}, {});
+        const viewed = try r.read_op(.VIEW, .bytes(), .EXACTLY, 3, .AT_READ_POS, {}, .native_endian_byte_order, Trusted, .KEEP_SAME_READ_POS, {}, {});
         try Test.expect_equal_src(viewed.bytes, 3, @src(), "trusted view bytes", .{});
         try Test.expect_slices_equal_t_src(u8, viewed.view, data[0..3], @src(), "trusted view data", .{});
-        const skipped = try r.read_op(.IGNORE, .bytes(), .EXACTLY, 2, .AT_READ_POS, {}, .NO_ENCODING, Trusted, .ADVANCE_READ_POS, {}, {});
+        const skipped = try r.read_op(.IGNORE, .bytes(), .EXACTLY, 2, .AT_READ_POS, {}, .native_endian_byte_order, Trusted, .ADVANCE_READ_POS, {}, {});
         try Test.expect_equal_src(skipped.bytes, 2, @src(), "trusted skip bytes", .{});
     }
 
@@ -2944,7 +2944,7 @@ test "ByteReaderWriter -> trusted settings across quantities, usages, and modes"
         var wlist = L.from_slice_set_empty(wbuf[0..]);
         var w = WW.init(&wlist, {}, {}, .{});
         const src = [_]u8{ 9, 9, 9, 9, 9, 9, 9, 9, 9, 9 };
-        const up = try w.write_op(.COPY, .bytes(), .UP_TO, 10, .AT_WRITE_POS, {}, .NO_ENCODING, TrustedWrite, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
+        const up = try w.write_op(.COPY, .bytes(), .UP_TO, 10, .AT_WRITE_POS, {}, .native_endian_byte_order, TrustedWrite, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(up.bytes, 8, @src(), "trusted write up to stops at capacity", .{});
         try Test.expect_equal_src(w.local_write_pos, 8, @src(), "trusted write up to advances to capacity", .{});
     }
@@ -2954,10 +2954,10 @@ test "ByteReaderWriter -> trusted settings across quantities, usages, and modes"
         var rw = RWRW.init(&wlist, {}, {}, .{});
         const src = [_]u8{ 5, 6, 7, 8 };
         var out2: [8]u8 = undefined;
-        _ = try rw.write_op(.COPY, .bytes(), .EXACTLY, 4, .AT_WRITE_POS, {}, .NO_ENCODING, TrustedWrite, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
-        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 4, .AT_READ_POS, {}, .NO_ENCODING, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out2 });
+        _ = try rw.write_op(.COPY, .bytes(), .EXACTLY, 4, .AT_WRITE_POS, {}, .native_endian_byte_order, TrustedWrite, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
+        _ = try rw.read_op(.COPY, .bytes(), .EXACTLY, 4, .AT_READ_POS, {}, .native_endian_byte_order, Trusted, .ADVANCE_READ_POS, {}, .{ .dest = &out2 });
         _ = try rw.seek_write_backward(.FROM_WRITE_POS, 2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
-        const until_read = try rw.write_op(.COPY, .bytes(), .UNTIL_READ_POSITION, {}, .AT_WRITE_POS, {}, .NO_ENCODING, TrustedWrite, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
+        const until_read = try rw.write_op(.COPY, .bytes(), .UNTIL_READ_POSITION, {}, .AT_WRITE_POS, {}, .native_endian_byte_order, TrustedWrite, .ADVANCE_WRITE_POS, {}, .{ .src = &src });
         try Test.expect_equal_src(until_read.bytes, 2, @src(), "trusted write until read position bytes", .{});
     }
 
@@ -2988,7 +2988,7 @@ test "ByteReaderWriter -> trusted settings across quantities, usages, and modes"
         slist.append_one(2, alloc);
         slist.append_one(3, alloc);
         var rws = RS.init(&slist, alloc, &source_reader, .{});
-        const res = try rws.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_INCLUDED, 9, .AT_READ_POS, {}, .NO_ENCODING, TrustedStream, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
+        const res = try rws.read_op(.COPY, .bytes(), .UNTIL_DELIMITER_INCLUDED, 9, .AT_READ_POS, {}, .native_endian_byte_order, TrustedStream, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
         try Test.expect_equal_src(res.bytes, 6, @src(), "trusted stream delimiter bytes", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..6], &.{ 2, 3, 4, 5, 6, 9 }, @src(), "trusted stream delimiter data", .{});
     }

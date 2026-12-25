@@ -15,7 +15,7 @@
 //! single 0/1 bytes, exhaustive enum tags are validated, and lengths and pointer ids use the
 //! ByteReaderWriter varint encoding (least-significant 7-bit group first, any bit width) read
 //! and written strictly: minimal encodings only, no bits beyond the type's width.
-//! Automatic struct fields (including fields whose `SERIAL.fields` entry is an `EncodingAlias`)
+//! Automatic struct fields (including fields whose `SERIAL.fields` entry is an `OpEncoding`)
 //! are encoded in declaration order first, followed by manually handled fields in `SERIAL.fields`
 //! order so custom deserializers can depend on every automatic field. Pointer
 //! graphs preserve shared single-item pointers
@@ -23,7 +23,7 @@
 //!
 //! Types may define a whole-type `SERIAL.serialize`/`SERIAL.deserialize` pair or per-field
 //! `SERIAL.fields` entries. Each `SERIAL.fields` entry may be either a handler namespace with
-//! `serialize`/`deserialize` functions or an `EncodingAlias` value that runs the automatic codec
+//! `serialize`/`deserialize` functions or an `OpEncoding` value that runs the automatic codec
 //! for that field using the selected encoding. Encoding aliases apply to automatic scalar leaves;
 //! structural markers, lengths, and pointer ids retain their canonical wire forms. Custom handlers
 //! run with a depth budget and have their reader/writer limits restored after each invocation.
@@ -41,7 +41,7 @@ const std = @import("std");
 const build = @import("builtin");
 const Root = @import("./_root.zig");
 const BRW = @import("./ListSlice_ByteReaderWriter.zig");
-const EncodingAlias = BRW.EncodingAlias;
+const OpEncoding = BRW.OpEncoding;
 const AllocSource = Root.Allocator.AllocSource;
 const AllocAdapter = Root.Allocator.AllocatorAdapter;
 const PowerOf2 = Root.Math.PowerOf2;
@@ -208,12 +208,8 @@ pub fn SerialModeInit(comptime MODE: SerialMode, comptime DIR: DataDir) type {
     };
 }
 
-fn write_encoded(rw: anytype, comptime T: type, comptime ENCODE: EncodingAlias, ptr: *const T) anyerror!void {
-    if (comptime ENCODE.is_varint()) {
-        _ = try rw.write_type(T, ENCODE, ptr);
-    } else {
-        try rw.write_type(T, ENCODE, ptr);
-    }
+fn write_encoded(rw: anytype, comptime T: type, comptime ENCODE: OpEncoding, ptr: *const T) anyerror!void {
+    _ = try rw.write_type(T, ENCODE, ptr);
 }
 
 fn opaque_value_ptr(value: anytype) *anyopaque {
@@ -317,8 +313,8 @@ fn get_serial_info(comptime T: type) SerialInfo {
             if (has_hs != has_hd or !has_hs) {
                 @compileError("`SERIAL.fields." ++ name ++ "` on type `" ++ @typeName(T) ++ "` must define both `serialize` and `deserialize`");
             }
-        } else if (@TypeOf(H) != EncodingAlias) {
-            @compileError("`SERIAL.fields." ++ name ++ "` on type `" ++ @typeName(T) ++ "` must be a handler namespace type or an `EncodingAlias` value");
+        } else if (@TypeOf(H) != OpEncoding) {
+            @compileError("`SERIAL.fields." ++ name ++ "` on type `" ++ @typeName(T) ++ "` must be a handler namespace type or an `OpEncoding` value");
         }
         switch (@typeInfo(T)) {
             .@"struct" => |si| {
@@ -352,7 +348,7 @@ fn serial_info_for(comptime T: type) SerialInfo {
 
 const FieldHandler = union(enum) {
     MANUAL: void,
-    ENCODING_ALIAS: EncodingAlias,
+    ENCODING_ALIAS: OpEncoding,
 };
 
 fn serial_field_handler(comptime ParentT: type, comptime ser: SerialInfo, comptime field_name: [:0]const u8) ?FieldHandler {
@@ -360,7 +356,7 @@ fn serial_field_handler(comptime ParentT: type, comptime ser: SerialInfo, compti
         if (std.mem.eql(u8, cname, field_name)) {
             const F = @field(@field(ParentT, "SERIAL"), "fields");
             const H = @field(F, cname);
-            if (@TypeOf(H) == EncodingAlias) return .{ .ENCODING_ALIAS = H };
+            if (@TypeOf(H) == OpEncoding) return .{ .ENCODING_ALIAS = H };
             return .MANUAL;
         }
     }
@@ -377,7 +373,7 @@ const FieldPlan = struct {
     name: [:0]const u8,
     typ: type,
     mode: FieldMode = .AUTO,
-    encoding: EncodingAlias = .LITTLE_ENDIAN,
+    encoding: OpEncoding = .LITTLE_ENDIAN,
 };
 
 fn struct_field_plan_count(comptime T: type) usize {
@@ -396,7 +392,7 @@ fn struct_field_plan(comptime T: type) [struct_field_plan_count(T)]FieldPlan {
     const total = comptime struct_field_plan_count(T);
     var result: [total]FieldPlan = undefined;
     comptime var out_idx: usize = 0;
-    // Automatic fields (including EncodingAlias fields) stay in declaration order.
+    // Automatic fields (including OpEncoding fields) stay in declaration order.
     inline for (si.field_names, si.field_types, si.field_attrs) |fname, ftype, attr| {
         if (attr.@"comptime") continue;
         if (comptime serial_field_handler(T, ser, fname)) |handler| {
@@ -671,6 +667,10 @@ fn check_mode_config(comptime DEF: anytype, comptime mode: SerialMode, comptime 
     if (comptime is_plain_mode(mode)) return;
     const RW_DEF = DEF.RW_DEF;
     const LIST_DEF = DEF.LIST_DEF;
+
+    if (comptime !RW_DEF.FORCE_STRICT_READS) {
+        @compileError("HMAC and AEAD serialization modes require `ReaderWriterDef.FORCE_STRICT_READS = true`");
+    }
 
     if (comptime LIST_DEF.INDEX_LAYOUT != .SERIAL_INDEXES) {
         @compileError("HMAC and AEAD serialization modes require a contiguous ListSlice with `INDEX_LAYOUT == .SERIAL_INDEXES`; `.RING_BUFFER` and `.GAP_BUFFER` are not supported");
@@ -1141,13 +1141,9 @@ pub fn serializer_for(comptime DEF: anytype) type {
             try self.state.run_value(T, opaque_value_ptr(value), .LITTLE_ENDIAN);
         }
 
-        fn write_value(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, v: T) anyerror!void {
+        fn write_value(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, v: T) anyerror!void {
             var tmp = v;
-            if (comptime ENCODE.is_varint()) {
-                _ = try self.rw().write_type(T, ENCODE, &tmp);
-            } else {
-                try self.rw().write_type(T, ENCODE, &tmp);
-            }
+            _ = try self.rw().write_type(T, ENCODE, &tmp);
         }
         /// Writes a full byte slice via the ByteReaderWriter `write_n_bytes` operation, narrowing the
         /// slice length to the reader/writer index type.
@@ -1165,10 +1161,10 @@ pub fn serializer_for(comptime DEF: anytype) type {
             try self.write_value(bool, .LITTLE_ENDIAN, v);
         }
         /// Writes an enum value in the selected encoding. The tag is validated by construction.
-        pub fn write_enum(self: Self, comptime E: type, comptime ENCODE: RW.DefEncodingAlias, v: E) anyerror!void {
+        pub fn write_enum(self: Self, comptime E: type, comptime ENCODE: RW.DefOpEncoding, v: E) anyerror!void {
             try self.write_value(E, ENCODE, v);
         }
-        pub fn write_float(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, v: T) anyerror!void {
+        pub fn write_float(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, v: T) anyerror!void {
             try self.write_value(T, ENCODE, v);
         }
         pub fn write_bytes(self: Self, bytes: []const u8) anyerror!void {
@@ -1180,31 +1176,31 @@ pub fn serializer_for(comptime DEF: anytype) type {
         pub fn write_u8(self: Self, v: u8) anyerror!void {
             try self.write_value(u8, .LITTLE_ENDIAN, v);
         }
-        pub fn write_u16(self: Self, comptime ENCODE: RW.DefEncodingAlias, v: u16) anyerror!void {
+        pub fn write_u16(self: Self, comptime ENCODE: RW.DefOpEncoding, v: u16) anyerror!void {
             try self.write_value(u16, ENCODE, v);
         }
-        pub fn write_u32(self: Self, comptime ENCODE: RW.DefEncodingAlias, v: u32) anyerror!void {
+        pub fn write_u32(self: Self, comptime ENCODE: RW.DefOpEncoding, v: u32) anyerror!void {
             try self.write_value(u32, ENCODE, v);
         }
-        pub fn write_u64(self: Self, comptime ENCODE: RW.DefEncodingAlias, v: u64) anyerror!void {
+        pub fn write_u64(self: Self, comptime ENCODE: RW.DefOpEncoding, v: u64) anyerror!void {
             try self.write_value(u64, ENCODE, v);
         }
         pub fn write_i8(self: Self, v: i8) anyerror!void {
             try self.write_value(i8, .LITTLE_ENDIAN, v);
         }
-        pub fn write_i16(self: Self, comptime ENCODE: RW.DefEncodingAlias, v: i16) anyerror!void {
+        pub fn write_i16(self: Self, comptime ENCODE: RW.DefOpEncoding, v: i16) anyerror!void {
             try self.write_value(i16, ENCODE, v);
         }
-        pub fn write_i32(self: Self, comptime ENCODE: RW.DefEncodingAlias, v: i32) anyerror!void {
+        pub fn write_i32(self: Self, comptime ENCODE: RW.DefOpEncoding, v: i32) anyerror!void {
             try self.write_value(i32, ENCODE, v);
         }
-        pub fn write_i64(self: Self, comptime ENCODE: RW.DefEncodingAlias, v: i64) anyerror!void {
+        pub fn write_i64(self: Self, comptime ENCODE: RW.DefOpEncoding, v: i64) anyerror!void {
             try self.write_value(i64, ENCODE, v);
         }
-        pub fn write_f32(self: Self, comptime ENCODE: RW.DefEncodingAlias, v: f32) anyerror!void {
+        pub fn write_f32(self: Self, comptime ENCODE: RW.DefOpEncoding, v: f32) anyerror!void {
             try self.write_value(f32, ENCODE, v);
         }
-        pub fn write_f64(self: Self, comptime ENCODE: RW.DefEncodingAlias, v: f64) anyerror!void {
+        pub fn write_f64(self: Self, comptime ENCODE: RW.DefOpEncoding, v: f64) anyerror!void {
             try self.write_value(f64, ENCODE, v);
         }
 
@@ -1227,16 +1223,16 @@ pub fn serializer_for(comptime DEF: anytype) type {
         /// Writes an integer value of any type in the selected encoding. `usize`/`isize` use
         /// their canonical 64-bit fixed-width form for byte-order encodings, and their natural
         /// width for varint encodings.
-        pub fn write_int(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, v: T) anyerror!void {
+        pub fn write_int(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, v: T) anyerror!void {
             if (comptime !ENCODE.is_varint()) {
                 if (T == usize) {
                     var raw: u64 = @intCast(v);
-                    try self.rw().write_type(u64, ENCODE, &raw);
+                    _ = try self.rw().write_type(u64, ENCODE, &raw);
                     return;
                 }
                 if (T == isize) {
                     var raw: u64 = @bitCast(@as(i64, @intCast(v)));
-                    try self.rw().write_type(u64, ENCODE, &raw);
+                    _ = try self.rw().write_type(u64, ENCODE, &raw);
                     return;
                 }
             }
@@ -1260,25 +1256,25 @@ pub fn serializer_for(comptime DEF: anytype) type {
         pub fn write_up_to_n_bytes(self: Self, count: anytype, src: [*]const u8) @TypeOf(self.rw().write_up_to_n_bytes(count, src)) {
             return self.rw().write_up_to_n_bytes(count, src);
         }
-        pub fn write_type(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, src: *const T) RW.TypedSingleResult(ENCODE) {
+        pub fn write_type(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, src: *const T) anyerror!RW.BytesElements {
             return self.rw().write_type(T, ENCODE, src);
         }
-        pub fn write_up_to_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, count: usize, src: [*]const T) RW.TypedCountResult(ENCODE) {
+        pub fn write_up_to_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, count: usize, src: [*]const T) anyerror!RW.BytesElements {
             return self.rw().write_up_to_n_types(T, ENCODE, count, src);
         }
-        pub fn write_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, count: usize, src: [*]const T) RW.TypedCountResult(ENCODE) {
+        pub fn write_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, count: usize, src: [*]const T) anyerror!RW.BytesElements {
             return self.rw().write_n_types(T, ENCODE, count, src);
         }
         pub fn set_n_bytes(self: Self, count: anytype, src: [*]const u8) anyerror!void {
             return self.rw().set_n_bytes(count, src);
         }
-        pub fn set_type(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, src: *const T) RW.TypedSingleResult(ENCODE) {
+        pub fn set_type(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, src: *const T) anyerror!RW.BytesElements {
             return self.rw().set_type(T, ENCODE, src);
         }
         pub fn set_up_to_n_bytes(self: Self, count: anytype, src: [*]const u8) @TypeOf(self.rw().set_up_to_n_bytes(count, src)) {
             return self.rw().set_up_to_n_bytes(count, src);
         }
-        pub fn set_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, count: usize, src: [*]const T) RW.TypedCountResult(ENCODE) {
+        pub fn set_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, count: usize, src: [*]const T) anyerror!RW.BytesElements {
             return self.rw().set_n_types(T, ENCODE, count, src);
         }
         pub fn skip_write_n_bytes(self: Self, count: anytype) anyerror!void {
@@ -1287,13 +1283,13 @@ pub fn serializer_for(comptime DEF: anytype) type {
         pub fn skip_write_up_to_n_bytes(self: Self, count: anytype) @TypeOf(self.rw().skip_write_up_to_n_bytes(count)) {
             return self.rw().skip_write_up_to_n_bytes(count);
         }
-        pub fn skip_write_type(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias) RW.TypedSingleResult(ENCODE) {
+        pub fn skip_write_type(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding) anyerror!RW.BytesElements {
             return self.rw().skip_write_type(T, ENCODE);
         }
-        pub fn skip_write_up_to_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, count: usize) RW.TypedCountResult(ENCODE) {
+        pub fn skip_write_up_to_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, count: usize) anyerror!RW.BytesElements {
             return self.rw().skip_write_up_to_n_types(T, ENCODE, count);
         }
-        pub fn skip_write_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, count: usize) RW.TypedCountResult(ENCODE) {
+        pub fn skip_write_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, count: usize) anyerror!RW.BytesElements {
             return self.rw().skip_write_n_types(T, ENCODE, count);
         }
         /// Advances the write position forward to the next `alignment`-aligned byte position on
@@ -1421,7 +1417,7 @@ pub fn ser_state_for(comptime DEF: anytype) type {
             try H.serialize(field_ptr, parent_ptr, DEF, self.serializer());
         }
 
-        fn push_value(self: *Self, comptime T: type, ptr: *anyopaque, comptime ENCODE: EncodingAlias) anyerror!void {
+        fn push_value(self: *Self, comptime T: type, ptr: *anyopaque, comptime ENCODE: OpEncoding) anyerror!void {
             if (comptime has_custom_whole_serial(T)) {
                 try self.invoke_custom_whole(T, ptr);
                 return;
@@ -1433,7 +1429,7 @@ pub fn ser_state_for(comptime DEF: anytype) type {
             });
         }
 
-        fn run_value(self: *Self, comptime T: type, ptr: *anyopaque, comptime ENCODE: EncodingAlias) anyerror!void {
+        fn run_value(self: *Self, comptime T: type, ptr: *anyopaque, comptime ENCODE: OpEncoding) anyerror!void {
             const base = self.stack.len;
             try self.push_value(T, ptr, ENCODE);
             try self.run_stack(base);
@@ -1457,7 +1453,7 @@ pub fn ser_state_for(comptime DEF: anytype) type {
             try self.run_value(RootT, root_ptr, .LITTLE_ENDIAN);
         }
 
-        fn step_for(comptime T: type, comptime ENCODE: EncodingAlias) *const fn (state: *anyopaque, frame: *Frame) anyerror!bool {
+        fn step_for(comptime T: type, comptime ENCODE: OpEncoding) *const fn (state: *anyopaque, frame: *Frame) anyerror!bool {
             return &struct {
                 fn step(state_opaque: *anyopaque, frame: *Frame) anyerror!bool {
                     const state: *Self = @ptrCast(@alignCast(state_opaque));
@@ -1474,7 +1470,7 @@ pub fn ser_state_for(comptime DEF: anytype) type {
             return @ptrCast(@alignCast(frame.ptr));
         }
 
-        fn step_impl(comptime T: type, comptime ENCODE: EncodingAlias, state: *Self, frame: *Frame) anyerror!bool {
+        fn step_impl(comptime T: type, comptime ENCODE: OpEncoding, state: *Self, frame: *Frame) anyerror!bool {
             switch (@typeInfo(T)) {
                 .void => return true,
                 .bool => {
@@ -1519,13 +1515,13 @@ pub fn ser_state_for(comptime DEF: anytype) type {
                         var marker: u8 = undefined;
                         if (p.*) |*payload| {
                             marker = 1;
-                            try state.rw.write_type(u8, .LITTLE_ENDIAN, &marker);
+                            _ = try state.rw.write_type(u8, .LITTLE_ENDIAN, &marker);
                             frame.index = 1;
                             try state.push_value(opt.child, @ptrCast(@constCast(payload)), ENCODE);
                             return false;
                         } else {
                             marker = 0;
-                            try state.rw.write_type(u8, .LITTLE_ENDIAN, &marker);
+                            _ = try state.rw.write_type(u8, .LITTLE_ENDIAN, &marker);
                             return true;
                         }
                     }
@@ -1537,13 +1533,13 @@ pub fn ser_state_for(comptime DEF: anytype) type {
                         var tag: u8 = undefined;
                         if (p.*) |*payload| {
                             tag = 0;
-                            try state.rw.write_type(u8, .LITTLE_ENDIAN, &tag);
+                            _ = try state.rw.write_type(u8, .LITTLE_ENDIAN, &tag);
                             frame.index = 1;
                             try state.push_value(eu.payload, @ptrCast(@constCast(payload)), ENCODE);
                             return false;
                         } else |err| {
                             tag = 1;
-                            try state.rw.write_type(u8, .LITTLE_ENDIAN, &tag);
+                            _ = try state.rw.write_type(u8, .LITTLE_ENDIAN, &tag);
                             try write_error_value(state, err);
                             return true;
                         }
@@ -1650,7 +1646,7 @@ pub fn ser_state_for(comptime DEF: anytype) type {
                             const addr = @intFromPtr(target);
                             if (state.lookup_node(addr, comptime type_token(ptr.child))) |id| {
                                 var marker: u8 = SER_BYTE_SEEN;
-                                try state.rw.write_type(u8, .LITTLE_ENDIAN, &marker);
+                                _ = try state.rw.write_type(u8, .LITTLE_ENDIAN, &marker);
                                 var id_val = id;
                                 _ = try state.rw.write_type(usize, .VARINT, &id_val);
                                 return true;
@@ -1659,7 +1655,7 @@ pub fn ser_state_for(comptime DEF: anytype) type {
                             _ = try state.add_node(addr, comptime type_token(ptr.child));
                             try state.add_extent_for(addr, @sizeOf(ptr.child));
                             var marker: u8 = SER_BYTE_NEW;
-                            try state.rw.write_type(u8, .LITTLE_ENDIAN, &marker);
+                            _ = try state.rw.write_type(u8, .LITTLE_ENDIAN, &marker);
                             frame.index = 1;
                             try state.push_value(ptr.child, @ptrCast(@constCast(target)), ENCODE);
                             return false;
@@ -1799,30 +1795,11 @@ pub fn deserializer_for(comptime DDEF: anytype) type {
             self.state.free_tracked(@intFromPtr(values.ptr), values.len);
         }
 
-        /// The strict read settings used by every Serializer read: bool bytes must be 0/1,
-        /// varints must be minimal with no bits beyond the target type's width, and
-        /// non-byte-width fixed-width values must keep their unused high bits zero (they are
-        /// truncated away when lenient). Reads that depend on these settings dispatch directly
-        /// to `read_op`; all other reads are canonical by default and forward to the matching
-        /// ByteReaderWriter helper methods.
+        /// The strict read settings used by Serializer structural reads (lengths and pointer
+        /// ids): varints must be minimal with no bits beyond the target type's width.
         pub const STRICT_READ: RW.DefExtraReadSettings = .{ .strict_booleans = true, .strict_varints = true, .strict_non_byte_width_ints = true };
 
-        /// True when reading elements of `T` with `ENCODE` depends on the strict extra read
-        /// settings: every varint encoding, any bool leaf element, and any type whose
-        /// fixed-width wire form carries unused padding bits (non-byte-width integers,
-        /// enums, and packed types).
-        fn needs_strict_read(comptime T: type, comptime ENCODE: RW.DefEncodingAlias) bool {
-            if (comptime ENCODE.is_varint()) return true;
-            if (comptime RW.typed_wire_padding_bits(T) != 0) return true;
-            return switch (@typeInfo(T)) {
-                .bool => true,
-                .array => |ARR| needs_strict_read(ARR.child, ENCODE),
-                .vector => |VEC| needs_strict_read(VEC.child, ENCODE),
-                else => false,
-            };
-        }
-
-        pub fn read_scalar(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias) anyerror!T {
+        pub fn read_scalar(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding) anyerror!T {
             switch (@typeInfo(T)) {
                 .bool, .int, .float, .@"enum" => return self.read_value(T, ENCODE),
                 else => @compileError("read_scalar does not support type `" ++ @typeName(T) ++ "`"),
@@ -1834,10 +1811,10 @@ pub fn deserializer_for(comptime DDEF: anytype) type {
         pub fn read_bool(self: Self) anyerror!bool {
             return self.read_value(bool, .LITTLE_ENDIAN);
         }
-        pub fn read_float(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias) anyerror!T {
+        pub fn read_float(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding) anyerror!T {
             return self.read_value(T, ENCODE);
         }
-        pub fn read_enum(self: Self, comptime E: type, comptime ENCODE: RW.DefEncodingAlias) anyerror!E {
+        pub fn read_enum(self: Self, comptime E: type, comptime ENCODE: RW.DefOpEncoding) anyerror!E {
             return self.read_value(E, ENCODE);
         }
         /// Reads a full byte slice via the ByteReaderWriter `read_n_bytes` operation, narrowing the
@@ -1853,31 +1830,31 @@ pub fn deserializer_for(comptime DDEF: anytype) type {
         pub fn read_u8(self: Self) anyerror!u8 {
             return self.read_value(u8, .LITTLE_ENDIAN);
         }
-        pub fn read_u16(self: Self, comptime ENCODE: RW.DefEncodingAlias) anyerror!u16 {
+        pub fn read_u16(self: Self, comptime ENCODE: RW.DefOpEncoding) anyerror!u16 {
             return self.read_value(u16, ENCODE);
         }
-        pub fn read_u32(self: Self, comptime ENCODE: RW.DefEncodingAlias) anyerror!u32 {
+        pub fn read_u32(self: Self, comptime ENCODE: RW.DefOpEncoding) anyerror!u32 {
             return self.read_value(u32, ENCODE);
         }
-        pub fn read_u64(self: Self, comptime ENCODE: RW.DefEncodingAlias) anyerror!u64 {
+        pub fn read_u64(self: Self, comptime ENCODE: RW.DefOpEncoding) anyerror!u64 {
             return self.read_value(u64, ENCODE);
         }
         pub fn read_i8(self: Self) anyerror!i8 {
             return self.read_value(i8, .LITTLE_ENDIAN);
         }
-        pub fn read_i16(self: Self, comptime ENCODE: RW.DefEncodingAlias) anyerror!i16 {
+        pub fn read_i16(self: Self, comptime ENCODE: RW.DefOpEncoding) anyerror!i16 {
             return self.read_value(i16, ENCODE);
         }
-        pub fn read_i32(self: Self, comptime ENCODE: RW.DefEncodingAlias) anyerror!i32 {
+        pub fn read_i32(self: Self, comptime ENCODE: RW.DefOpEncoding) anyerror!i32 {
             return self.read_value(i32, ENCODE);
         }
-        pub fn read_i64(self: Self, comptime ENCODE: RW.DefEncodingAlias) anyerror!i64 {
+        pub fn read_i64(self: Self, comptime ENCODE: RW.DefOpEncoding) anyerror!i64 {
             return self.read_value(i64, ENCODE);
         }
-        pub fn read_f32(self: Self, comptime ENCODE: RW.DefEncodingAlias) anyerror!f32 {
+        pub fn read_f32(self: Self, comptime ENCODE: RW.DefOpEncoding) anyerror!f32 {
             return self.read_value(f32, ENCODE);
         }
-        pub fn read_f64(self: Self, comptime ENCODE: RW.DefEncodingAlias) anyerror!f64 {
+        pub fn read_f64(self: Self, comptime ENCODE: RW.DefOpEncoding) anyerror!f64 {
             return self.read_value(f64, ENCODE);
         }
 
@@ -1900,7 +1877,7 @@ pub fn deserializer_for(comptime DDEF: anytype) type {
         /// Reads an integer value of any type in the selected encoding, using strict settings.
         /// `usize`/`isize` use their canonical 64-bit fixed-width form (range-checked on narrow
         /// platforms) for byte-order encodings, and their natural width for varint encodings.
-        pub fn read_int(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias) anyerror!T {
+        pub fn read_int(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding) anyerror!T {
             if (comptime !ENCODE.is_varint()) {
                 if (T == usize) {
                     const raw = try self.read_value(u64, ENCODE);
@@ -1941,64 +1918,30 @@ pub fn deserializer_for(comptime DDEF: anytype) type {
         pub fn read_up_to_n_bytes(self: Self, count: anytype, dest: [*]u8) @TypeOf(self.rw().read_up_to_n_bytes(count, dest)) {
             return self.rw().read_up_to_n_bytes(count, dest);
         }
-        fn read_value(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias) anyerror!T {
+        fn read_value(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding) anyerror!T {
             var out: T = undefined;
-            if (comptime needs_strict_read(T, ENCODE)) {
-                _ = try self.state.read_strict_op(T, ENCODE, .EXACTLY, 1, @ptrCast(&out), .ADVANCE_READ_POS);
-            } else {
-                try self.rw().read_type(T, ENCODE, &out);
-            }
+            _ = try self.rw().read_type(T, ENCODE, &out);
             return out;
         }
-        pub fn read_type(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, dest: *T) RW.TypedSingleResult(ENCODE) {
-            if (comptime needs_strict_read(T, ENCODE)) {
-                const res = try self.state.read_strict_op(T, ENCODE, .EXACTLY, 1, @ptrCast(dest), .ADVANCE_READ_POS);
-                if (comptime ENCODE.is_varint()) return res.bytes;
-            } else {
-                return self.rw().read_type(T, ENCODE, dest);
-            }
+        pub fn read_type(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, dest: *T) anyerror!RW.BytesElements {
+            return self.rw().read_type(T, ENCODE, dest);
         }
-        pub fn read_up_to_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, count: usize, dest: [*]T) RW.TypedCountResult(ENCODE) {
-            if (comptime needs_strict_read(T, ENCODE)) {
-                const res = try self.state.read_strict_op(T, ENCODE, .UP_TO, count, dest, .ADVANCE_READ_POS);
-                if (comptime ENCODE.is_varint()) return res;
-                return res.elems;
-            }
+        pub fn read_up_to_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, count: usize, dest: [*]T) anyerror!RW.BytesElements {
             return self.rw().read_up_to_n_types(T, ENCODE, count, dest);
         }
-        pub fn read_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, count: usize, dest: [*]T) RW.TypedCountResult(ENCODE) {
-            if (comptime needs_strict_read(T, ENCODE)) {
-                const res = try self.state.read_strict_op(T, ENCODE, .EXACTLY, count, dest, .ADVANCE_READ_POS);
-                if (comptime ENCODE.is_varint()) return res;
-                return res.elems;
-            }
+        pub fn read_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, count: usize, dest: [*]T) anyerror!RW.BytesElements {
             return self.rw().read_n_types(T, ENCODE, count, dest);
         }
         pub fn peek_n_bytes(self: Self, count: anytype, dest: [*]u8) anyerror!void {
             return self.rw().peek_n_bytes(count, dest);
         }
-        pub fn peek_type(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, dest: *T) RW.TypedSingleResult(ENCODE) {
-            if (comptime needs_strict_read(T, ENCODE)) {
-                const res = try self.state.read_strict_op(T, ENCODE, .EXACTLY, 1, @ptrCast(dest), .KEEP_SAME_READ_POS);
-                if (comptime ENCODE.is_varint()) return res.bytes;
-            } else {
-                return self.rw().peek_type(T, ENCODE, dest);
-            }
+        pub fn peek_type(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, dest: *T) anyerror!RW.BytesElements {
+            return self.rw().peek_type(T, ENCODE, dest);
         }
-        pub fn peek_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, count: usize, dest: [*]T) RW.TypedCountResult(ENCODE) {
-            if (comptime needs_strict_read(T, ENCODE)) {
-                const res = try self.state.read_strict_op(T, ENCODE, .EXACTLY, count, dest, .KEEP_SAME_READ_POS);
-                if (comptime ENCODE.is_varint()) return res;
-                return res.elems;
-            }
+        pub fn peek_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, count: usize, dest: [*]T) anyerror!RW.BytesElements {
             return self.rw().peek_n_types(T, ENCODE, count, dest);
         }
-        pub fn peek_up_to_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, count: usize, dest: [*]T) RW.TypedCountResult(ENCODE) {
-            if (comptime needs_strict_read(T, ENCODE)) {
-                const res = try self.state.read_strict_op(T, ENCODE, .UP_TO, count, dest, .KEEP_SAME_READ_POS);
-                if (comptime ENCODE.is_varint()) return res;
-                return res.elems;
-            }
+        pub fn peek_up_to_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, count: usize, dest: [*]T) anyerror!RW.BytesElements {
             return self.rw().peek_up_to_n_types(T, ENCODE, count, dest);
         }
         pub fn skip_read_n_bytes(self: Self, count: anytype) anyerror!void {
@@ -2007,13 +1950,13 @@ pub fn deserializer_for(comptime DDEF: anytype) type {
         pub fn skip_read_up_to_n_bytes(self: Self, count: anytype) @TypeOf(self.rw().skip_read_up_to_n_bytes(count)) {
             return self.rw().skip_read_up_to_n_bytes(count);
         }
-        pub fn skip_read_type(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias) RW.TypedSingleResult(ENCODE) {
+        pub fn skip_read_type(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding) anyerror!RW.BytesElements {
             return self.rw().skip_read_type(T, ENCODE);
         }
-        pub fn skip_read_up_to_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, count: usize) RW.TypedCountResult(ENCODE) {
+        pub fn skip_read_up_to_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, count: usize) anyerror!RW.BytesElements {
             return self.rw().skip_read_up_to_n_types(T, ENCODE, count);
         }
-        pub fn skip_read_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, count: usize) RW.TypedCountResult(ENCODE) {
+        pub fn skip_read_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncoding, count: usize) anyerror!RW.BytesElements {
             return self.rw().skip_read_n_types(T, ENCODE, count);
         }
         /// Advances the read position forward to the next `alignment`-aligned byte position on
@@ -2096,32 +2039,11 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
 
         const STREAM_IN: RW.DefReadOpStreamIn = if (RW.DefReadOpStreamIn == void) {} else RW.DefReadOpStreamIn.stream_in_extra_data_if_needed;
 
-        /// Performs a typed read with the Serializer's strict settings by dispatching directly
-        /// to the ByteReaderWriter `read_op`. Used wherever the extra read settings matter:
-        /// varint encodings, bool leaf elements, and types whose fixed-width wire form carries
-        /// unused padding bits (non-byte-width integers, enums, and packed types). All other
-        /// typed reads (fixed-width, fully-consumed wire bytes) are canonical by default and
-        /// go through the matching ByteReaderWriter helper methods instead.
-        fn read_strict_op(self: *Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, comptime QUANT: RW.DefReadOpQuantity, count: usize, dest: [*]T, comptime ADVANCE: RW.DefReadOpAdvance) anyerror!RW.BytesElements {
-            return self.rw.read_op(.COPY, .types(T), QUANT, count, .AT_READ_POS, {}, ENCODE.op_encoding(), Deserializer.STRICT_READ, ADVANCE, STREAM_IN, RW.ReadOpDest(.COPY, T).to_dest(dest));
-        }
-
-        /// Reads one codec scalar of type `T` with Serializer strictness: varints, bool
-        /// elements, and types with unused wire padding bits dispatch directly to `read_op`;
-        /// everything else forwards to `read_type`.
-        fn read_codec_scalar(self: *Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, dest: *T) anyerror!void {
-            if (comptime Deserializer.needs_strict_read(T, ENCODE)) {
-                _ = try self.read_strict_op(T, ENCODE, .EXACTLY, 1, @ptrCast(dest), .ADVANCE_READ_POS);
-            } else {
-                try self.rw.read_type(T, ENCODE, dest);
-            }
-        }
-
         /// Reads a strict varint length prefix and checks it against the structural
         /// slice element limit. Varint decoding itself is owned by the ByteReaderWriter.
         pub fn read_length_checked(self: *Self) anyerror!usize {
             var len: usize = undefined;
-            _ = try self.read_strict_op(usize, .VARINT, .EXACTLY, 1, @ptrCast(&len), .ADVANCE_READ_POS);
+            _ = try self.rw.read_op(.COPY, .types(usize), .EXACTLY, 1, .AT_READ_POS, {}, .VARINT, Deserializer.STRICT_READ, .ADVANCE_READ_POS, STREAM_IN, RW.ReadOpDest(.COPY, usize).to_dest_single((&len)));
             if (len > self.options.max_slice_elements) return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
             return len;
         }
@@ -2225,7 +2147,7 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
             try H.deserialize(field_ptr, parent_ptr, DDEF, self.deserializer());
         }
 
-        fn push_value(self: *Self, comptime T: type, ptr: *anyopaque, comptime ENCODE: EncodingAlias) anyerror!void {
+        fn push_value(self: *Self, comptime T: type, ptr: *anyopaque, comptime ENCODE: OpEncoding) anyerror!void {
             if (comptime has_custom_whole_serial(T)) {
                 try self.invoke_custom_whole(T, ptr);
                 return;
@@ -2237,7 +2159,7 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
             });
         }
 
-        fn run_value(self: *Self, comptime T: type, ptr: *anyopaque, comptime ENCODE: EncodingAlias) anyerror!void {
+        fn run_value(self: *Self, comptime T: type, ptr: *anyopaque, comptime ENCODE: OpEncoding) anyerror!void {
             const base = self.stack.len;
             try self.push_value(T, ptr, ENCODE);
             try self.run_stack(base);
@@ -2266,7 +2188,7 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
             try self.run_value(RootT, root_ptr, .LITTLE_ENDIAN);
         }
 
-        fn step_for(comptime T: type, comptime ENCODE: EncodingAlias) *const fn (state: *anyopaque, frame: *Frame) anyerror!bool {
+        fn step_for(comptime T: type, comptime ENCODE: OpEncoding) *const fn (state: *anyopaque, frame: *Frame) anyerror!bool {
             return &struct {
                 fn step(state_opaque: *anyopaque, frame: *Frame) anyerror!bool {
                     const state: *Self = @ptrCast(@alignCast(state_opaque));
@@ -2288,53 +2210,53 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
             return @ptrCast(@constCast(sp.*.ptr));
         }
 
-        fn step_impl(comptime T: type, comptime ENCODE: EncodingAlias, state: *Self, frame: *Frame) anyerror!bool {
+        fn step_impl(comptime T: type, comptime ENCODE: OpEncoding, state: *Self, frame: *Frame) anyerror!bool {
             switch (@typeInfo(T)) {
                 .void => return true,
                 .bool => {
                     const p = ptr_mut(T, frame);
-                    try state.read_codec_scalar(bool, ENCODE, p);
+                    _ = try state.rw.read_type(bool, ENCODE, p);
                     return true;
                 },
                 .int => {
                     const p = ptr_mut(T, frame);
                     if (comptime T == usize) {
                         if (comptime ENCODE.is_varint()) {
-                            try state.read_codec_scalar(usize, ENCODE, p);
+                            _ = try state.rw.read_type(usize, ENCODE, p);
                         } else {
                             var raw: u64 = undefined;
-                            try state.read_codec_scalar(u64, ENCODE, &raw);
+                            _ = try state.rw.read_type(u64, ENCODE, &raw);
                             if (raw > std.math.maxInt(usize)) return error.SERIALIZER_NON_CANONICAL_INTEGER;
                             p.* = @intCast(raw);
                         }
                     } else if (comptime T == isize) {
                         if (comptime ENCODE.is_varint()) {
-                            try state.read_codec_scalar(isize, ENCODE, p);
+                            _ = try state.rw.read_type(isize, ENCODE, p);
                         } else {
                             var raw: i64 = undefined;
-                            try state.read_codec_scalar(i64, ENCODE, &raw);
+                            _ = try state.rw.read_type(i64, ENCODE, &raw);
                             if (raw < std.math.minInt(isize) or raw > std.math.maxInt(isize)) return error.SERIALIZER_NON_CANONICAL_INTEGER;
                             p.* = @intCast(raw);
                         }
                     } else {
-                        try state.read_codec_scalar(T, ENCODE, p);
+                        _ = try state.rw.read_type(T, ENCODE, p);
                     }
                     return true;
                 },
                 .float => {
                     const p = ptr_mut(T, frame);
-                    try state.read_codec_scalar(T, ENCODE, p);
+                    _ = try state.rw.read_type(T, ENCODE, p);
                     return true;
                 },
                 .@"enum" => {
                     const p = ptr_mut(T, frame);
-                    try state.read_codec_scalar(T, ENCODE, p);
+                    _ = try state.rw.read_type(T, ENCODE, p);
                     return true;
                 },
                 .optional => |opt| {
                     if (frame.index == 0) {
                         var b: u8 = undefined;
-                        try state.rw.read_type(u8, .LITTLE_ENDIAN, &b);
+                        _ = try state.rw.read_type(u8, .LITTLE_ENDIAN, &b);
                         if (b == 0) {
                             const p = ptr_mut(T, frame);
                             p.* = null;
@@ -2354,7 +2276,7 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
                 .error_union => |eu| {
                     if (frame.index == 0) {
                         var tag: u8 = undefined;
-                        try state.rw.read_type(u8, .LITTLE_ENDIAN, &tag);
+                        _ = try state.rw.read_type(u8, .LITTLE_ENDIAN, &tag);
                         const p = ptr_mut(T, frame);
                         if (tag == 0) {
                             p.* = @as(eu.payload, undefined);
@@ -2442,7 +2364,7 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
                     if (frame.index == 1) return true;
                     const tag_type = ui.tag_type.?;
                     var tag_val: tag_type = undefined;
-                    try state.read_codec_scalar(tag_type, ENCODE, &tag_val);
+                    _ = try state.rw.read_type(tag_type, ENCODE, &tag_val);
                     const tag_int = @backingInt(tag_val);
                     const p = ptr_mut(T, frame);
                     inline for (ui.field_names, ui.field_types) |fname, ftype| {
@@ -2481,10 +2403,10 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
                             const alloc_align_bytes = comptime @max(requested_align_bytes, @alignOf(ptr.child));
                             const p = ptr_mut(T, frame);
                             var marker: u8 = undefined;
-                            try state.rw.read_type(u8, .LITTLE_ENDIAN, &marker);
+                            _ = try state.rw.read_type(u8, .LITTLE_ENDIAN, &marker);
                             if (marker == SER_BYTE_SEEN) {
                                 var id: usize = undefined;
-                                _ = try state.read_strict_op(usize, .VARINT, .EXACTLY, 1, @ptrCast(&id), .ADVANCE_READ_POS);
+                                _ = try state.rw.read_op(.COPY, .types(usize), .EXACTLY, 1, .AT_READ_POS, {}, .VARINT, Deserializer.STRICT_READ, .ADVANCE_READ_POS, STREAM_IN, RW.ReadOpDest(.COPY, usize).to_dest_single(&id));
                                 if (id >= state.nodes.len) return error.SERIALIZER_INVALID_POINTER_ID;
                                 const node = &state.nodes.items()[id];
                                 if (node.type_token != comptime type_token(ptr.child)) return error.SERIALIZER_POINTER_TYPE_MISMATCH;

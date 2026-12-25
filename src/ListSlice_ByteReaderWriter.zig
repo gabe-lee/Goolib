@@ -2,7 +2,7 @@
 //!
 //! `ByteReaderWriter` is specialized by list and cursor configuration. The `read_op`/`write_op`
 //! APIs expose the full operation model; helper methods such as `read_n_bytes`, `peek_type`, and
-//! `write_n_types` cover common cases with an `EncodingAlias` selecting fixed-width byte order
+//! `write_n_types` cover common cases with an `OpEncoding` selecting fixed-width byte order
 //! or varint encoding. Reads and writes can be constrained by independent
 //! lower/upper local-position limits. Returned views alias the backing list and can be invalidated
 //! by later list mutation, growth, or read-discard operations.
@@ -538,9 +538,9 @@ inline fn uint_as_leaf(comptime LEAF: type, raw: LeafUint(LEAF), dest: *align(1)
 inline fn enum_from_uint(comptime E: type, raw: LeafUint(E)) E {
     const TAG = @typeInfo(E).@"enum".tag_type;
     if (@typeInfo(TAG).int.signedness == .signed) {
-        return @enumFromInt(@as(TAG, @bitCast(raw)));
+        return @fromBackingInt(@intCast(@as(TAG, @bitCast(raw))));
     }
-    return @enumFromInt(@as(TAG, raw));
+    return @fromBackingInt(@intCast(@as(TAG, raw)));
 }
 
 /// True when `tag` (a leaf-uint view of an enum tag) matches one of `E`'s declared values.
@@ -580,40 +580,51 @@ const EndianAlias = enum(std.meta.Tag(std.lang.Endian)) {
 };
 
 /// The single encoding selection used by every typed helper method (`read_type`, `write_n_types`,
-/// `peek_type`, `set_type`, etc.) and by the Serializer conveniences built on top of them.
-/// `LITTLE_ENDIAN`/`BIG_ENDIAN` select fixed-width byte order, while `VARINT`/`VARINT_ZIGZAG`
-/// select the variable-length encoding: least-significant 7-bit group first with a
-/// continuation bit on every group but the last (the same group order as ULEB128), generalized
-/// to element types of ANY bit width — integer, float, bool, enum, packed struct/union, and
-/// pointer (including slice) — with the maximum encoded byte count determined by the input
-/// type as `ceil(value_bits / 7)`.
-pub const EncodingAlias = enum(u8) {
+/// `peek_type`, `set_type`, etc.), by `read_op`/`write_op`, and by the Serializer conveniences
+/// built on top of them. `LITTLE_ENDIAN`/`BIG_ENDIAN` select fixed-width byte order, while
+/// `VARINT`/`VARINT_ZIGZAG` select the variable-length encoding: least-significant 7-bit group
+/// first with a continuation bit on every group but the last (the same group order as ULEB128),
+/// generalized to element types of ANY bit width — integer, float, bool, enum, packed
+/// struct/union, and pointer (including slice) — with the maximum encoded byte count determined
+/// by the input type as `ceil(value_bits / 7)`.
+pub const OpEncoding = enum(u8) {
     LITTLE_ENDIAN = 0,
     BIG_ENDIAN = 1,
     VARINT = 2,
     VARINT_ZIGZAG = 3,
 
-    pub const NATIVE_ENDIAN: EncodingAlias = if (Endian.native == .little) EncodingAlias.LITTLE_ENDIAN else EncodingAlias.BIG_ENDIAN;
-    pub const FOREIGN_ENDIAN: EncodingAlias = if (Endian.native == .little) EncodingAlias.BIG_ENDIAN else EncodingAlias.LITTLE_ENDIAN;
-    pub const BE = EncodingAlias.BIG_ENDIAN;
-    pub const LE = EncodingAlias.LITTLE_ENDIAN;
-    pub const NE = EncodingAlias.NATIVE_ENDIAN;
-    pub const FE = EncodingAlias.FOREIGN_ENDIAN;
-    pub const CANNONICAL = EncodingAlias.LITTLE_ENDIAN;
-    pub const NATIVE = EncodingAlias.NATIVE_ENDIAN;
-    pub const FOREIGN = EncodingAlias.FOREIGN_ENDIAN;
-    pub const LITTLE = EncodingAlias.LITTLE_ENDIAN;
-    pub const BIG = EncodingAlias.BIG_ENDIAN;
-    pub const ZIGZAG = EncodingAlias.VARINT_ZIGZAG;
+    pub const NATIVE_ENDIAN: OpEncoding = if (Endian.native == .little) OpEncoding.LITTLE_ENDIAN else OpEncoding.BIG_ENDIAN;
+    pub const FOREIGN_ENDIAN: OpEncoding = if (Endian.native == .little) OpEncoding.BIG_ENDIAN else OpEncoding.LITTLE_ENDIAN;
+    pub const BE: OpEncoding = OpEncoding.BIG_ENDIAN;
+    pub const LE: OpEncoding = OpEncoding.LITTLE_ENDIAN;
+    pub const NE: OpEncoding = OpEncoding.NATIVE_ENDIAN;
+    pub const FE: OpEncoding = OpEncoding.FOREIGN_ENDIAN;
+    pub const CANNONICAL: OpEncoding = OpEncoding.LITTLE_ENDIAN;
+    pub const NATIVE: OpEncoding = OpEncoding.NATIVE_ENDIAN;
+    pub const FOREIGN: OpEncoding = OpEncoding.FOREIGN_ENDIAN;
+    pub const LITTLE: OpEncoding = OpEncoding.LITTLE_ENDIAN;
+    pub const BIG: OpEncoding = OpEncoding.BIG_ENDIAN;
+    pub const ZIGZAG: OpEncoding = OpEncoding.VARINT_ZIGZAG;
 
-    pub inline fn is_varint(comptime self: EncodingAlias) bool {
+    pub const LITTLE_ENDIAN_BYTE_ORDER: OpEncoding = OpEncoding.LITTLE_ENDIAN;
+    pub const BIG_ENDIAN_BYTE_ORDER: OpEncoding = OpEncoding.BIG_ENDIAN;
+    pub const VARINT_ENCODING: OpEncoding = OpEncoding.VARINT;
+    pub const VARINT_ZIGZAG_ENCODING: OpEncoding = OpEncoding.VARINT_ZIGZAG;
+    pub const little_endian_byte_order: OpEncoding = OpEncoding.LITTLE_ENDIAN_BYTE_ORDER;
+    pub const big_endian_byte_order: OpEncoding = OpEncoding.BIG_ENDIAN_BYTE_ORDER;
+    pub const native_endian_byte_order: OpEncoding = if (Endian.native == .little) OpEncoding.LITTLE_ENDIAN_BYTE_ORDER else OpEncoding.BIG_ENDIAN_BYTE_ORDER;
+    pub const foreign_endian_byte_order: OpEncoding = if (Endian.foreign == .little) OpEncoding.LITTLE_ENDIAN_BYTE_ORDER else OpEncoding.BIG_ENDIAN_BYTE_ORDER;
+    pub const varint_encoding: OpEncoding = OpEncoding.VARINT_ENCODING;
+    pub const varint_zigzag_encoding: OpEncoding = OpEncoding.VARINT_ZIGZAG_ENCODING;
+
+    pub inline fn is_varint(comptime self: OpEncoding) bool {
         return switch (comptime self) {
             .VARINT, .VARINT_ZIGZAG => true,
             else => false,
         };
     }
     /// The fixed byte order for a non-varint encoding.
-    pub inline fn endian_alias(comptime self: EncodingAlias) EndianAlias {
+    pub inline fn endian_alias(comptime self: OpEncoding) EndianAlias {
         return switch (comptime self) {
             .LITTLE_ENDIAN => EndianAlias.little,
             .BIG_ENDIAN => EndianAlias.big,
@@ -621,7 +632,7 @@ pub const EncodingAlias = enum(u8) {
         };
     }
     /// The varint mode for a varint encoding.
-    pub inline fn varint_mode(comptime self: EncodingAlias) ReadVarintMode {
+    pub inline fn varint_mode(comptime self: OpEncoding) ReadVarintMode {
         return switch (comptime self) {
             .VARINT => .VARINT,
             .VARINT_ZIGZAG => .VARINT_ZIGZAG,
@@ -629,13 +640,8 @@ pub const EncodingAlias = enum(u8) {
         };
     }
     /// The raw operation encoding used by `read_op`/`write_op`.
-    pub inline fn op_encoding(comptime self: EncodingAlias) OpEncoding {
-        return switch (comptime self) {
-            .LITTLE_ENDIAN => .LITTLE_ENDIAN_BYTE_ORDER,
-            .BIG_ENDIAN => .BIG_ENDIAN_BYTE_ORDER,
-            .VARINT => .VARINT_ENCODING,
-            .VARINT_ZIGZAG => .VARINT_ZIGZAG_ENCODING,
-        };
+    pub inline fn op_encoding(comptime self: OpEncoding) OpEncoding {
+        return self;
     }
 };
 
@@ -683,6 +689,16 @@ pub const ExtraReadSettings = struct {
     /// `.UNTIL_END_OF_DATA` fills are unaffected, since reaching the end of the stream is
     /// their purpose.
     read_never_exhausts_stream: bool = false,
+
+    pub inline fn need_strict_booleans(comptime self: ExtraReadSettings, comptime FORCE: bool) bool {
+        return FORCE or self.strict_booleans;
+    }
+    pub inline fn need_strict_varints(comptime self: ExtraReadSettings, comptime FORCE: bool) bool {
+        return FORCE or self.strict_varints;
+    }
+    pub inline fn need_strict_non_byte_width_ints(comptime self: ExtraReadSettings, comptime FORCE: bool) bool {
+        return FORCE or self.strict_non_byte_width_ints;
+    }
 };
 
 /// Extra comptime settings for write operations. These settings mark trusted
@@ -933,22 +949,6 @@ pub const OpElem = union(enum) {
     }
 };
 
-pub const OpEncoding = enum {
-    NO_ENCODING,
-    LITTLE_ENDIAN_BYTE_ORDER,
-    BIG_ENDIAN_BYTE_ORDER,
-    VARINT_ENCODING,
-    VARINT_ZIGZAG_ENCODING,
-
-    pub const no_encoding = OpEncoding.NO_ENCODING;
-    pub const little_endian_byte_order = OpEncoding.LITTLE_ENDIAN_BYTE_ORDER;
-    pub const big_endian_byte_order = OpEncoding.BIG_ENDIAN_BYTE_ORDER;
-    pub const native_endian_byte_order = if (Endian.native == .little) OpEncoding.LITTLE_ENDIAN_BYTE_ORDER else OpEncoding.BIG_ENDIAN_BYTE_ORDER;
-    pub const foreign_endian_byte_order = if (Endian.foreign == .little) OpEncoding.LITTLE_ENDIAN_BYTE_ORDER else OpEncoding.BIG_ENDIAN_BYTE_ORDER;
-    pub const varint_encoding = OpEncoding.VARINT_ENCODING;
-    pub const varint_zigzag_encoding = OpEncoding.VARINT_ZIGZAG_ENCODING;
-};
-
 pub fn ReadOpDelimOrCount(comptime QUANT: ReadOpQuantity, comptime T: type) type {
     return switch (comptime QUANT) {
         .EXACTLY, .UP_TO, .UNTIL_ABSOLUTE_POSITION => usize,
@@ -1056,6 +1056,9 @@ pub const ReaderWriterDef = struct {
     /// ever seeked to. This is useful when defering serializaion to some external function and there is no hard guarantee that
     /// the write position at the end of the function will actually be the end of the data it wrote.
     INCLUDE_WRITE_EXTENT_TRACKER: WriteExtentTracker = .NO_WRITE_EXTENT_TRACKER,
+    /// If set to `true`, this overrides the `ExtraReadSettings.strict_booleans`, `ExtraReadSettings.strict_varints`, and `ExtraReadSettings.strict_non_byte_width_ints`
+    /// to be interpreted as `true`. This is required for Serializers in AEAD and HMAC modes.
+    FORCE_STRICT_READS: bool = false,
 
     /// Check if invalid comptime options need to be fixed/normalized to prevent specialization bloat
     pub fn needs_fix(comptime self: ReaderWriterDef) bool {
@@ -1218,6 +1221,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         const HAS_UPPER_LIMIT = RW_DEF.INCLUDE_UPPER_LIMIT;
         const INCLUDE_WRITE_EXTENT_TRACKER = RW_DEF.INCLUDE_WRITE_EXTENT_TRACKER;
         const TRACK_WRITE_EXTENT = RW_DEF.INCLUDE_WRITE_EXTENT_TRACKER != .NO_WRITE_EXTENT_TRACKER;
+        const FORCE_STRICT_READS = RW_DEF.FORCE_STRICT_READS;
         const FILL_NEWLY_ALLOCATED_BYTES = RW_DEF.FILL_NEWLY_ALLOCATED_BYTES;
         const PassedAlloc = if (CAN_GROW) List.Alloc.PassedAlloc else void;
         const PASSED_ALLOC_NIL: PassedAlloc = if (CAN_GROW) List.Alloc.NilPassedAlloc else {};
@@ -1230,7 +1234,6 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             };
         }
         pub const LIST_SLICE_DEF: ListDef = LIST_DEF;
-        pub const DefEncodingAlias = EncodingAlias;
         pub const DefExtraReadSettings = ExtraReadSettings;
         pub const DefExtraWriteSettings = ExtraWriteSettings;
         pub const DefSeekClamp = SeekClamp;
@@ -2219,8 +2222,8 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .VIEW => switch (comptime ELEM) {
                     .BYTES => BytesElementsByteView,
                     .TYPES => |T| switch (comptime ENC) {
-                        .NO_ENCODING, .LITTLE_ENDIAN_BYTE_ORDER, .BIG_ENDIAN_BYTE_ORDER => if (comptime @sizeOf(T) == 1) BytesElementsElemViewSplit(T) else BytesElementsElemViewContig(T),
-                        .VARINT_ENCODING, .VARINT_ZIGZAG_ENCODING => BytesElementsByteView,
+                        .LITTLE_ENDIAN, .BIG_ENDIAN => if (comptime @sizeOf(T) == 1) BytesElementsElemViewSplit(T) else BytesElementsElemViewContig(T),
+                        .VARINT, .VARINT_ZIGZAG => BytesElementsByteView,
                     },
                 },
             };
@@ -2231,8 +2234,8 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .VIEW => switch (comptime ELEM) {
                     .BYTES => BytesElementsByteView,
                     .TYPES => |T| switch (comptime ENC) {
-                        .NO_ENCODING, .LITTLE_ENDIAN_BYTE_ORDER, .BIG_ENDIAN_BYTE_ORDER => if (comptime @sizeOf(T) == 1) BytesElementsElemViewSplit(T) else BytesElementsElemViewContig(T),
-                        .VARINT_ENCODING, .VARINT_ZIGZAG_ENCODING => BytesElementsByteView,
+                        .LITTLE_ENDIAN, .BIG_ENDIAN => if (comptime @sizeOf(T) == 1) BytesElementsElemViewSplit(T) else BytesElementsElemViewContig(T),
+                        .VARINT, .VARINT_ZIGZAG => BytesElementsByteView,
                     },
                 },
             };
@@ -2352,7 +2355,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         wire_raw |= @as(WIRE_INT, buf[byte_idx]) << shift;
                     }
                 }
-                if (comptime PAD != 0 and EXTRA.strict_non_byte_width_ints) {
+                if (comptime PAD != 0 and EXTRA.need_strict_non_byte_width_ints(FORCE_STRICT_READS)) {
                     const in_limit = if (ORDER == .SAME_ORDER)
                         (wire_raw >> @intCast(IO.value_bits)) == 0
                     else
@@ -2374,7 +2377,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 // non-canonical high byte can never overflow the destination.
                 if (comptime IO.is_bool) {
                     const b: u8 = @truncate(wire_raw);
-                    if (comptime EXTRA.strict_booleans) {
+                    if (comptime EXTRA.need_strict_booleans(FORCE_STRICT_READS)) {
                         if (b > 1) {
                             return .{ .invalid_bool = .{
                                 .current_abs_read_pos = self.absolute_base_pos + self.local_read_pos,
@@ -2466,7 +2469,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     const byte: u8 = self.list.get_many_item_ptr_const(num_cast(pos, LIDX))[0];
                     const data: u8 = byte & VARINT_DATA;
                     bytes_for_elem += 1;
-                    if (comptime EXTRA.strict_varints) {
+                    if (comptime EXTRA.need_strict_varints(FORCE_STRICT_READS)) {
                         if (bytes_for_elem > MAX_VARINT_BYTES) {
                             return .{ .varint_too_large = .{
                                 .current_abs_read_pos = self.absolute_base_pos + self.local_read_pos,
@@ -2502,7 +2505,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         const bits_before: usize = (bytes_for_elem - 1) * 7;
                         if (bits_before < VALUE_BITS) {
                             const shift: std.math.Log2Int(INT) = @intCast(bits_before);
-                            if (comptime EXTRA.strict_varints) {
+                            if (comptime EXTRA.need_strict_varints(FORCE_STRICT_READS)) {
                                 raw |= @as(INT, @intCast(data)) << shift;
                             } else {
                                 raw |= @as(INT, @truncate(data)) << shift;
@@ -2513,7 +2516,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     pos += 1;
                     if ((byte & VARINT_CONTINUE) != VARINT_CONTINUE) break :elem;
                 }
-                if (comptime EXTRA.strict_varints) {
+                if (comptime EXTRA.need_strict_varints(FORCE_STRICT_READS)) {
                     // A minimal LEB128 encoding never ends on a zero 7-bit group: the last
                     // group always contributes at least one value bit.
                     if (bytes_for_elem > 1 and last_data == 0) {
@@ -2614,13 +2617,13 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
                     },
                     .TYPES => |T| switch (comptime ENC) {
-                        .VARINT_ENCODING, .VARINT_ZIGZAG_ENCODING => .{
+                        .VARINT, .VARINT_ZIGZAG => .{
                             .bytes = bytes,
                             .elems = elems,
                             .view = self.get_byte_view_at(start_pos, bytes),
                             .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
                         },
-                        .NO_ENCODING, .LITTLE_ENDIAN_BYTE_ORDER, .BIG_ENDIAN_BYTE_ORDER => if (comptime @sizeOf(T) == 1) .{
+                        .LITTLE_ENDIAN, .BIG_ENDIAN => if (comptime @sizeOf(T) == 1) .{
                             .bytes = bytes,
                             .elems = elems,
                             .view = self.get_elem_view_split_at(T, start_pos, bytes, @intCast(elems)),
@@ -2901,13 +2904,13 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
                     },
                     .TYPES => |T| switch (comptime ENC) {
-                        .VARINT_ENCODING, .VARINT_ZIGZAG_ENCODING => .{
+                        .VARINT, .VARINT_ZIGZAG => .{
                             .bytes = bytes,
                             .elems = elems,
                             .view = self.get_byte_view_at(view_start, bytes),
                             .offset_from_original_pos_to_start_pos = offset_from_original_pos_to_start_pos,
                         },
-                        .NO_ENCODING, .LITTLE_ENDIAN_BYTE_ORDER, .BIG_ENDIAN_BYTE_ORDER => if (comptime @sizeOf(T) == 1) .{
+                        .LITTLE_ENDIAN, .BIG_ENDIAN => if (comptime @sizeOf(T) == 1) .{
                             .bytes = bytes,
                             .elems = elems,
                             .view = self.get_elem_view_split_at(T, view_start, bytes, @intCast(elems)),
@@ -3003,17 +3006,16 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             const T_IO: TypedIoInfo = comptime typed_io_info(T);
             const T_SIZE: IDX = @intCast(T_IO.wire_bytes);
             const AS_UINT: TypedAsUintInfo = comptime typed_as_uint_info(T);
-            const RAW_VARINT = ENC == .VARINT_ENCODING or ENC == .VARINT_ZIGZAG_ENCODING;
+            const RAW_VARINT = ENC == .VARINT or ENC == .VARINT_ZIGZAG;
             // Varint encoding on byte elements is just a static 1-byte encoding.
             const IS_VARINT = RAW_VARINT and ELEM != .BYTES;
             const IS_STATIC_LEN = !IS_VARINT;
             const CANON_STATIC = IS_STATIC_LEN and T_IO.kind == .CANONICAL;
-            const VARINT_MODE: ReadTypedMode = if (ENC == .VARINT_ZIGZAG_ENCODING) .VARINT_ZIGZAG else .VARINT;
+            const VARINT_MODE: ReadTypedMode = if (ENC == .VARINT_ZIGZAG) .VARINT_ZIGZAG else .VARINT;
             const ORDER: Order = if (comptime ELEM == .BYTES or IS_VARINT) .SAME_ORDER else switch (comptime ENC) {
-                .LITTLE_ENDIAN_BYTE_ORDER => EndianAlias.little.order_to_native(),
-                .BIG_ENDIAN_BYTE_ORDER => EndianAlias.big.order_to_native(),
-                .NO_ENCODING => .SAME_ORDER,
-                .VARINT_ENCODING, .VARINT_ZIGZAG_ENCODING => .SAME_ORDER,
+                .LITTLE_ENDIAN => EndianAlias.little.order_to_native(),
+                .BIG_ENDIAN => EndianAlias.big.order_to_native(),
+                .VARINT, .VARINT_ZIGZAG => .SAME_ORDER,
             };
             const STREAM_IN = HAS_SOURCE_STREAM and STREAM == .STREAM_IN_EXTRA_DATA_IF_NEEDED;
             const LOC_BASE: OpLocation = comptime LOC.unclamped();
@@ -3826,16 +3828,15 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             const T_IO: TypedIoInfo = comptime typed_io_info(T);
             const T_SIZE: IDX = @intCast(T_IO.wire_bytes);
             const AS_UINT: TypedAsUintInfo = comptime typed_as_uint_info(T);
-            const RAW_VARINT = ENC == .VARINT_ENCODING or ENC == .VARINT_ZIGZAG_ENCODING;
+            const RAW_VARINT = ENC == .VARINT or ENC == .VARINT_ZIGZAG;
             const IS_VARINT = RAW_VARINT and ELEM != .BYTES;
             const IS_STATIC_LEN = !IS_VARINT;
             const CANON_WRITE = IS_STATIC_LEN and T_IO.needs_write_masking;
-            const VARINT_MODE: ReadTypedMode = if (ENC == .VARINT_ZIGZAG_ENCODING) .VARINT_ZIGZAG else .VARINT;
+            const VARINT_MODE: ReadTypedMode = if (ENC == .VARINT_ZIGZAG) .VARINT_ZIGZAG else .VARINT;
             const ORDER: Order = if (comptime ELEM == .BYTES or IS_VARINT) .SAME_ORDER else switch (comptime ENC) {
-                .LITTLE_ENDIAN_BYTE_ORDER => EndianAlias.little.order_to_native(),
-                .BIG_ENDIAN_BYTE_ORDER => EndianAlias.big.order_to_native(),
-                .NO_ENCODING => .SAME_ORDER,
-                .VARINT_ENCODING, .VARINT_ZIGZAG_ENCODING => .SAME_ORDER,
+                .LITTLE_ENDIAN => EndianAlias.little.order_to_native(),
+                .BIG_ENDIAN => EndianAlias.big.order_to_native(),
+                .VARINT, .VARINT_ZIGZAG => .SAME_ORDER,
             };
             const GROW_ALLOWED = CAN_GROW and GROW == .GROW_BUFFER_IF_NEEDED;
             const SKIP_LIMIT_CHECKS = EXTRA.op_never_clamps_or_exceeds_limits;
@@ -4550,7 +4551,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             assert_read(@src());
             const BASE_LOC: OpLocation = .AT_ABSOLUTE_INDEX;
             const LOC: OpLocation = comptime if (CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) BASE_LOC.clamped() else BASE_LOC;
-            const res = try self.read_op_impl(.SEEK_READ_ABSOLUTE, .IGNORE, .bytes(), .EXACTLY, 0, LOC, @as(usize, @intCast(absolute_position)), .NO_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
+            const res = try self.read_op_impl(.SEEK_READ_ABSOLUTE, .IGNORE, .bytes(), .EXACTLY, 0, LOC, @as(usize, @intCast(absolute_position)), .native_endian_byte_order, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
             return res.offset_from_original_pos_to_start_pos;
         }
 
@@ -4584,7 +4585,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .FROM_END_OF_DATA => .AT_POS_OFFSET_FROM_DATA_END,
             };
             const LOC: OpLocation = comptime if (CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) BASE_LOC.clamped() else BASE_LOC;
-            const res = try self.read_op_impl(OP, .IGNORE, .bytes(), .EXACTLY, 0, LOC, @as(usize, @intCast(offset)), .NO_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
+            const res = try self.read_op_impl(OP, .IGNORE, .bytes(), .EXACTLY, 0, LOC, @as(usize, @intCast(offset)), .native_endian_byte_order, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
             return res.offset_from_original_pos_to_start_pos;
         }
 
@@ -4607,7 +4608,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 const local_read_pos: usize = @intCast(self.local_read_pos);
                 break :blk local_read_pos +| @as(usize, @intCast(offset));
             } else @as(usize, @intCast(offset));
-            const res = try self.read_op_impl(OP, .IGNORE, .bytes(), .EXACTLY, 0, LOC, loc_offset, .NO_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
+            const res = try self.read_op_impl(OP, .IGNORE, .bytes(), .EXACTLY, 0, LOC, loc_offset, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
             return res.offset_from_original_pos_to_start_pos;
         }
 
@@ -4615,13 +4616,13 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// read position. Never performs partial reads. Endianness is ignored.
         pub inline fn read_n_bytes(self: *Self, count: IDX, dest: [*]u8) anyerror!void {
             assert_read(@src());
-            _ = try self.read_op_impl(.READ_N_BYTES, .COPY, .bytes(), .EXACTLY, @intCast(count), .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, u8).to_dest(dest));
+            _ = try self.read_op_impl(.READ_N_BYTES, .COPY, .bytes(), .EXACTLY, @intCast(count), .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, u8).to_dest(dest));
         }
         /// Reads up to `count` bytes from the data into the destination, and advances the
         /// read position. Partial reads are possible, and returns the number of bytes read. Endianness is ignored.
         pub inline fn read_up_to_n_bytes(self: *Self, count: IDX, dest: [*]u8) anyerror!IDX {
             assert_read(@src());
-            const res = try self.read_op_impl(.READ_UP_TO_N_BYTES, .COPY, .bytes(), .UP_TO, @intCast(count), .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, u8).to_dest(dest));
+            const res = try self.read_op_impl(.READ_UP_TO_N_BYTES, .COPY, .bytes(), .UP_TO, @intCast(count), .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, u8).to_dest(dest));
             return res.bytes;
         }
         /// Number of unused bits above the value width in the last wire byte of a fixed-width
@@ -4634,163 +4635,97 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             const IO: TypedIoInfo = comptime typed_io_info(T);
             return @intCast((IO.leaf_wire_bytes * 8) - IO.value_bits);
         }
-        /// Return type of the single-element typed helpers (`read_type`, `peek_type`,
-        /// `write_type`, `set_type`, `skip_*_type`): varint encodings return the bytes
-        /// moved, fixed-width encodings return nothing.
-        pub inline fn TypedSingleResult(comptime ENCODE: EncodingAlias) type {
-            return if (comptime ENCODE.is_varint()) anyerror!IDX else anyerror!void;
-        }
-        /// Return type of the counted typed helpers (`read_n_types`, `peek_up_to_n_types`,
-        /// `write_n_types`, `set_n_types`, `skip_*_n_types`): varint encodings return
-        /// `BytesElements`, fixed-width encodings return the element count.
-        pub inline fn TypedCountResult(comptime ENCODE: EncodingAlias) type {
-            return if (comptime ENCODE.is_varint()) anyerror!BytesElements else anyerror!IDX;
-        }
         /// Reads exactly one element of type `T` from the data into the destination, and
         /// advances the read position. Fixed-width encodings use the canonical wire form
         /// (see `typed_io_info`); varint encodings read as many bytes as the value needs.
-        /// Never performs partial reads. Returns the number of bytes read for varint encodings.
-        pub inline fn read_type(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias, dest: *T) TypedSingleResult(ENCODE) {
+        /// Never performs partial reads.
+        pub inline fn read_type(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, dest: *T) anyerror!BytesElements {
             assert_read(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.read_op_impl(.READ_TYPE, .COPY, .types(T), .EXACTLY, 1, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest_single(dest));
-                return res.bytes;
-            } else {
-                _ = try self.read_op_impl(.READ_TYPE, .COPY, .types(T), .EXACTLY, 1, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest_single(dest));
-            }
+            return self.read_op_impl(.READ_TYPE, .COPY, .types(T), .EXACTLY, 1, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest_single(dest));
         }
         /// Reads up to `count` elements of type `T` from the data into the destination, and advances the
         /// read position. Never performs partial reads of individual elements, but may stop before `count` elements
-        /// are read if there is not enough data. Returns the number of elements read for fixed-width
-        /// encodings, or `BytesElements` for varint encodings. Errors cache the counts in `err_info`.
-        pub inline fn read_up_to_n_types(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias, count: usize, dest: [*]T) TypedCountResult(ENCODE) {
+        /// are read if there is not enough data. Errors cache the counts in `err_info`.
+        pub inline fn read_up_to_n_types(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, count: usize, dest: [*]T) anyerror!BytesElements {
             assert_read(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.read_op_impl(.READ_UP_TO_N_TYPES, .COPY, .types(T), .UP_TO, count, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest(dest));
-                return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
-            } else {
-                const res = try self.read_op_impl(.READ_UP_TO_N_TYPES, .COPY, .types(T), .UP_TO, count, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest(dest));
-                return res.elems;
-            }
+            return self.read_op_impl(.READ_UP_TO_N_TYPES, .COPY, .types(T), .UP_TO, count, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest(dest));
         }
         /// Reads exactly `count` elements of type `T` from the data into the destination, and advances the
-        /// read position. Never performs partial reads of individual elements. Returns the number of elements
-        /// read for fixed-width encodings, or `BytesElements` for varint encodings.
+        /// read position. Never performs partial reads of individual elements.
         /// Does not advance the read position on error.
-        pub inline fn read_n_types(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias, count: usize, dest: [*]T) TypedCountResult(ENCODE) {
+        pub inline fn read_n_types(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, count: usize, dest: [*]T) anyerror!BytesElements {
             assert_read(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.read_op_impl(.READ_N_TYPES, .COPY, .types(T), .EXACTLY, count, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest(dest));
-                return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
-            } else {
-                const res = try self.read_op_impl(.READ_N_TYPES, .COPY, .types(T), .EXACTLY, count, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest(dest));
-                return res.elems;
-            }
+            return self.read_op_impl(.READ_N_TYPES, .COPY, .types(T), .EXACTLY, count, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest(dest));
         }
         /// Reads exactly `count` bytes from the data into the destination, without advancing
         /// the read position. Never performs partial reads. Endianness is ignored.
         pub inline fn peek_n_bytes(self: *Self, count: IDX, dest: [*]u8) anyerror!void {
             assert_read(@src());
-            _ = try self.read_op_impl(.PEEK_N_BYTES, .COPY, .bytes(), .EXACTLY, @intCast(count), .AT_READ_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, u8).to_dest(dest));
+            _ = try self.read_op_impl(.PEEK_N_BYTES, .COPY, .bytes(), .EXACTLY, @intCast(count), .AT_READ_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, u8).to_dest(dest));
         }
         /// Reads exactly one element of type `T` from the data into the destination, without advancing
-        /// the read position. Never performs partial reads. Returns the number of bytes peeked for
-        /// varint encodings. It CAN fill in partial values to the destination even if an error occurs.
-        pub inline fn peek_type(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias, dest: *T) TypedSingleResult(ENCODE) {
+        /// the read position. Never performs partial reads. It CAN fill in partial values to the destination
+        /// even if an error occurs.
+        pub inline fn peek_type(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, dest: *T) anyerror!BytesElements {
             assert_read(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.read_op_impl(.PEEK_TYPE, .COPY, .types(T), .EXACTLY, 1, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest_single(dest));
-                return res.bytes;
-            } else {
-                _ = try self.read_op_impl(.PEEK_TYPE, .COPY, .types(T), .EXACTLY, 1, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest_single(dest));
-            }
+            return self.read_op_impl(.PEEK_TYPE, .COPY, .types(T), .EXACTLY, 1, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest_single(dest));
         }
         /// Reads up to `count` bytes from the data into the destination, without advancing
         /// the read position. Partial reads are possible, and returns the number of bytes read. Endianness is ignored.
         pub inline fn peek_up_to_n_bytes(self: *Self, count: IDX, dest: [*]u8) anyerror!IDX {
             assert_read(@src());
-            const res = try self.read_op_impl(.PEEK_UP_TO_N_BYTES, .COPY, .bytes(), .UP_TO, @intCast(count), .AT_READ_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, u8).to_dest(dest));
+            const res = try self.read_op_impl(.PEEK_UP_TO_N_BYTES, .COPY, .bytes(), .UP_TO, @intCast(count), .AT_READ_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, u8).to_dest(dest));
             return res.bytes;
         }
         /// Reads exactly `count` elements of type `T` from the data into the destination, without advancing
-        /// the read position. Never performs partial reads of individual elements. Returns the number of
-        /// elements read for fixed-width encodings, or `BytesElements` for varint encodings.
-        pub inline fn peek_n_types(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias, count: usize, dest: [*]T) TypedCountResult(ENCODE) {
+        /// the read position. Never performs partial reads of individual elements.
+        pub inline fn peek_n_types(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, count: usize, dest: [*]T) anyerror!BytesElements {
             assert_read(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.read_op_impl(.PEEK_N_TYPES, .COPY, .types(T), .EXACTLY, count, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest(dest));
-                return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
-            } else {
-                const res = try self.read_op_impl(.PEEK_N_TYPES, .COPY, .types(T), .EXACTLY, count, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest(dest));
-                return res.elems;
-            }
+            return self.read_op_impl(.PEEK_N_TYPES, .COPY, .types(T), .EXACTLY, count, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest(dest));
         }
         /// Reads up to `count` elements of type `T` from the data into the destination, without advancing
         /// the read position. Never performs partial reads of individual elements, and stops before `count`
-        /// elements are read if there is not enough data. Returns the number of elements read for
-        /// fixed-width encodings, or `BytesElements` for varint encodings.
-        pub inline fn peek_up_to_n_types(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias, count: usize, dest: [*]T) TypedCountResult(ENCODE) {
+        /// elements are read if there is not enough data.
+        pub inline fn peek_up_to_n_types(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, count: usize, dest: [*]T) anyerror!BytesElements {
             assert_read(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.read_op_impl(.PEEK_UP_TO_N_TYPES, .COPY, .types(T), .UP_TO, count, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest(dest));
-                return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
-            } else {
-                const res = try self.read_op_impl(.PEEK_UP_TO_N_TYPES, .COPY, .types(T), .UP_TO, count, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest(dest));
-                return res.elems;
-            }
+            return self.read_op_impl(.PEEK_UP_TO_N_TYPES, .COPY, .types(T), .UP_TO, count, .AT_READ_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, ReadOpDest(.COPY, T).to_dest(dest));
         }
         /// Skips exactly `count` bytes to read in the data, and advances the
         /// read position. Never performs partial skips.
         pub inline fn skip_read_n_bytes(self: *Self, count: IDX) anyerror!void {
             assert_read(@src());
-            _ = try self.read_op_impl(.SKIP_READ_N_BYTES, .IGNORE, .bytes(), .EXACTLY, @intCast(count), .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
+            _ = try self.read_op_impl(.SKIP_READ_N_BYTES, .IGNORE, .bytes(), .EXACTLY, @intCast(count), .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
         }
         /// Reads up to `count` bytes to read in the data, and advances the
         /// read position. Partial skips are possible, and returns the number of bytes skipped.
         pub inline fn skip_read_up_to_n_bytes(self: *Self, count: IDX) anyerror!IDX {
             assert_read(@src());
-            const res = try self.read_op_impl(.SKIP_READ_UP_TO_N_BYTES, .IGNORE, .bytes(), .UP_TO, @intCast(count), .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
+            const res = try self.read_op_impl(.SKIP_READ_UP_TO_N_BYTES, .IGNORE, .bytes(), .UP_TO, @intCast(count), .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
             return res.bytes;
         }
         /// Skips exactly one element of type `T` in the data, and advances the read position.
         /// Fixed-width encodings skip the element's canonical wire bytes; varint encodings
         /// skip as many bytes as the encoded value needs. Never advances the read position
-        /// if an error occurs. Returns the number of bytes skipped for varint encodings.
-        pub inline fn skip_read_type(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias) TypedSingleResult(ENCODE) {
+        /// if an error occurs.
+        pub inline fn skip_read_type(self: *Self, comptime T: type, comptime ENCODE: OpEncoding) anyerror!BytesElements {
             assert_read(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.read_op_impl(.SKIP_READ_TYPE, .IGNORE, .types(T), .EXACTLY, 1, .AT_READ_POS, {}, .VARINT_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-                return res.bytes;
-            } else {
-                _ = try self.read_op_impl(.SKIP_READ_TYPE, .IGNORE, .types(T), .EXACTLY, 1, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-            }
+            const OP_ENC: OpEncoding = comptime if (ENCODE.is_varint()) .VARINT_ENCODING else .native_endian_byte_order;
+            return self.read_op_impl(.SKIP_READ_TYPE, .IGNORE, .types(T), .EXACTLY, 1, .AT_READ_POS, {}, OP_ENC, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
         }
         /// Skips up to `count` elements of type `T` in the data, and advances the read position by that amount.
         /// Never performs partial skips of individual elements, and stops before `count` elements are skipped
-        /// if there is not enough data. Returns the number of elements skipped for fixed-width encodings,
-        /// or `BytesElements` for varint encodings.
-        pub inline fn skip_read_up_to_n_types(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias, count: usize) TypedCountResult(ENCODE) {
+        /// if there is not enough data.
+        pub inline fn skip_read_up_to_n_types(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, count: usize) anyerror!BytesElements {
             assert_read(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.read_op_impl(.SKIP_READ_UP_TO_N_TYPES, .IGNORE, .types(T), .UP_TO, count, .AT_READ_POS, {}, .VARINT_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-                return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
-            } else {
-                const res = try self.read_op_impl(.SKIP_READ_UP_TO_N_TYPES, .IGNORE, .types(T), .UP_TO, count, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-                return res.elems;
-            }
+            const OP_ENC: OpEncoding = comptime if (ENCODE.is_varint()) .VARINT_ENCODING else .native_endian_byte_order;
+            return self.read_op_impl(.SKIP_READ_UP_TO_N_TYPES, .IGNORE, .types(T), .UP_TO, count, .AT_READ_POS, {}, OP_ENC, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
         }
         /// Skips exactly `count` elements of type `T` in the data, and advances the read position by that amount.
         /// Never performs partial skips of individual elements and does not advance the read position on error.
-        /// Returns the number of elements skipped for fixed-width encodings, or `BytesElements` for varint encodings.
-        pub inline fn skip_read_n_types(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias, count: usize) TypedCountResult(ENCODE) {
+        pub inline fn skip_read_n_types(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, count: usize) anyerror!BytesElements {
             assert_read(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.read_op_impl(.SKIP_READ_N_TYPES, .IGNORE, .types(T), .EXACTLY, count, .AT_READ_POS, {}, .VARINT_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-                return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
-            } else {
-                const res = try self.read_op_impl(.SKIP_READ_N_TYPES, .IGNORE, .types(T), .EXACTLY, count, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
-                return res.elems;
-            }
+            const OP_ENC: OpEncoding = comptime if (ENCODE.is_varint()) .VARINT_ENCODING else .native_endian_byte_order;
+            return self.read_op_impl(.SKIP_READ_N_TYPES, .IGNORE, .types(T), .EXACTLY, count, .AT_READ_POS, {}, OP_ENC, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
         }
         /// Advances the read position forward to the next byte position on the data buffer that
         /// is aligned to `alignment` bytes, measured from local position 0 (the start of the
@@ -4804,7 +4739,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             const rem = pos % alignment;
             const skip = if (rem == 0) 0 else alignment - rem;
             const count: IDX = std.math.cast(IDX, skip) orelse return self.make_error(.SKIP_READ_TO_ALIGN, Error.BYTE_READER_OUT_OF_DATA, .no_extra_info(), .{}, IDX);
-            const res = try self.read_op_impl(.SKIP_READ_TO_ALIGN, .IGNORE, .bytes(), .EXACTLY, count, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
+            const res = try self.read_op_impl(.SKIP_READ_TO_ALIGN, .IGNORE, .bytes(), .EXACTLY, count, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
             return res.bytes;
         }
         /// Returns a slice (or 2 logical slices) of exactly `count` bytes directly in the data buffer, starting from the read position,
@@ -4813,7 +4748,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// If reads remove bytes from buffer, future reads will invalidate the view.
         pub inline fn view_read_n_bytes(self: *Self, count: IDX) anyerror!ByteView {
             assert_read(@src());
-            const res = try self.read_op_impl(.VIEW_READ_N_BYTES, .VIEW, .bytes(), .EXACTLY, @intCast(count), .AT_READ_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, {});
+            const res = try self.read_op_impl(.VIEW_READ_N_BYTES, .VIEW, .bytes(), .EXACTLY, @intCast(count), .AT_READ_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, {});
             return res.view;
         }
         /// Returns a slice (or 2 logical slices) of up to `count` bytes directly in the data buffer, starting from the read position,
@@ -4822,7 +4757,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// If reads remove bytes from buffer, future reads will invalidate the view.
         pub inline fn view_read_up_to_n_bytes(self: *Self, count: IDX) anyerror!ByteView {
             assert_read(@src());
-            const res = try self.read_op_impl(.VIEW_READ_UP_TO_N_BYTES, .VIEW, .bytes(), .UP_TO, @intCast(count), .AT_READ_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, {});
+            const res = try self.read_op_impl(.VIEW_READ_UP_TO_N_BYTES, .VIEW, .bytes(), .UP_TO, @intCast(count), .AT_READ_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, {});
             return res.view;
         }
         /// Returns a contiguous view of up to `count` elements of type `T` directly in the data buffer, starting
@@ -4833,7 +4768,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         pub inline fn view_read_up_to_n_types(self: *Self, comptime T: type, count: usize) anyerror!ElemViewContig(T) {
             assert_read(@src());
             assert_no_second_slice(@src());
-            const res = try self.read_op_impl(.VIEW_READ_UP_TO_N_TYPES, .VIEW, .types(T), .UP_TO, count, .AT_READ_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, {});
+            const res = try self.read_op_impl(.VIEW_READ_UP_TO_N_TYPES, .VIEW, .types(T), .UP_TO, count, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, {});
             return res.view;
         }
         /// Returns a contiguous view of exactly `count` elements of type `T` directly in the data buffer, starting
@@ -4844,7 +4779,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         pub inline fn view_read_n_types(self: *Self, comptime T: type, count: usize) anyerror!ElemViewContig(T) {
             assert_read(@src());
             assert_no_second_slice(@src());
-            const res = try self.read_op_impl(.VIEW_READ_N_TYPES, .VIEW, .types(T), .EXACTLY, count, .AT_READ_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, {});
+            const res = try self.read_op_impl(.VIEW_READ_N_TYPES, .VIEW, .types(T), .EXACTLY, count, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_READ_POS, DEFAULT_STREAM_IN, {});
             return res.view;
         }
         /// Returns a slice (or 2 logical slices) of the encoded bytes for up to `count` varint-encoded elements
@@ -4872,7 +4807,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         pub inline fn view_advance_read_n_bytes(self: *Self, count: IDX) anyerror!ByteView {
             assert_read(@src());
             assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.VIEW_ADVANCE_READ_N_BYTES, .VIEW, .bytes(), .EXACTLY, @intCast(count), .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
+            const res = try self.read_op_impl(.VIEW_ADVANCE_READ_N_BYTES, .VIEW, .bytes(), .EXACTLY, @intCast(count), .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
             return res.view;
         }
         /// Returns a slice (or 2 logical slices) of up to `count` bytes directly in the data buffer, starting from the read position,
@@ -4880,7 +4815,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         pub inline fn view_advance_read_up_to_n_bytes(self: *Self, count: IDX) anyerror!ByteView {
             assert_read(@src());
             assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.VIEW_ADVANCE_READ_UP_TO_N_BYTES, .VIEW, .bytes(), .UP_TO, @intCast(count), .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
+            const res = try self.read_op_impl(.VIEW_ADVANCE_READ_UP_TO_N_BYTES, .VIEW, .bytes(), .UP_TO, @intCast(count), .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
             return res.view;
         }
         /// Returns a contiguous view of up to `count` elements of type `T` directly in the data buffer, starting
@@ -4892,7 +4827,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             assert_read(@src());
             assert_no_second_slice(@src());
             assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.VIEW_ADVANCE_READ_UP_TO_N_TYPES, .VIEW, .types(T), .UP_TO, count, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
+            const res = try self.read_op_impl(.VIEW_ADVANCE_READ_UP_TO_N_TYPES, .VIEW, .types(T), .UP_TO, count, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
             return res.view;
         }
         /// Returns a contiguous view of exactly `count` elements of type `T` directly in the data buffer, starting
@@ -4904,7 +4839,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             assert_read(@src());
             assert_no_second_slice(@src());
             assert_no_read_remove(@src());
-            const res = try self.read_op_impl(.VIEW_ADVANCE_READ_N_TYPES, .VIEW, .types(T), .EXACTLY, count, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
+            const res = try self.read_op_impl(.VIEW_ADVANCE_READ_N_TYPES, .VIEW, .types(T), .EXACTLY, count, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, DEFAULT_STREAM_IN, {});
             return res.view;
         }
         /// Returns a slice (or 2 logical slices) of the encoded bytes for up to `count` varint-encoded elements
@@ -4935,7 +4870,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             assert_write(@src());
             const BASE_LOC: OpLocation = .AT_ABSOLUTE_INDEX;
             const LOC: OpLocation = comptime if (CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) BASE_LOC.clamped() else BASE_LOC;
-            const res = try self.write_op_impl(.SEEK_WRITE_ABSOLUTE, .IGNORE, .bytes(), .EXACTLY, 0, LOC, @as(usize, @intCast(absolute_position)), .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            const res = try self.write_op_impl(.SEEK_WRITE_ABSOLUTE, .IGNORE, .bytes(), .EXACTLY, 0, LOC, @as(usize, @intCast(absolute_position)), .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
             return res.offset_from_original_pos_to_start_pos;
         }
 
@@ -4969,7 +4904,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .FROM_END_OF_DATA => .AT_POS_OFFSET_FROM_DATA_END,
             };
             const LOC: OpLocation = comptime if (CLAMP == .CLAMP_SEEK_WITHIN_LIMITS) BASE_LOC.clamped() else BASE_LOC;
-            const res = try self.write_op_impl(OP, .IGNORE, .bytes(), .EXACTLY, 0, LOC, @as(usize, @intCast(offset)), .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            const res = try self.write_op_impl(OP, .IGNORE, .bytes(), .EXACTLY, 0, LOC, @as(usize, @intCast(offset)), .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
             return res.offset_from_original_pos_to_start_pos;
         }
 
@@ -4992,7 +4927,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 const local_write_pos: usize = @intCast(self.local_write_pos);
                 break :blk local_write_pos +| @as(usize, @intCast(offset));
             } else @as(usize, @intCast(offset));
-            const res = try self.write_op_impl(OP, .IGNORE, .bytes(), .EXACTLY, 0, LOC, loc_offset, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            const res = try self.write_op_impl(OP, .IGNORE, .bytes(), .EXACTLY, 0, LOC, loc_offset, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
             return res.offset_from_original_pos_to_start_pos;
         }
 
@@ -5000,158 +4935,100 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// write position. Never performs partial writes. Endianness is ignored.
         pub inline fn write_n_bytes(self: *Self, count: IDX, src: [*]const u8) anyerror!void {
             assert_write(@src());
-            _ = try self.write_op_impl(.WRITE_N_BYTES, .COPY, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, u8).from_src(src));
+            _ = try self.write_op_impl(.WRITE_N_BYTES, .COPY, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, u8).from_src(src));
         }
         /// Writes up to `count` bytes from the source into the data, and advances the
         /// write position. Partial writes are possible, and returns the number of bytes written. Endianness is ignored.
         pub inline fn write_up_to_n_bytes(self: *Self, count: IDX, src: [*]const u8) anyerror!IDX {
             assert_write(@src());
-            const res = try self.write_op_impl(.WRITE_UP_TO_N_BYTES, .COPY, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, u8).from_src(src));
+            const res = try self.write_op_impl(.WRITE_UP_TO_N_BYTES, .COPY, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, u8).from_src(src));
             return res.bytes;
         }
         /// Writes exactly one element of type `T` from the source into the data, and advances the
         /// write position. Never performs partial writes. Fixed-width encodings use the canonical
         /// wire form (zero padding bits); varint encodings write as many bytes as the value needs.
-        /// Returns the number of bytes written for varint encodings.
-        pub inline fn write_type(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias, src: *const T) TypedSingleResult(ENCODE) {
+        pub inline fn write_type(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, src: *const T) anyerror!BytesElements {
             assert_write(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.write_op_impl(.WRITE_TYPE, .COPY, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src_single(src));
-                return res.bytes;
-            } else {
-                _ = try self.write_op_impl(.WRITE_TYPE, .COPY, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src_single(src));
-            }
+            return self.write_op_impl(.WRITE_TYPE, .COPY, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src_single(src));
         }
         /// Writes up to `count` elements of type `T` from the source into the data, and advances the
         /// write position. Never performs partial writes of individual elements, but may stop before `count` elements
-        /// are written if there is not enough free space. Returns the number of elements written for
-        /// fixed-width encodings, or `BytesElements` for varint encodings. Errors cache the counts in `err_info`.
-        pub inline fn write_up_to_n_types(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias, count: usize, src: [*]const T) TypedCountResult(ENCODE) {
+        /// are written if there is not enough free space. Errors cache the counts in `err_info`.
+        pub inline fn write_up_to_n_types(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, count: usize, src: [*]const T) anyerror!BytesElements {
             assert_write(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.write_op_impl(.WRITE_UP_TO_N_TYPES, .COPY, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
-                return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
-            } else {
-                const res = try self.write_op_impl(.WRITE_UP_TO_N_TYPES, .COPY, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
-                return res.elems;
-            }
+            return self.write_op_impl(.WRITE_UP_TO_N_TYPES, .COPY, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
         }
         /// Writes exactly `count` elements of type `T` from the source into the data, and advances the
-        /// write position. Never performs partial writes of individual elements. Returns the number of
-        /// elements written for fixed-width encodings, or `BytesElements` for varint encodings.
+        /// write position. Never performs partial writes of individual elements.
         /// Does not advance the write position on error.
-        pub inline fn write_n_types(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias, count: usize, src: [*]const T) TypedCountResult(ENCODE) {
+        pub inline fn write_n_types(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, count: usize, src: [*]const T) anyerror!BytesElements {
             assert_write(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.write_op_impl(.WRITE_N_TYPES, .COPY, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
-                return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
-            } else {
-                const res = try self.write_op_impl(.WRITE_N_TYPES, .COPY, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
-                return res.elems;
-            }
+            return self.write_op_impl(.WRITE_N_TYPES, .COPY, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
         }
 
         /// Writes exactly `count` bytes from the source into the data, without advancing
         /// the write position. Never performs partial writes. Endianness is ignored.
         pub inline fn set_n_bytes(self: *Self, count: IDX, src: [*]const u8) anyerror!void {
             assert_write(@src());
-            _ = try self.write_op_impl(.SET_N_BYTES, .COPY, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, u8).from_src(src));
+            _ = try self.write_op_impl(.SET_N_BYTES, .COPY, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, u8).from_src(src));
         }
         /// Writes exactly one element of type `T` from the source into the data, without advancing
-        /// the write position. Never performs partial writes. Returns the number of bytes written
-        /// for varint encodings.
-        pub inline fn set_type(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias, src: *const T) TypedSingleResult(ENCODE) {
+        /// the write position. Never performs partial writes.
+        pub inline fn set_type(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, src: *const T) anyerror!BytesElements {
             assert_write(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.write_op_impl(.SET_TYPE, .COPY, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src_single(src));
-                return res.bytes;
-            } else {
-                _ = try self.write_op_impl(.SET_TYPE, .COPY, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src_single(src));
-            }
+            return self.write_op_impl(.SET_TYPE, .COPY, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src_single(src));
         }
         /// Writes up to `count` bytes from the source into the data, without advancing
         /// the write position. Partial writes are possible, and returns the number of bytes written. Endianness is ignored.
         pub inline fn set_up_to_n_bytes(self: *Self, count: IDX, src: [*]const u8) anyerror!IDX {
             assert_write(@src());
-            const res = try self.write_op_impl(.SET_UP_TO_N_BYTES, .COPY, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, u8).from_src(src));
+            const res = try self.write_op_impl(.SET_UP_TO_N_BYTES, .COPY, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, u8).from_src(src));
             return res.bytes;
         }
         /// Writes exactly `count` elements of type `T` from the source into the data, without advancing
-        /// the write position. Never performs partial writes of individual elements. Returns the number of
-        /// elements written for fixed-width encodings, or `BytesElements` for varint encodings.
-        pub inline fn set_n_types(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias, count: usize, src: [*]const T) TypedCountResult(ENCODE) {
+        /// the write position. Never performs partial writes of individual elements.
+        pub inline fn set_n_types(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, count: usize, src: [*]const T) anyerror!BytesElements {
             assert_write(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.write_op_impl(.SET_N_TYPES, .COPY, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
-                return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
-            } else {
-                const res = try self.write_op_impl(.SET_N_TYPES, .COPY, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
-                return res.elems;
-            }
+            return self.write_op_impl(.SET_N_TYPES, .COPY, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
         }
         /// Writes up to `count` elements of type `T` from the source into the data, without advancing
         /// the write position. Never performs partial writes of individual elements, and stops before `count`
-        /// elements are written if there is not enough free space. Returns the number of elements written
-        /// for fixed-width encodings, or `BytesElements` for varint encodings.
-        pub inline fn set_up_to_n_types(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias, count: usize, src: [*]const T) TypedCountResult(ENCODE) {
+        /// elements are written if there is not enough free space.
+        pub inline fn set_up_to_n_types(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, count: usize, src: [*]const T) anyerror!BytesElements {
             assert_write(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.write_op_impl(.SET_UP_TO_N_TYPES, .COPY, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
-                return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
-            } else {
-                const res = try self.write_op_impl(.SET_UP_TO_N_TYPES, .COPY, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
-                return res.elems;
-            }
+            return self.write_op_impl(.SET_UP_TO_N_TYPES, .COPY, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, ENCODE.op_encoding(), .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, WriteOpSrc(.COPY, T).from_src(src));
         }
 
         /// Advances the write position by exactly `count` bytes without writing data. Never performs partial skips.
         pub inline fn skip_write_n_bytes(self: *Self, count: IDX) anyerror!void {
             assert_write(@src());
-            _ = try self.write_op_impl(.SKIP_WRITE_N_BYTES, .IGNORE, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            _ = try self.write_op_impl(.SKIP_WRITE_N_BYTES, .IGNORE, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
         }
         /// Advances the write position by up to `count` bytes without writing data. Returns the number of bytes skipped.
         pub inline fn skip_write_up_to_n_bytes(self: *Self, count: IDX) anyerror!IDX {
             assert_write(@src());
-            const res = try self.write_op_impl(.SKIP_WRITE_UP_TO_N_BYTES, .IGNORE, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            const res = try self.write_op_impl(.SKIP_WRITE_UP_TO_N_BYTES, .IGNORE, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
             return res.bytes;
         }
         /// Advances the write position over exactly one element of type `T` without writing data.
         /// Fixed-width encodings advance by the element's canonical wire bytes; varint encodings
         /// advance over the bytes of an existing varint-encoded element already in the data.
-        /// Returns the number of bytes skipped for varint encodings.
-        pub inline fn skip_write_type(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias) TypedSingleResult(ENCODE) {
+        pub inline fn skip_write_type(self: *Self, comptime T: type, comptime ENCODE: OpEncoding) anyerror!BytesElements {
             assert_write(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.write_op_impl(.SKIP_WRITE_TYPE, .IGNORE, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, .VARINT_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-                return res.bytes;
-            } else {
-                _ = try self.write_op_impl(.SKIP_WRITE_TYPE, .IGNORE, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-            }
+            const OP_ENC: OpEncoding = comptime if (ENCODE.is_varint()) .VARINT_ENCODING else .native_endian_byte_order;
+            return self.write_op_impl(.SKIP_WRITE_TYPE, .IGNORE, .types(T), .EXACTLY, 1, .AT_WRITE_POS, {}, OP_ENC, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
         }
         /// Advances the write position by up to `count` elements of type `T`. Stops on whole elements.
-        /// Returns the number of elements skipped for fixed-width encodings, or `BytesElements`
-        /// for varint encodings.
-        pub inline fn skip_write_up_to_n_types(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias, count: usize) TypedCountResult(ENCODE) {
+        pub inline fn skip_write_up_to_n_types(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, count: usize) anyerror!BytesElements {
             assert_write(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.write_op_impl(.SKIP_WRITE_UP_TO_N_TYPES, .IGNORE, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .VARINT_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-                return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
-            } else {
-                const res = try self.write_op_impl(.SKIP_WRITE_UP_TO_N_TYPES, .IGNORE, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-                return res.elems;
-            }
+            const OP_ENC: OpEncoding = comptime if (ENCODE.is_varint()) .VARINT_ENCODING else .native_endian_byte_order;
+            return self.write_op_impl(.SKIP_WRITE_UP_TO_N_TYPES, .IGNORE, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, OP_ENC, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
         }
-        /// Advances the write position by exactly `count` elements of type `T`. Returns the number
-        /// of elements skipped for fixed-width encodings, or `BytesElements` for varint encodings.
-        pub inline fn skip_write_n_types(self: *Self, comptime T: type, comptime ENCODE: EncodingAlias, count: usize) TypedCountResult(ENCODE) {
+        /// Advances the write position by exactly `count` elements of type `T`.
+        pub inline fn skip_write_n_types(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, count: usize) anyerror!BytesElements {
             assert_write(@src());
-            if (comptime ENCODE.is_varint()) {
-                const res = try self.write_op_impl(.SKIP_WRITE_N_TYPES, .IGNORE, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .VARINT_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-                return BytesElements{ .bytes = res.bytes, .elems = res.elems, .offset_from_original_pos_to_start_pos = res.offset_from_original_pos_to_start_pos };
-            } else {
-                const res = try self.write_op_impl(.SKIP_WRITE_N_TYPES, .IGNORE, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
-                return res.elems;
-            }
+            const OP_ENC: OpEncoding = comptime if (ENCODE.is_varint()) .VARINT_ENCODING else .native_endian_byte_order;
+            return self.write_op_impl(.SKIP_WRITE_N_TYPES, .IGNORE, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, OP_ENC, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
         }
         /// Advances the write position forward to the next byte position on the data buffer
         /// that is aligned to `alignment` bytes, measured from local position 0 (the start of
@@ -5166,7 +5043,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             const rem = pos % alignment;
             const skip = if (rem == 0) 0 else alignment - rem;
             const count: IDX = std.math.cast(IDX, skip) orelse return self.make_error(.SKIP_WRITE_TO_ALIGN, Error.BYTE_WRITER_OUT_OF_SPACE_TO_WRITE, .no_extra_info(), .{}, IDX);
-            const res = try self.write_op_impl(.SKIP_WRITE_TO_ALIGN, .IGNORE, .bytes(), .EXACTLY, count, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            const res = try self.write_op_impl(.SKIP_WRITE_TO_ALIGN, .IGNORE, .bytes(), .EXACTLY, count, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
             return res.bytes;
         }
 
@@ -5174,14 +5051,14 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// without advancing the write position.
         pub inline fn view_write_n_bytes(self: *Self, count: IDX) anyerror!ByteView {
             assert_write(@src());
-            const res = try self.write_op_impl(.VIEW_WRITE_N_BYTES, .VIEW, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, {});
+            const res = try self.write_op_impl(.VIEW_WRITE_N_BYTES, .VIEW, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, {});
             return res.view;
         }
         /// Returns a slice (or 2 logical slices) of up to `count` bytes directly in the data buffer, starting from the write position,
         /// without advancing the write position.
         pub inline fn view_write_up_to_n_bytes(self: *Self, count: IDX) anyerror!ByteView {
             assert_write(@src());
-            const res = try self.write_op_impl(.VIEW_WRITE_UP_TO_N_BYTES, .VIEW, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, {});
+            const res = try self.write_op_impl(.VIEW_WRITE_UP_TO_N_BYTES, .VIEW, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, {});
             return res.view;
         }
         /// Returns a contiguous view of up to `count` elements of type `T` directly in the data buffer, starting
@@ -5191,7 +5068,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         pub inline fn view_write_up_to_n_types(self: *Self, comptime T: type, count: usize) anyerror!ElemViewContig(T) {
             assert_write(@src());
             assert_no_second_slice(@src());
-            const res = try self.write_op_impl(.VIEW_WRITE_UP_TO_N_TYPES, .VIEW, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, {});
+            const res = try self.write_op_impl(.VIEW_WRITE_UP_TO_N_TYPES, .VIEW, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, {});
             return res.view;
         }
         /// Returns a contiguous view of exactly `count` elements of type `T` directly in the data buffer, starting
@@ -5201,7 +5078,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         pub inline fn view_write_n_types(self: *Self, comptime T: type, count: usize) anyerror!ElemViewContig(T) {
             assert_write(@src());
             assert_no_second_slice(@src());
-            const res = try self.write_op_impl(.VIEW_WRITE_N_TYPES, .VIEW, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, {});
+            const res = try self.write_op_impl(.VIEW_WRITE_N_TYPES, .VIEW, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .KEEP_SAME_WRITE_POS, DEFAULT_GROW, {});
             return res.view;
         }
         /// Returns a slice (or 2 logical slices) of the bytes for up to `count` varint-encoded elements of type `T`
@@ -5222,14 +5099,14 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// and advances the write position.
         pub inline fn view_advance_write_n_bytes(self: *Self, count: IDX) anyerror!ByteView {
             assert_write(@src());
-            const res = try self.write_op_impl(.VIEW_ADVANCE_WRITE_N_BYTES, .VIEW, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            const res = try self.write_op_impl(.VIEW_ADVANCE_WRITE_N_BYTES, .VIEW, .bytes(), .EXACTLY, @intCast(count), .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
             return res.view;
         }
         /// Returns a slice (or 2 logical slices) of up to `count` bytes directly in the data buffer, starting from the write position,
         /// and advances the write position.
         pub inline fn view_advance_write_up_to_n_bytes(self: *Self, count: IDX) anyerror!ByteView {
             assert_write(@src());
-            const res = try self.write_op_impl(.VIEW_ADVANCE_WRITE_UP_TO_N_BYTES, .VIEW, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            const res = try self.write_op_impl(.VIEW_ADVANCE_WRITE_UP_TO_N_BYTES, .VIEW, .bytes(), .UP_TO, @intCast(count), .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
             return res.view;
         }
         /// Returns a contiguous view of up to `count` elements of type `T` directly in the data buffer, starting
@@ -5239,7 +5116,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         pub inline fn view_advance_write_up_to_n_types(self: *Self, comptime T: type, count: usize) anyerror!ElemViewContig(T) {
             assert_write(@src());
             assert_no_second_slice(@src());
-            const res = try self.write_op_impl(.VIEW_ADVANCE_WRITE_UP_TO_N_TYPES, .VIEW, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            const res = try self.write_op_impl(.VIEW_ADVANCE_WRITE_UP_TO_N_TYPES, .VIEW, .types(T), .UP_TO, count, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
             return res.view;
         }
         /// Returns a contiguous view of exactly `count` elements of type `T` directly in the data buffer, starting
@@ -5249,7 +5126,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         pub inline fn view_advance_write_n_types(self: *Self, comptime T: type, count: usize) anyerror!ElemViewContig(T) {
             assert_write(@src());
             assert_no_second_slice(@src());
-            const res = try self.write_op_impl(.VIEW_ADVANCE_WRITE_N_TYPES, .VIEW, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
+            const res = try self.write_op_impl(.VIEW_ADVANCE_WRITE_N_TYPES, .VIEW, .types(T), .EXACTLY, count, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, DEFAULT_GROW, {});
             return res.view;
         }
         /// Returns a slice (or 2 logical slices) of the bytes for up to `count` varint-encoded elements of type `T`

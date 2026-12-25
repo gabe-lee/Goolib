@@ -8,7 +8,7 @@ const ListNotAllocatedAdvanced = Root.ListSlice.ListNotAllocatedAdvanced;
 const PowerOf2 = Root.Math.PowerOf2;
 
 const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
-const RW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_WRITER_FIXED });
+const RW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_WRITER_FIXED, .FORCE_STRICT_READS = true });
 
 const NoTempSource = AllocSource.never_allocates();
 const NoTempAdapter = AllocAdapter(NoTempSource);
@@ -689,7 +689,7 @@ const WrapperCustom = struct {
             const bytes = [_]u8{ @intCast(self.x & 0xff), @intCast(self.x >> 8) };
             try ser.write_n_bytes(2, &bytes);
             _ = try ser.write_up_to_n_bytes(0, &bytes);
-            try ser.write_type(u16, .LE, &self.x);
+            _ = try ser.write_type(u16, .LE, &self.x);
             _ = try ser.seek_write_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
         }
         pub fn deserialize(self: *WrapperCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
@@ -697,7 +697,7 @@ const WrapperCustom = struct {
             try de.read_n_bytes(2, &b);
             self.x = b[0] | (@as(u16, b[1]) << 8);
             var tmp: u16 = 0;
-            try de.read_type(u16, .LE, &tmp);
+            _ = try de.read_type(u16, .LE, &tmp);
             _ = try de.seek_read_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
         }
     };
@@ -816,13 +816,13 @@ const OpWrapperCustom = struct {
     pub const SERIAL = struct {
         pub fn serialize(self: *const OpWrapperCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
             const bytes = [_]u8{ @intCast(self.x & 0xff), @intCast(self.x >> 8) };
-            const res = try ser.write_op(.COPY, .bytes(), .EXACTLY, bytes.len, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &bytes });
+            const res = try ser.write_op(.COPY, .bytes(), .EXACTLY, bytes.len, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &bytes });
             if (res.bytes != 2) return error.Unexpected;
             try ser.write_varint(u16, @intCast(self.x));
         }
         pub fn deserialize(self: *OpWrapperCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
             var buf: [2]u8 = undefined;
-            const res = try de.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &buf });
+            const res = try de.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &buf });
             if (res.bytes != 2) return error.Unexpected;
             self.x = buf[0] | (@as(u16, buf[1]) << 8);
             const v = try de.read_varint(u16);
@@ -965,6 +965,7 @@ const ProtectedRW = ByteReaderWriter(ProtectedL.LIST_DEF, .{
     .INCLUDE_LOWER_LIMIT = true,
     .INCLUDE_UPPER_LIMIT = true,
     .INCLUDE_WRITE_EXTENT_TRACKER = .TRACK_HIGHEST_WRITTEN,
+    .FORCE_STRICT_READS = true,
 });
 
 test "Serializer -> protected HMAC roundtrip and tamper detection" {
@@ -1068,6 +1069,7 @@ test "Serializer -> HMAC read-only deserialization and custom modes" {
         .MODE = .READER_FIXED,
         .INCLUDE_LOWER_LIMIT = true,
         .INCLUDE_UPPER_LIMIT = true,
+        .FORCE_STRICT_READS = true,
     });
     var buf: [128]u8 = undefined;
     @memset(&buf, 0);
@@ -1095,6 +1097,7 @@ const GrowRW = ByteReaderWriter(GrowL.LIST_DEF, .{
     .INCLUDE_LOWER_LIMIT = true,
     .INCLUDE_UPPER_LIMIT = true,
     .INCLUDE_WRITE_EXTENT_TRACKER = .TRACK_HIGHEST_WRITTEN,
+    .FORCE_STRICT_READS = true,
 });
 
 const GapCustom = struct {
@@ -1319,6 +1322,7 @@ test "Serializer -> HMAC deserialization streams from source and AEAD custom rou
         .GROWTH_CHUNK_SIZE = 4,
         .INCLUDE_LOWER_LIMIT = true,
         .INCLUDE_UPPER_LIMIT = true,
+        .FORCE_STRICT_READS = true,
     });
     const alloc = std.testing.allocator;
     var source_reader = std.Io.Reader.fixed(frame_copy[0..frame_len]);
@@ -1394,6 +1398,7 @@ test "Serializer -> protected serialization supports lower-only writer limits" {
         .INCLUDE_LOWER_LIMIT = true,
         .INCLUDE_UPPER_LIMIT = false,
         .INCLUDE_WRITE_EXTENT_TRACKER = .TRACK_HIGHEST_WRITTEN,
+        .FORCE_STRICT_READS = true,
     });
     const val = @as(u16, 0x1234);
     var buf: [128]u8 = undefined;
@@ -1611,7 +1616,7 @@ test "Serializer -> align conveniences forward to the ByteReaderWriter" {
     try std.testing.expectEqual(value.b, decoded.b);
 }
 
-const EncodingAliasFields = struct {
+const OpEncodingFields = struct {
     auto_le: u16,
     manual: u16,
     be: u16,
@@ -1626,38 +1631,38 @@ const EncodingAliasFields = struct {
     pub const SERIAL = struct {
         pub const fields = struct {
             pub const manual = struct {
-                pub fn serialize(self: *const u16, parent: *const EncodingAliasFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+                pub fn serialize(self: *const u16, parent: *const OpEncodingFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
                     _ = parent;
                     try ser.write_u16(.LITTLE_ENDIAN, self.* + 1);
                 }
-                pub fn deserialize(self: *u16, parent: *EncodingAliasFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+                pub fn deserialize(self: *u16, parent: *OpEncodingFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
                     _ = parent;
                     self.* = (try de.read_u16(.LITTLE_ENDIAN)) - 1;
                 }
             };
-            pub const be = BRW.EncodingAlias.BIG_ENDIAN;
-            pub const varint = BRW.EncodingAlias.VARINT;
-            pub const zigzag = BRW.EncodingAlias.VARINT_ZIGZAG;
-            pub const nested = BRW.EncodingAlias.BIG_ENDIAN;
-            pub const list = BRW.EncodingAlias.BIG_ENDIAN;
+            pub const be = BRW.OpEncoding.BIG_ENDIAN;
+            pub const varint = BRW.OpEncoding.VARINT;
+            pub const zigzag = BRW.OpEncoding.VARINT_ZIGZAG;
+            pub const nested = BRW.OpEncoding.BIG_ENDIAN;
+            pub const list = BRW.OpEncoding.BIG_ENDIAN;
         };
     };
 };
 
-const EncodingAliasUnion = union(enum) {
+const OpEncodingUnion = union(enum) {
     small: u8,
     big: u16,
 
     pub const SERIAL = struct {
         pub const fields = struct {
-            pub const big = BRW.EncodingAlias.BIG_ENDIAN;
+            pub const big = BRW.OpEncoding.BIG_ENDIAN;
         };
     };
 };
 
-test "Serializer -> SERIAL.fields accepts EncodingAlias values" {
+test "Serializer -> SERIAL.fields accepts OpEncoding values" {
     const nums = [_]u16{ 0x0708, 0x090A };
-    const value = EncodingAliasFields{
+    const value = OpEncodingFields{
         .auto_le = 0x1234,
         .manual = 0x0010,
         .be = 0x1234,
@@ -1685,7 +1690,7 @@ test "Serializer -> SERIAL.fields accepts EncodingAlias values" {
 
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
-    var decoded: EncodingAliasFields = undefined;
+    var decoded: OpEncodingFields = undefined;
     var reader = RW.init(&t.list, {}, {}, .{});
     try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(value.auto_le, decoded.auto_le);
@@ -1697,12 +1702,12 @@ test "Serializer -> SERIAL.fields accepts EncodingAlias values" {
     try std.testing.expectEqualSlices(u16, &value.nested.arr, &decoded.nested.arr);
     try std.testing.expectEqualSlices(u16, value.list, decoded.list);
 
-    const union_value = EncodingAliasUnion{ .big = 0x1234 };
+    const union_value = OpEncodingUnion{ .big = 0x1234 };
     var tu = TestBuf(16){};
     tu.init();
     try tu.rw.serialize(&union_value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 0x12, 0x34 }, tu.bytes());
-    var decoded_union: EncodingAliasUnion = undefined;
+    var decoded_union: OpEncodingUnion = undefined;
     var union_reader = RW.init(&tu.list, {}, {}, .{});
     try union_reader.deserialize(&decoded_union, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u16, 0x1234), decoded_union.big);
