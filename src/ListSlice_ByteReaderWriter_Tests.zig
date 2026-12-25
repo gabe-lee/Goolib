@@ -2515,8 +2515,10 @@ test "ByteReaderWriter -> canonical narrow types in both byte orders" {
     try Test.expect_equal_src(got_packed.b, packedv.b, @src(), "packed b roundtrip", .{});
     try Test.expect_equal_src(r.local_read_pos, list.get_len(), @src(), "narrow reads consumed everything", .{});
 
-    // Non-byte-width padding bits: strict reads reject nonzero unused high bits; lenient
-    // reads ignore them and truncate the decoded value to the type's value width.
+    // Non-byte-width padding bits: strict reads reject nonzero unused padding bits (the
+    // high bits of the last wire byte in little-endian order, the low bits of the last
+    // wire byte in big-endian order); lenient reads ignore them and truncate the decoded
+    // value to the type's value width.
     {
         var pbuf: [2]u8 = undefined;
         var plist = L.from_slice_set_empty(pbuf[0..]);
@@ -2541,6 +2543,20 @@ test "ByteReaderWriter -> canonical narrow types in both byte orders" {
         try Test.expect_equal_src(qout, 0x1FFFFF, @src(), "lenient u21 read truncates unused high bits", .{});
         var qr2 = RW.init(&qlist, {}, {}, .{});
         try Test.expect_specific_err_union_src(qr2.read(.COPY, .types(u21), .EXACTLY, 1, .AT_READ_POS, {}, .LITTLE_ENDIAN_BYTE_ORDER, .{ .strict_non_byte_width_ints = true }, .ADVANCE_READ_POS, {}, .{ .dest = @as([*]u21, @ptrCast(&qout)) }), Error.BYTE_READER_NON_CANONICAL_PADDING_BITS, @src(), "strict u21 padding bits rejected", .{});
+
+        // Big-endian canonical carries the value left-aligned, so its padding bits are the
+        // LOW bits of the last wire byte: `AB CF` carries the canonical 0x0ABC value bits
+        // plus a nonzero pad nibble. The absolute wire order must hold on every host.
+        var sbuf: [2]u8 = undefined;
+        var slist = L.from_slice_set_empty(sbuf[0..]);
+        slist.append_one_assume_cap(0xAB);
+        slist.append_one_assume_cap(0xCF);
+        var sout: u12 = 0;
+        var sr = RW.init(&slist, {}, {}, .{});
+        _ = try sr.read_type(u12, .BIG_ENDIAN, &sout);
+        try Test.expect_equal_src(sout, 0x0ABC, @src(), "lenient big-endian u12 read truncates unused low bits", .{});
+        var sr2 = RW.init(&slist, {}, {}, .{});
+        try Test.expect_specific_err_union_src(sr2.read(.COPY, .types(u12), .EXACTLY, 1, .AT_READ_POS, {}, .BIG_ENDIAN_BYTE_ORDER, .{ .strict_non_byte_width_ints = true }, .ADVANCE_READ_POS, {}, .{ .dest = @as([*]u12, @ptrCast(&sout)) }), Error.BYTE_READER_NON_CANONICAL_PADDING_BITS, @src(), "strict big-endian u12 padding bits rejected", .{});
     }
     // Exhaustive enum tags are always validated, regardless of extra read settings.
     {

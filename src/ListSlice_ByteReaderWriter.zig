@@ -437,7 +437,10 @@ const TypedIoInfo = struct {
     wire_bytes: usize,
     /// True when reads must validate or convert each leaf value (bools and enums).
     needs_read_checks: bool,
-    /// True when writes must mask each leaf value into its canonical wire form.
+    /// True for "narrow" types — leaf value width smaller than the in-memory storage width
+    /// (u12, u24, u129, f80, enum(u12), packed struct(u24), ...) — where a storage copy
+    /// would emit too many bytes plus undefined padding bits, so writes must mask each leaf
+    /// value into its canonical wire form instead.
     needs_write_masking: bool,
 };
 
@@ -608,7 +611,7 @@ pub const OpEncoding = enum(u8) {
     pub const LE: OpEncoding = OpEncoding.LITTLE_ENDIAN;
     pub const NE: OpEncoding = OpEncoding.NATIVE_ENDIAN;
     pub const FE: OpEncoding = OpEncoding.FOREIGN_ENDIAN;
-    pub const CANNONICAL: OpEncoding = OpEncoding.LITTLE_ENDIAN;
+    pub const CANONICAL: OpEncoding = OpEncoding.LITTLE_ENDIAN;
     pub const NATIVE: OpEncoding = OpEncoding.NATIVE_ENDIAN;
     pub const FOREIGN: OpEncoding = OpEncoding.FOREIGN_ENDIAN;
     pub const LITTLE: OpEncoding = OpEncoding.LITTLE_ENDIAN;
@@ -2306,13 +2309,16 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             };
         }
 
-        /// Loads one fixed-width element of type `T` at `start_pos`. `PLAIN_MEMCPY` kinds copy
-        /// the whole storage bytes verbatim; `CANONICAL` kinds assemble each leaf from its
-        /// exact value bits. Non-byte-width padding bits, bool bytes, and varint encodings
-        /// follow the strictness selected by `EXTRA` (padding bits are rejected when
+        /// Loads one fixed-width element of type `T` at `start_pos` encoded with the absolute
+        /// wire byte order `WIRE_ENDIAN` (`.little` means little-endian wire bytes on every
+        /// host, NOT the host-relative copy order). `PLAIN_MEMCPY` kinds copy the whole
+        /// storage bytes verbatim, deriving the host-relative copy/reversal order from
+        /// `WIRE_ENDIAN`; `CANONICAL` kinds assemble each leaf from its exact value bits.
+        /// Non-byte-width padding bits, bool bytes, and varint encodings follow the
+        /// strictness selected by `EXTRA` (padding bits are rejected when
         /// `strict_non_byte_width_ints` is set and truncated away otherwise); exhaustive enum
         /// tags are always validated.
-        fn load_static_value_at(self: *Self, comptime T: type, start_pos: IDX, comptime ORDER: Order, comptime STREAM_IN: bool, comptime EXTRA: ExtraReadSettings) ReadValueOutcome(T) {
+        fn load_static_value_at(self: *Self, comptime T: type, start_pos: IDX, comptime WIRE_ENDIAN: EndianAlias, comptime STREAM_IN: bool, comptime EXTRA: ExtraReadSettings) ReadValueOutcome(T) {
             const IO: TypedIoInfo = comptime typed_io_info(T);
             const WIRE: IDX = @intCast(IO.wire_bytes);
             if (comptime HAS_UPPER_LIMIT) {
@@ -2336,6 +2342,9 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             }
             if (comptime IO.kind == .PLAIN_MEMCPY) {
                 var tmp: T = undefined;
+                // Storage copies are host-relative: the wire bytes match native storage order
+                // only when the requested wire endianness equals the host's native endianness.
+                const ORDER: Order = comptime WIRE_ENDIAN.order_to_native();
                 if (comptime ORDER == .SAME_ORDER) {
                     self.read_to_dest_at(start_pos, WIRE, @ptrCast(&tmp), .SAME_ORDER);
                 } else {
@@ -2348,7 +2357,13 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             const LEAF_WIRE_IDX: IDX = @intCast(LEAF_WIRE);
             const WIRE_INT = @Int(.unsigned, LEAF_WIRE * 8);
             const PAD: u16 = @intCast((LEAF_WIRE * 8) - IO.value_bits);
-            const bad_byte: usize = if (ORDER == .SAME_ORDER) LEAF_WIRE - 1 else 0;
+            // Little-endian wire carries the value right-aligned (the padding bits are the
+            // high bits of the last wire byte); big-endian wire carries it left-aligned (the
+            // padding bits are the low bits of the last wire byte). Both orders place the
+            // padding in the last wire byte, which `buf[bad_byte]` holds after the ordered
+            // copy below (the copy reverses big-endian wire bytes into `buf`).
+            const ASSEMBLE: Order = if (comptime WIRE_ENDIAN == .little) .SAME_ORDER else .REVERSE;
+            const bad_byte: usize = if (WIRE_ENDIAN == .little) LEAF_WIRE - 1 else 0;
             const value_bits_in_bad_byte: u8 = if (PAD == 0) 8 else @intCast(8 - PAD);
             var tmp: T = undefined;
             const leaf_ptrs: [*]align(1) LEAF = @ptrCast(&tmp);
@@ -2356,7 +2371,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             var leaf_idx: usize = 0;
             while (leaf_idx < IO.elem_count) : (leaf_idx += 1) {
                 var buf: [LEAF_WIRE]u8 = undefined;
-                self.read_to_dest_at(pos, LEAF_WIRE_IDX, @ptrCast(&buf), ORDER);
+                self.read_to_dest_at(pos, LEAF_WIRE_IDX, @ptrCast(&buf), ASSEMBLE);
                 // Assemble the wire bits byte-by-byte: a typed load would read the integer's
                 // full padded storage size (e.g. 4 bytes for a u24) past the wire bytes.
                 var wire_raw: WIRE_INT = 0;
@@ -2368,7 +2383,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     }
                 }
                 if (comptime PAD != 0 and EXTRA.need_strict_non_byte_width_ints(FORCE_STRICT_READS)) {
-                    const in_limit = if (ORDER == .SAME_ORDER)
+                    const in_limit = if (WIRE_ENDIAN == .little)
                         (wire_raw >> @intCast(IO.value_bits)) == 0
                     else
                         (wire_raw & @as(WIRE_INT, @intCast((@as(usize, 1) << @intCast(PAD)) - 1))) == 0;
@@ -2404,7 +2419,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     }
                     leaf_ptrs[leaf_idx] = b != 0;
                 } else if (comptime IO.enum_needs_validation) {
-                    const tag = if (ORDER == .SAME_ORDER)
+                    const tag = if (WIRE_ENDIAN == .little)
                         @as(LeafUint(LEAF), @truncate(wire_raw))
                     else
                         @as(LeafUint(LEAF), @truncate(wire_raw >> @intCast(PAD)));
@@ -2421,7 +2436,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     }
                     leaf_ptrs[leaf_idx] = enum_from_uint(LEAF, tag);
                 } else {
-                    const value = if (ORDER == .SAME_ORDER)
+                    const value = if (WIRE_ENDIAN == .little)
                         @as(LeafUint(LEAF), @truncate(wire_raw))
                     else
                         @as(LeafUint(LEAF), @truncate(wire_raw >> @intCast(PAD)));
@@ -2769,12 +2784,17 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             }
         }
 
-        /// Writes one element of type `T` at `write_pos` in its canonical wire form. Each leaf
-        /// value contributes exactly its value bits: little-endian order carries the value
-        /// zero-extended into `ceil(value_bits/8)` wire bytes (padding bits zero), big-endian
-        /// order carries it left-aligned (shifted up by the padding). Undefined storage padding
-        /// bits of narrow types never reach the wire. Returns the bytes written.
-        fn write_canonical_elem_at(self: *Self, comptime T: type, src: *const T, write_pos: IDX, comptime ORDER: Order) IDX {
+        /// Writes one element of a "narrow" type (leaf value width smaller than its in-memory
+        /// storage width, so a storage copy would emit too many bytes plus undefined padding
+        /// bits — see `TypedIoInfo.needs_write_masking`) at `write_pos`, encoding from the
+        /// extracted value bits instead of storage bytes to produce the canonical wire form.
+        /// Uses the absolute wire byte order `WIRE_ENDIAN` (`.little` emits little-endian
+        /// wire bytes on every host, NOT the host-relative copy order): `.little` carries the
+        /// value zero-extended into `ceil(value_bits/8)` wire bytes (padding bits zero),
+        /// `.big` carries it left-aligned (shifted up by the padding, so the padding bits are
+        /// the low bits of the last wire byte). Undefined storage padding bits never reach
+        /// the wire. Returns the bytes written.
+        fn write_narrow_elem_at(self: *Self, comptime T: type, src: *const T, write_pos: IDX, comptime WIRE_ENDIAN: EndianAlias) IDX {
             const IO: TypedIoInfo = comptime typed_io_info(T);
             const LEAF = IO.leaf;
             const LEAF_WIRE: usize = IO.leaf_wire_bytes;
@@ -2787,13 +2807,13 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             while (leaf_idx < IO.elem_count) : (leaf_idx += 1) {
                 const value = leaf_as_uint(LEAF, &leaf_ptrs[leaf_idx]);
                 var wire_raw: WIRE_INT = @intCast(value);
-                if (comptime ORDER == .REVERSE) {
+                if (comptime WIRE_ENDIAN == .big) {
                     if (comptime PAD != 0) wire_raw = @as(WIRE_INT, value) << @intCast(PAD);
                 }
                 if (LEAF_WIRE > 0) {
                     var byte_idx: usize = 0;
                     while (byte_idx < LEAF_WIRE) : (byte_idx += 1) {
-                        const shift: std.math.Log2Int(WIRE_INT) = @intCast(if (ORDER == .SAME_ORDER) byte_idx * 8 else (LEAF_WIRE - 1 - byte_idx) * 8);
+                        const shift: std.math.Log2Int(WIRE_INT) = @intCast(if (WIRE_ENDIAN == .little) byte_idx * 8 else (LEAF_WIRE - 1 - byte_idx) * 8);
                         buf[byte_idx] = @truncate(wire_raw >> shift);
                     }
                     self.write_to_dest_at(pos, @ptrCast(&buf), @intCast(LEAF_WIRE));
@@ -3022,6 +3042,9 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             // Varint encoding on byte elements is just a static 1-byte encoding.
             const IS_VARINT = RAW_VARINT and ELEM != .BYTES;
             const IS_STATIC_LEN = !IS_VARINT;
+            // Reads must validate every canonical kind: narrow types plus bools and
+            // exhaustive enums whose tags need checking (writes only mask narrow types,
+            // see `NARROW_WRITE` in `write_op_impl`).
             const CANON_STATIC = IS_STATIC_LEN and T_IO.kind == .CANONICAL;
             const VARINT_MODE: ReadTypedMode = if (ENC == .VARINT_ZIGZAG) .VARINT_ZIGZAG else .VARINT;
             const ORDER: Order = if (comptime ELEM == .BYTES or IS_VARINT) .SAME_ORDER else switch (comptime ENC) {
@@ -3029,6 +3052,14 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 .BIG_ENDIAN => EndianAlias.big.order_to_native(),
                 .VARINT, .VARINT_ZIGZAG => .SAME_ORDER,
             };
+            // The absolute wire byte order selected by `ENC`, independent of the host's
+            // native byte order. `ORDER` above is host-relative (it only says whether a
+            // native-storage copy needs byte reversal), so it equals the wire order solely
+            // on little-endian hosts. The value-level canonical codec
+            // (`load_static_value_at`) assembles value bits itself, so it must receive the
+            // wire order directly: passing the host-relative `ORDER` there inverts
+            // narrow-type fixed-width encodings on big-endian hosts.
+            const WIRE_ENDIAN: EndianAlias = if (comptime ELEM == .BYTES or IS_VARINT) EndianAlias.native else ENC.endian_alias();
             const STREAM_IN = HAS_SOURCE_STREAM and STREAM == .STREAM_IN_EXTRA_DATA_IF_NEEDED;
             const LOC_BASE: OpLocation = comptime LOC.unclamped();
             const IS_CLAMPED: bool = comptime LOC.is_clamped();
@@ -3378,7 +3409,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                                     break;
                                 }
                             }
-                            const loaded = self.load_static_value_at(T, match_pos, ORDER, STREAM_IN, EXTRA);
+                            const loaded = self.load_static_value_at(T, match_pos, WIRE_ENDIAN, STREAM_IN, EXTRA);
                             switch (loaded) {
                                 .value => |v| {
                                     val = v.v;
@@ -3445,7 +3476,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                             if (comptime CANON_STATIC) {
                                 var i: IDX = 0;
                                 while (i < total_elems) : (i += 1) {
-                                    const loaded = self.load_static_value_at(T, start_pos + i * T_SIZE, ORDER, false, EXTRA);
+                                    const loaded = self.load_static_value_at(T, start_pos + i * T_SIZE, WIRE_ENDIAN, false, EXTRA);
                                     switch (loaded) {
                                         .value => |v| dest_ptr[@intCast(i)] = v.v,
                                         .stream_error => |e| return self.make_error(OP, Error.BYTE_READER_STREAM_ERROR, .stream_read_error(e), counts_from(i * T_SIZE, i), RESULT),
@@ -3590,7 +3621,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         if (comptime CANON_STATIC) {
                             var i: IDX = 0;
                             while (i < total_elems) : (i += 1) {
-                                const loaded = self.load_static_value_at(T, start_pos + i * T_SIZE, ORDER, false, EXTRA);
+                                const loaded = self.load_static_value_at(T, start_pos + i * T_SIZE, WIRE_ENDIAN, false, EXTRA);
                                 switch (loaded) {
                                     .value => |v| dest_ptr[@intCast(i)] = v.v,
                                     .stream_error => |e| return self.make_error(OP, Error.BYTE_READER_STREAM_ERROR, .stream_read_error(e), counts_from(i * T_SIZE, i), RESULT),
@@ -3704,7 +3735,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                                 break;
                             }
                         }
-                        const loaded = self.load_static_value_at(T, cur_pos, ORDER, STREAM_IN, EXTRA);
+                        const loaded = self.load_static_value_at(T, cur_pos, WIRE_ENDIAN, STREAM_IN, EXTRA);
                         switch (loaded) {
                             .value => |v| {
                                 val = v.v;
@@ -3843,13 +3874,21 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             const RAW_VARINT = ENC == .VARINT or ENC == .VARINT_ZIGZAG;
             const IS_VARINT = RAW_VARINT and ELEM != .BYTES;
             const IS_STATIC_LEN = !IS_VARINT;
-            const CANON_WRITE = IS_STATIC_LEN and T_IO.needs_write_masking;
+            // Writes only need special handling for narrow types: bools and exhaustive
+            // enums are always stored in valid form, so plain storage copies suffice for
+            // them (reads still validate them, see `CANON_STATIC` in `read_impl`).
+            const NARROW_WRITE = IS_STATIC_LEN and T_IO.needs_write_masking;
             const VARINT_MODE: ReadTypedMode = if (ENC == .VARINT_ZIGZAG) .VARINT_ZIGZAG else .VARINT;
             const ORDER: Order = if (comptime ELEM == .BYTES or IS_VARINT) .SAME_ORDER else switch (comptime ENC) {
                 .LITTLE_ENDIAN => EndianAlias.little.order_to_native(),
                 .BIG_ENDIAN => EndianAlias.big.order_to_native(),
                 .VARINT, .VARINT_ZIGZAG => .SAME_ORDER,
             };
+            // The absolute wire byte order selected by `ENC`, independent of the host's
+            // native byte order (see the matching constant in `read_impl`: the value-level
+            // narrow-type codec `write_narrow_elem_at` needs the wire order itself, while
+            // the storage-copy paths above need the host-relative `ORDER`).
+            const WIRE_ENDIAN: EndianAlias = if (comptime ELEM == .BYTES or IS_VARINT) EndianAlias.native else ENC.endian_alias();
             const GROW_ALLOWED = CAN_GROW and GROW == .GROW_BUFFER_IF_NEEDED;
             const SKIP_LIMIT_CHECKS = EXTRA.op_never_clamps_or_exceeds_limits;
             const GROWTH_NEVER_FAILS = EXTRA.buffer_growth_never_fails and GROW_ALLOWED;
@@ -4225,9 +4264,9 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 if (total_bytes > 0) {
                     self.ensure_write_len(end_pos);
                     if (comptime USAGE == .COPY) {
-                        if (comptime ELEM == .BYTES or (ORDER == .SAME_ORDER and !CANON_WRITE)) {
+                        if (comptime ELEM == .BYTES or (ORDER == .SAME_ORDER and !NARROW_WRITE)) {
                             self.write_to_dest_at(start_pos, @ptrCast(src_ptr), total_bytes);
-                        } else if (comptime !CANON_WRITE) {
+                        } else if (comptime !NARROW_WRITE) {
                             var i: IDX = 0;
                             while (i < total_elems) : (i += 1) {
                                 self.write_from_type(T, &src_ptr[@intCast(i)], start_pos + i * T_SIZE, ORDER);
@@ -4235,7 +4274,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         } else {
                             var i: IDX = 0;
                             while (i < total_elems) : (i += 1) {
-                                _ = self.write_canonical_elem_at(T, &src_ptr[@intCast(i)], start_pos + i * T_SIZE, ORDER);
+                                _ = self.write_narrow_elem_at(T, &src_ptr[@intCast(i)], start_pos + i * T_SIZE, WIRE_ENDIAN);
                             }
                         }
                     }
@@ -4269,9 +4308,9 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 if (total_bytes > 0) {
                     self.ensure_write_len(end_pos);
                     if (comptime USAGE == .COPY) {
-                        if (comptime ELEM == .BYTES or (ORDER == .SAME_ORDER and !CANON_WRITE)) {
+                        if (comptime ELEM == .BYTES or (ORDER == .SAME_ORDER and !NARROW_WRITE)) {
                             self.write_to_dest_at(start_pos, @ptrCast(src_ptr), total_bytes);
-                        } else if (comptime !CANON_WRITE) {
+                        } else if (comptime !NARROW_WRITE) {
                             var i: IDX = 0;
                             while (i < total_elems) : (i += 1) {
                                 self.write_from_type(T, &src_ptr[@intCast(i)], start_pos + i * T_SIZE, ORDER);
@@ -4279,7 +4318,7 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                         } else {
                             var i: IDX = 0;
                             while (i < total_elems) : (i += 1) {
-                                _ = self.write_canonical_elem_at(T, &src_ptr[@intCast(i)], start_pos + i * T_SIZE, ORDER);
+                                _ = self.write_narrow_elem_at(T, &src_ptr[@intCast(i)], start_pos + i * T_SIZE, WIRE_ENDIAN);
                             }
                         }
                     }
