@@ -68,7 +68,7 @@ const TrueTypeFont = Root.Text.SimpleTrueType.TrueTypeFont;
 const convert_vertex_list_to_shape = Root.Text.SimpleTrueType.convert_vertex_list_to_shape;
 const ShapedGlyphList = Root.Text.SimpleTrueType.ShapedGlyphList;
 
-test "SimpleTrueType load and render chars" {
+test "SimpleTrueType -> load and render chars" {
     @setEvalBranchQuota(5000);
     const alloc = std.heap.smp_allocator;
     const OUT_DEF = DataGridModule.GridDefinition{
