@@ -2740,13 +2740,18 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 return;
             }
             const AS_UINT: TypedAsUintInfo = comptime typed_as_uint_info(T);
-            const INT = @Int(.unsigned, AS_UINT.UINT_SIZE_BITS);
-            const VEC = @Vector(AS_UINT.UINT_ELEM_COUNT, INT);
-            var tmp: T = undefined;
-            const src_vec: *align(1) const VEC = @ptrCast(src);
-            const dst_vec: *align(1) VEC = @ptrCast(&tmp);
-            dst_vec.* = @byteSwap(src_vec.*);
-            self.write_to_dest_at(write_pos, @ptrCast(&tmp), total_bytes);
+            const src_bytes: [*]const u8 = @ptrCast(src);
+            const leaf_bytes: usize = AS_UINT.UINT_SIZE_BYTES;
+            var leaf_idx: usize = 0;
+            while (leaf_idx < AS_UINT.UINT_ELEM_COUNT) : (leaf_idx += 1) {
+                var buf: [leaf_bytes]u8 = undefined;
+                const off = leaf_idx * leaf_bytes;
+                var byte_idx: usize = 0;
+                while (byte_idx < leaf_bytes) : (byte_idx += 1) {
+                    buf[byte_idx] = src_bytes[off + leaf_bytes - 1 - byte_idx];
+                }
+                self.write_to_dest_at(write_pos + num_cast(off, IDX), @ptrCast(&buf), num_cast(leaf_bytes, IDX));
+            }
         }
 
         /// Writes one element of type `T` at `write_pos` in its canonical wire form. Each leaf
@@ -4488,30 +4493,17 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             if (comptime !AS_UINT.CAN_TREAT_AS_UINT) {
                 return self.make_error(OP, Error.BYTE_READER_REVERSE_ENDIAN_UNSUPPORTED_TYPE, .reverse_endian_unsupported_type(), .{}, void);
             }
-            const INT = @Int(.unsigned, AS_UINT.UINT_SIZE_BITS);
-            const VEC = @Vector(AS_UINT.UINT_ELEM_COUNT, INT);
-            const read_start = num_cast(read_pos, LIDX);
-            if (comptime !SECOND_SLICE) {
-                const dest_vec: *align(@alignOf(T)) VEC = @ptrCast(@alignCast(dest));
-                const src_vec: *align(1) const VEC = @ptrCast(@alignCast(self.list.get_many_item_ptr_const(read_start)));
-                dest_vec.* = @byteSwap(src_vec.*);
-            } else {
-                const slices = self.list.zig_split_slices_in_order_const(read_start, read_start + @as(LIDX, @intCast(@sizeOf(T))));
-                if (slices[1].len == 0) {
-                    const dest_vec: *align(@alignOf(T)) VEC = @ptrCast(@alignCast(dest));
-                    const src_vec: *align(1) const VEC = @ptrCast(@alignCast(self.list.get_many_item_ptr_const(read_start)));
-                    dest_vec.* = @byteSwap(src_vec.*);
-                } else {
-                    const dest_bytes: [*]u8 = @ptrCast(dest);
-                    const elem_bytes: usize = AS_UINT.UINT_SIZE_BYTES;
-                    var elem_idx: usize = 0;
-                    while (elem_idx < AS_UINT.UINT_ELEM_COUNT) : (elem_idx += 1) {
-                        const byte_off = elem_idx * elem_bytes;
-                        const elem_start: LIDX = read_start + @as(LIDX, @intCast(byte_off));
-                        const elem_slices = self.list.zig_split_slices_in_order_const(elem_start, elem_start + @as(LIDX, @intCast(elem_bytes)));
-                        copy_to_dest(elem_slices[0].ptr, elem_slices[0].len, elem_slices[1].ptr, elem_slices[1].len, dest_bytes + byte_off, .REVERSE);
-                    }
-                }
+            const dest_bytes: [*]u8 = @ptrCast(dest);
+            const leaf_bytes: usize = AS_UINT.UINT_SIZE_BYTES;
+            var leaf_idx: usize = 0;
+            while (leaf_idx < AS_UINT.UINT_ELEM_COUNT) : (leaf_idx += 1) {
+                const off = leaf_idx * leaf_bytes;
+                self.read_to_dest_at(
+                    read_pos + num_cast(off, IDX),
+                    num_cast(leaf_bytes, IDX),
+                    dest_bytes + off,
+                    .REVERSE,
+                );
             }
         }
 

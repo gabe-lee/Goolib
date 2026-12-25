@@ -1610,3 +1610,100 @@ test "Serializer -> align conveniences forward to the ByteReaderWriter" {
     try std.testing.expectEqual(value.a, decoded.a);
     try std.testing.expectEqual(value.b, decoded.b);
 }
+
+const EncodingAliasFields = struct {
+    auto_le: u16,
+    manual: u16,
+    be: u16,
+    varint: u32,
+    zigzag: i16,
+    nested: struct {
+        a: u16,
+        arr: [2]u16,
+    },
+    list: []const u16,
+
+    pub const SERIAL = struct {
+        pub const fields = struct {
+            pub const manual = struct {
+                pub fn serialize(self: *const u16, parent: *const EncodingAliasFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+                    _ = parent;
+                    try ser.write_u16(.LITTLE_ENDIAN, self.* + 1);
+                }
+                pub fn deserialize(self: *u16, parent: *EncodingAliasFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+                    _ = parent;
+                    self.* = (try de.read_u16(.LITTLE_ENDIAN)) - 1;
+                }
+            };
+            pub const be = BRW.EncodingAlias.BIG_ENDIAN;
+            pub const varint = BRW.EncodingAlias.VARINT;
+            pub const zigzag = BRW.EncodingAlias.VARINT_ZIGZAG;
+            pub const nested = BRW.EncodingAlias.BIG_ENDIAN;
+            pub const list = BRW.EncodingAlias.BIG_ENDIAN;
+        };
+    };
+};
+
+const EncodingAliasUnion = union(enum) {
+    small: u8,
+    big: u16,
+
+    pub const SERIAL = struct {
+        pub const fields = struct {
+            pub const big = BRW.EncodingAlias.BIG_ENDIAN;
+        };
+    };
+};
+
+test "Serializer -> SERIAL.fields accepts EncodingAlias values" {
+    const nums = [_]u16{ 0x0708, 0x090A };
+    const value = EncodingAliasFields{
+        .auto_le = 0x1234,
+        .manual = 0x0010,
+        .be = 0x1234,
+        .varint = 300,
+        .zigzag = -2,
+        .nested = .{ .a = 0x0102, .arr = .{ 0x0304, 0x0506 } },
+        .list = &nums,
+    };
+    var t = TestBuf(128){};
+    t.init();
+    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    const expected = [_]u8{
+        0x34, 0x12,
+        0x12, 0x34,
+        0xAC, 0x02,
+        0x03, 0x01,
+        0x02, 0x03,
+        0x04, 0x05,
+        0x06, 0x02,
+        0x07, 0x08,
+        0x09, 0x0A,
+        0x11, 0x00,
+    };
+    try std.testing.expectEqualSlices(u8, &expected, t.bytes());
+
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    var decoded: EncodingAliasFields = undefined;
+    var reader = RW.init(&t.list, {}, {}, .{});
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try std.testing.expectEqual(value.auto_le, decoded.auto_le);
+    try std.testing.expectEqual(value.manual, decoded.manual);
+    try std.testing.expectEqual(value.be, decoded.be);
+    try std.testing.expectEqual(value.varint, decoded.varint);
+    try std.testing.expectEqual(value.zigzag, decoded.zigzag);
+    try std.testing.expectEqual(value.nested.a, decoded.nested.a);
+    try std.testing.expectEqualSlices(u16, &value.nested.arr, &decoded.nested.arr);
+    try std.testing.expectEqualSlices(u16, value.list, decoded.list);
+
+    const union_value = EncodingAliasUnion{ .big = 0x1234 };
+    var tu = TestBuf(16){};
+    tu.init();
+    try tu.rw.serialize(&union_value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 0x12, 0x34 }, tu.bytes());
+    var decoded_union: EncodingAliasUnion = undefined;
+    var union_reader = RW.init(&tu.list, {}, {}, .{});
+    try union_reader.deserialize(&decoded_union, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try std.testing.expectEqual(@as(u16, 0x1234), decoded_union.big);
+}

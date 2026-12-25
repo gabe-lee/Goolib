@@ -15,16 +15,20 @@
 //! single 0/1 bytes, exhaustive enum tags are validated, and lengths and pointer ids use the
 //! ByteReaderWriter varint encoding (least-significant 7-bit group first, any bit width) read
 //! and written strictly: minimal encodings only, no bits beyond the type's width.
-//! Automatic struct fields are encoded in declaration order first, followed by custom fields in
-//! `SERIAL.fields` order so custom deserializers can depend on every automatic field. Pointer
+//! Automatic struct fields (including fields whose `SERIAL.fields` entry is an `EncodingAlias`)
+//! are encoded in declaration order first, followed by manually handled fields in `SERIAL.fields`
+//! order so custom deserializers can depend on every automatic field. Pointer
 //! graphs preserve shared single-item pointers
 //! and cycles; pointers into another recorded object or slice are rejected.
 //!
 //! Types may define a whole-type `SERIAL.serialize`/`SERIAL.deserialize` pair or per-field
-//! `SERIAL.fields` handlers. Custom handlers run with a depth budget and have their reader/writer
-//! limits restored after each invocation. They receive direct access to the reader/writer for
-//! flexibility, so these safeguards are not a security boundary: malicious code can still mutate
-//! cursors or the backing list directly.
+//! `SERIAL.fields` entries. Each `SERIAL.fields` entry may be either a handler namespace with
+//! `serialize`/`deserialize` functions or an `EncodingAlias` value that runs the automatic codec
+//! for that field using the selected encoding. Encoding aliases apply to automatic scalar leaves;
+//! structural markers, lengths, and pointer ids retain their canonical wire forms. Custom handlers
+//! run with a depth budget and have their reader/writer limits restored after each invocation.
+//! They receive direct access to the reader/writer for flexibility, so these safeguards are not a
+//! security boundary: malicious code can still mutate cursors or the backing list directly.
 //!
 //! Root values can optionally use HMAC or AEAD framing. Protected deserialization authenticates
 //! or decrypts the complete payload before invoking a codec. The only direct ListSlice access
@@ -36,6 +40,8 @@
 const std = @import("std");
 const build = @import("builtin");
 const Root = @import("./_root.zig");
+const BRW = @import("./ListSlice_ByteReaderWriter.zig");
+const EncodingAlias = BRW.EncodingAlias;
 const AllocSource = Root.Allocator.AllocSource;
 const AllocAdapter = Root.Allocator.AllocatorAdapter;
 const PowerOf2 = Root.Math.PowerOf2;
@@ -202,6 +208,14 @@ pub fn SerialModeInit(comptime MODE: SerialMode, comptime DIR: DataDir) type {
     };
 }
 
+fn write_encoded(rw: anytype, comptime T: type, comptime ENCODE: EncodingAlias, ptr: *const T) anyerror!void {
+    if (comptime ENCODE.is_varint()) {
+        _ = try rw.write_type(T, ENCODE, ptr);
+    } else {
+        try rw.write_type(T, ENCODE, ptr);
+    }
+}
+
 fn opaque_value_ptr(value: anytype) *anyopaque {
     const raw: *const anyopaque = @ptrCast(@alignCast(value));
     return @constCast(raw);
@@ -296,14 +310,15 @@ fn get_serial_info(comptime T: type) SerialInfo {
     const names = f_info.@"struct".decl_names;
     inline for (names) |name| {
         const H = @field(F, name);
-        if (@TypeOf(H) != type) {
-            @compileError("`SERIAL.fields." ++ name ++ "` on type `" ++ @typeName(T) ++ "` must be a handler namespace type");
-        }
-        comptime validate_serial_namespace(H, T);
-        const has_hs = @hasDecl(H, "serialize");
-        const has_hd = @hasDecl(H, "deserialize");
-        if (has_hs != has_hd or !has_hs) {
-            @compileError("`SERIAL.fields." ++ name ++ "` on type `" ++ @typeName(T) ++ "` must define both `serialize` and `deserialize`");
+        if (@TypeOf(H) == type) {
+            comptime validate_serial_namespace(H, T);
+            const has_hs = @hasDecl(H, "serialize");
+            const has_hd = @hasDecl(H, "deserialize");
+            if (has_hs != has_hd or !has_hs) {
+                @compileError("`SERIAL.fields." ++ name ++ "` on type `" ++ @typeName(T) ++ "` must define both `serialize` and `deserialize`");
+            }
+        } else if (@TypeOf(H) != EncodingAlias) {
+            @compileError("`SERIAL.fields." ++ name ++ "` on type `" ++ @typeName(T) ++ "` must be a handler namespace type or an `EncodingAlias` value");
         }
         switch (@typeInfo(T)) {
             .@"struct" => |si| {
@@ -335,25 +350,44 @@ fn serial_info_for(comptime T: type) SerialInfo {
     return comptime get_serial_info(T);
 }
 
+const FieldHandler = union(enum) {
+    MANUAL: void,
+    ENCODING_ALIAS: EncodingAlias,
+};
+
+fn serial_field_handler(comptime ParentT: type, comptime ser: SerialInfo, comptime field_name: [:0]const u8) ?FieldHandler {
+    inline for (ser.field_names) |cname| {
+        if (std.mem.eql(u8, cname, field_name)) {
+            const F = @field(@field(ParentT, "SERIAL"), "fields");
+            const H = @field(F, cname);
+            if (@TypeOf(H) == EncodingAlias) return .{ .ENCODING_ALIAS = H };
+            return .MANUAL;
+        }
+    }
+    return null;
+}
+
+const FieldMode = enum {
+    AUTO,
+    MANUAL,
+    ENCODING_ALIAS,
+};
+
 const FieldPlan = struct {
     name: [:0]const u8,
     typ: type,
-    custom: bool,
+    mode: FieldMode = .AUTO,
+    encoding: EncodingAlias = .LITTLE_ENDIAN,
 };
 
 fn struct_field_plan_count(comptime T: type) usize {
     const si = @typeInfo(T).@"struct";
-    const ser = serial_info_for(T);
     var count: usize = 0;
-    inline for (si.field_names, si.field_attrs) |fname, attr| {
+    inline for (si.field_names, si.field_attrs) |_, attr| {
         if (attr.@"comptime") continue;
-        var is_custom = false;
-        inline for (ser.field_names) |cname| {
-            if (std.mem.eql(u8, fname, cname)) is_custom = true;
-        }
-        if (!is_custom) count += 1;
+        count += 1;
     }
-    return count + ser.field_names.len;
+    return count;
 }
 
 fn struct_field_plan(comptime T: type) [struct_field_plan_count(T)]FieldPlan {
@@ -362,31 +396,37 @@ fn struct_field_plan(comptime T: type) [struct_field_plan_count(T)]FieldPlan {
     const total = comptime struct_field_plan_count(T);
     var result: [total]FieldPlan = undefined;
     comptime var out_idx: usize = 0;
+    // Automatic fields (including EncodingAlias fields) stay in declaration order.
     inline for (si.field_names, si.field_types, si.field_attrs) |fname, ftype, attr| {
         if (attr.@"comptime") continue;
-        var is_custom = false;
-        inline for (ser.field_names) |cname| {
-            if (std.mem.eql(u8, fname, cname)) is_custom = true;
-        }
-        if (!is_custom) {
-            result[out_idx] = .{ .name = fname, .typ = ftype, .custom = false };
+        if (comptime serial_field_handler(T, ser, fname)) |handler| {
+            switch (handler) {
+                .MANUAL => continue,
+                .ENCODING_ALIAS => |enc| {
+                    result[out_idx] = .{
+                        .name = fname,
+                        .typ = ftype,
+                        .mode = .ENCODING_ALIAS,
+                        .encoding = enc,
+                    };
+                    out_idx += 1;
+                },
+            }
+        } else {
+            result[out_idx] = .{ .name = fname, .typ = ftype };
             out_idx += 1;
         }
     }
+    // Manual custom fields follow in SERIAL.fields declaration order.
     inline for (ser.field_names) |cname| {
-        const fi = find_struct_field_index(T, cname).?;
-        result[out_idx] = .{ .name = cname, .typ = si.field_types[fi], .custom = true };
-        out_idx += 1;
+        const handler = comptime serial_field_handler(T, ser, cname).?;
+        if (handler == .MANUAL) {
+            const fi = find_struct_field_index(T, cname).?;
+            result[out_idx] = .{ .name = cname, .typ = si.field_types[fi], .mode = .MANUAL };
+            out_idx += 1;
+        }
     }
     return result;
-}
-
-fn has_custom_field_handler(comptime T: type, comptime field_name: [:0]const u8) bool {
-    const ser = serial_info_for(T);
-    inline for (ser.field_names) |cname| {
-        if (std.mem.eql(u8, cname, field_name)) return true;
-    }
-    return false;
 }
 
 fn type_token(comptime T: type) u64 {
@@ -1098,7 +1138,7 @@ pub fn serializer_for(comptime DEF: anytype) type {
                 @compileError("Serializer.serialize expects a pointer to a value, got `" ++ @typeName(@TypeOf(value)) ++ "`");
             }
             const T = info.pointer.child;
-            try self.state.run_value(T, opaque_value_ptr(value));
+            try self.state.run_value(T, opaque_value_ptr(value), .LITTLE_ENDIAN);
         }
 
         fn write_value(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, v: T) anyerror!void {
@@ -1381,21 +1421,21 @@ pub fn ser_state_for(comptime DEF: anytype) type {
             try H.serialize(field_ptr, parent_ptr, DEF, self.serializer());
         }
 
-        fn push_value(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
+        fn push_value(self: *Self, comptime T: type, ptr: *anyopaque, comptime ENCODE: EncodingAlias) anyerror!void {
             if (comptime has_custom_whole_serial(T)) {
                 try self.invoke_custom_whole(T, ptr);
                 return;
             }
             try self.check_depth();
             try self.stack.append(.{
-                .step = step_for(T),
+                .step = step_for(T, ENCODE),
                 .ptr = ptr,
             });
         }
 
-        fn run_value(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
+        fn run_value(self: *Self, comptime T: type, ptr: *anyopaque, comptime ENCODE: EncodingAlias) anyerror!void {
             const base = self.stack.len;
-            try self.push_value(T, ptr);
+            try self.push_value(T, ptr, ENCODE);
             try self.run_stack(base);
         }
 
@@ -1414,14 +1454,14 @@ pub fn ser_state_for(comptime DEF: anytype) type {
             if (self.options.max_pointer_nodes == 0) return error.SERIALIZER_POINTER_NODE_LIMIT_EXCEEDED;
             try self.nodes.append(.{ .addr = @intFromPtr(root_ptr), .id = 0, .type_token = comptime type_token(RootT) });
             try self.add_extent_for(@intFromPtr(root_ptr), @sizeOf(RootT));
-            try self.run_value(RootT, root_ptr);
+            try self.run_value(RootT, root_ptr, .LITTLE_ENDIAN);
         }
 
-        fn step_for(comptime T: type) *const fn (state: *anyopaque, frame: *Frame) anyerror!bool {
+        fn step_for(comptime T: type, comptime ENCODE: EncodingAlias) *const fn (state: *anyopaque, frame: *Frame) anyerror!bool {
             return &struct {
                 fn step(state_opaque: *anyopaque, frame: *Frame) anyerror!bool {
                     const state: *Self = @ptrCast(@alignCast(state_opaque));
-                    return step_impl(T, state, frame);
+                    return step_impl(T, ENCODE, state, frame);
                 }
             }.step;
         }
@@ -1434,35 +1474,43 @@ pub fn ser_state_for(comptime DEF: anytype) type {
             return @ptrCast(@alignCast(frame.ptr));
         }
 
-        fn step_impl(comptime T: type, state: *Self, frame: *Frame) anyerror!bool {
+        fn step_impl(comptime T: type, comptime ENCODE: EncodingAlias, state: *Self, frame: *Frame) anyerror!bool {
             switch (@typeInfo(T)) {
                 .void => return true,
                 .bool => {
                     const p = const_ptr(T, frame);
-                    try state.rw.write_type(bool, .LITTLE_ENDIAN, p);
+                    try write_encoded(state.rw, bool, ENCODE, p);
                     return true;
                 },
                 .int => {
                     const p = const_ptr(T, frame);
                     if (comptime T == usize) {
-                        const raw: u64 = @intCast(p.*);
-                        try state.rw.write_type(u64, .LITTLE_ENDIAN, &raw);
+                        if (comptime ENCODE.is_varint()) {
+                            try write_encoded(state.rw, usize, ENCODE, p);
+                        } else {
+                            const raw: u64 = @intCast(p.*);
+                            try write_encoded(state.rw, u64, ENCODE, &raw);
+                        }
                     } else if (comptime T == isize) {
-                        const raw: u64 = @bitCast(@as(i64, @intCast(p.*)));
-                        try state.rw.write_type(u64, .LITTLE_ENDIAN, &raw);
+                        if (comptime ENCODE.is_varint()) {
+                            try write_encoded(state.rw, isize, ENCODE, p);
+                        } else {
+                            const raw: u64 = @bitCast(@as(i64, @intCast(p.*)));
+                            try write_encoded(state.rw, u64, ENCODE, &raw);
+                        }
                     } else {
-                        try state.rw.write_type(T, .LITTLE_ENDIAN, p);
+                        try write_encoded(state.rw, T, ENCODE, p);
                     }
                     return true;
                 },
                 .float => {
                     const p = const_ptr(T, frame);
-                    try state.rw.write_type(T, .LITTLE_ENDIAN, p);
+                    try write_encoded(state.rw, T, ENCODE, p);
                     return true;
                 },
                 .@"enum" => {
                     const p = const_ptr(T, frame);
-                    try state.rw.write_type(T, .LITTLE_ENDIAN, p);
+                    try write_encoded(state.rw, T, ENCODE, p);
                     return true;
                 },
                 .optional => |opt| {
@@ -1473,7 +1521,7 @@ pub fn ser_state_for(comptime DEF: anytype) type {
                             marker = 1;
                             try state.rw.write_type(u8, .LITTLE_ENDIAN, &marker);
                             frame.index = 1;
-                            try state.push_value(opt.child, @ptrCast(@constCast(payload)));
+                            try state.push_value(opt.child, @ptrCast(@constCast(payload)), ENCODE);
                             return false;
                         } else {
                             marker = 0;
@@ -1491,7 +1539,7 @@ pub fn ser_state_for(comptime DEF: anytype) type {
                             tag = 0;
                             try state.rw.write_type(u8, .LITTLE_ENDIAN, &tag);
                             frame.index = 1;
-                            try state.push_value(eu.payload, @ptrCast(@constCast(payload)));
+                            try state.push_value(eu.payload, @ptrCast(@constCast(payload)), ENCODE);
                             return false;
                         } else |err| {
                             tag = 1;
@@ -1513,7 +1561,7 @@ pub fn ser_state_for(comptime DEF: anytype) type {
                     const p = const_ptr(T, frame);
                     const idx = frame.index;
                     frame.index = idx + 1;
-                    try state.push_value(arr.child, @ptrCast(@constCast(&p.*[idx])));
+                    try state.push_value(arr.child, @ptrCast(@constCast(&p.*[idx])), ENCODE);
                     return false;
                 },
                 .vector => |vec| {
@@ -1521,7 +1569,7 @@ pub fn ser_state_for(comptime DEF: anytype) type {
                     const v = p.*;
                     inline for (0..vec.len) |i| {
                         var lane = v[i];
-                        try state.run_value(vec.child, @ptrCast(&lane));
+                        try state.run_value(vec.child, @ptrCast(&lane), ENCODE);
                     }
                     return true;
                 },
@@ -1533,7 +1581,7 @@ pub fn ser_state_for(comptime DEF: anytype) type {
                             const fval = @field(p.*, fname);
                             const F = @TypeOf(fval);
                             var tmp: F = fval;
-                            try state.run_value(F, @ptrCast(&tmp));
+                            try state.run_value(F, @ptrCast(&tmp), ENCODE);
                         }
                         return true;
                     }
@@ -1544,12 +1592,11 @@ pub fn ser_state_for(comptime DEF: anytype) type {
                     frame.index = idx + 1;
                     inline for (plan, 0..) |fp, i| {
                         if (idx == i) {
-                            if (fp.custom) {
-                                const field_ptr: *const fp.typ = &@field(p.*, fp.name);
-                                try state.invoke_custom_field(T, fp.typ, fp.name, field_ptr, p);
-                            } else {
-                                const field_ptr: *const fp.typ = &@field(p.*, fp.name);
-                                try state.push_value(fp.typ, @ptrCast(@constCast(field_ptr)));
+                            const field_ptr: *const fp.typ = &@field(p.*, fp.name);
+                            switch (fp.mode) {
+                                .AUTO => try state.push_value(fp.typ, @ptrCast(@constCast(field_ptr)), ENCODE),
+                                .ENCODING_ALIAS => try state.push_value(fp.typ, @ptrCast(@constCast(field_ptr)), fp.encoding),
+                                .MANUAL => try state.invoke_custom_field(T, fp.typ, fp.name, field_ptr, p),
                             }
                             return false;
                         }
@@ -1566,17 +1613,26 @@ pub fn ser_state_for(comptime DEF: anytype) type {
                     const active = std.meta.activeTag(p.*);
                     const active_int = @backingInt(active);
                     // Encode tag value using the enum codec (the tag is valid by construction).
-                    try state.rw.write_type(tag_type, .LITTLE_ENDIAN, &active);
+                    try write_encoded(state.rw, tag_type, ENCODE, &active);
                     inline for (ui.field_names, ui.field_types) |fname, ftype| {
                         const variant_tag = @field(tag_type, fname);
                         if (active_int == @backingInt(variant_tag)) {
                             const field_ptr: *const ftype = &@field(p.*, fname);
-                            if (comptime has_custom_field_handler(T, fname)) {
-                                try state.invoke_custom_field(T, ftype, fname, field_ptr, p);
-                                return true;
+                            if (comptime serial_field_handler(T, serial_info_for(T), fname)) |handler| {
+                                switch (handler) {
+                                    .MANUAL => {
+                                        try state.invoke_custom_field(T, ftype, fname, field_ptr, p);
+                                        return true;
+                                    },
+                                    .ENCODING_ALIAS => |enc| {
+                                        frame.index = 1;
+                                        try state.push_value(ftype, @ptrCast(@constCast(field_ptr)), enc);
+                                        return false;
+                                    },
+                                }
                             }
                             frame.index = 1;
-                            try state.push_value(ftype, @ptrCast(@constCast(field_ptr)));
+                            try state.push_value(ftype, @ptrCast(@constCast(field_ptr)), ENCODE);
                             return false;
                         }
                     }
@@ -1605,7 +1661,7 @@ pub fn ser_state_for(comptime DEF: anytype) type {
                             var marker: u8 = SER_BYTE_NEW;
                             try state.rw.write_type(u8, .LITTLE_ENDIAN, &marker);
                             frame.index = 1;
-                            try state.push_value(ptr.child, @ptrCast(@constCast(target)));
+                            try state.push_value(ptr.child, @ptrCast(@constCast(target)), ENCODE);
                             return false;
                         },
                         .slice => {
@@ -1632,7 +1688,7 @@ pub fn ser_state_for(comptime DEF: anytype) type {
                             const idx = frame.index;
                             frame.index = idx + 1;
                             const slice_val = p.*;
-                            try state.push_value(ptr.child, @ptrCast(@constCast(&slice_val[idx])));
+                            try state.push_value(ptr.child, @ptrCast(@constCast(&slice_val[idx])), ENCODE);
                             return false;
                         },
                         .many => {
@@ -1663,7 +1719,7 @@ pub fn ser_state_for(comptime DEF: anytype) type {
                             const idx = frame.index;
                             frame.index = idx + 1;
                             const mp = p.*;
-                            try state.push_value(ptr.child, @ptrCast(@constCast(&mp[idx])));
+                            try state.push_value(ptr.child, @ptrCast(@constCast(&mp[idx])), ENCODE);
                             return false;
                         },
                         .c => @compileError("automatic serialization does not support C pointer type `" ++ @typeName(T) ++ "`; define a custom `SERIAL` handler"),
@@ -1705,7 +1761,7 @@ pub fn deserializer_for(comptime DDEF: anytype) type {
                 @compileError("Deserializer.deserialize expects a pointer to a value, got `" ++ @typeName(@TypeOf(value)) ++ "`");
             }
             const T = info.pointer.child;
-            try self.state.run_value(T, @ptrCast(@alignCast(value)));
+            try self.state.run_value(T, @ptrCast(@alignCast(value)), .LITTLE_ENDIAN);
         }
 
         pub fn alloc_raw(self: Self, comptime align_bytes: usize, byte_len: usize) anyerror![]u8 {
@@ -1764,16 +1820,6 @@ pub fn deserializer_for(comptime DDEF: anytype) type {
                 .vector => |VEC| needs_strict_read(VEC.child, ENCODE),
                 else => false,
             };
-        }
-
-        fn read_value(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias) anyerror!T {
-            var out: T = undefined;
-            if (comptime needs_strict_read(T, ENCODE)) {
-                _ = try self.state.read_strict_op(T, ENCODE, .EXACTLY, 1, @ptrCast(&out), .ADVANCE_READ_POS);
-            } else {
-                try self.rw().read_type(T, ENCODE, &out);
-            }
-            return out;
         }
 
         pub fn read_scalar(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias) anyerror!T {
@@ -1894,6 +1940,15 @@ pub fn deserializer_for(comptime DDEF: anytype) type {
         }
         pub fn read_up_to_n_bytes(self: Self, count: anytype, dest: [*]u8) @TypeOf(self.rw().read_up_to_n_bytes(count, dest)) {
             return self.rw().read_up_to_n_bytes(count, dest);
+        }
+        fn read_value(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias) anyerror!T {
+            var out: T = undefined;
+            if (comptime needs_strict_read(T, ENCODE)) {
+                _ = try self.state.read_strict_op(T, ENCODE, .EXACTLY, 1, @ptrCast(&out), .ADVANCE_READ_POS);
+            } else {
+                try self.rw().read_type(T, ENCODE, &out);
+            }
+            return out;
         }
         pub fn read_type(self: Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, dest: *T) RW.TypedSingleResult(ENCODE) {
             if (comptime needs_strict_read(T, ENCODE)) {
@@ -2051,14 +2106,14 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
             return self.rw.read_op(.COPY, .types(T), QUANT, count, .AT_READ_POS, {}, ENCODE.op_encoding(), Deserializer.STRICT_READ, ADVANCE, STREAM_IN, RW.ReadOpDest(.COPY, T).to_dest(dest));
         }
 
-        /// Reads one codec scalar of type `T` in the canonical little-endian wire form with
-        /// Serializer strictness: bool elements and types with unused wire padding bits
-        /// dispatch directly to `read_op`; everything else forwards to `read_type`.
-        fn read_codec_scalar(self: *Self, comptime T: type, dest: *T) anyerror!void {
-            if (comptime RW.typed_wire_padding_bits(T) != 0 or @typeInfo(T) == .bool) {
-                _ = try self.read_strict_op(T, .LITTLE_ENDIAN, .EXACTLY, 1, @ptrCast(dest), .ADVANCE_READ_POS);
+        /// Reads one codec scalar of type `T` with Serializer strictness: varints, bool
+        /// elements, and types with unused wire padding bits dispatch directly to `read_op`;
+        /// everything else forwards to `read_type`.
+        fn read_codec_scalar(self: *Self, comptime T: type, comptime ENCODE: RW.DefEncodingAlias, dest: *T) anyerror!void {
+            if (comptime Deserializer.needs_strict_read(T, ENCODE)) {
+                _ = try self.read_strict_op(T, ENCODE, .EXACTLY, 1, @ptrCast(dest), .ADVANCE_READ_POS);
             } else {
-                try self.rw.read_type(T, .LITTLE_ENDIAN, dest);
+                try self.rw.read_type(T, ENCODE, dest);
             }
         }
 
@@ -2170,21 +2225,21 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
             try H.deserialize(field_ptr, parent_ptr, DDEF, self.deserializer());
         }
 
-        fn push_value(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
+        fn push_value(self: *Self, comptime T: type, ptr: *anyopaque, comptime ENCODE: EncodingAlias) anyerror!void {
             if (comptime has_custom_whole_serial(T)) {
                 try self.invoke_custom_whole(T, ptr);
                 return;
             }
             try self.check_depth();
             try self.stack.append(.{
-                .step = step_for(T),
+                .step = step_for(T, ENCODE),
                 .ptr = ptr,
             });
         }
 
-        fn run_value(self: *Self, comptime T: type, ptr: *anyopaque) anyerror!void {
+        fn run_value(self: *Self, comptime T: type, ptr: *anyopaque, comptime ENCODE: EncodingAlias) anyerror!void {
             const base = self.stack.len;
-            try self.push_value(T, ptr);
+            try self.push_value(T, ptr, ENCODE);
             try self.run_stack(base);
         }
 
@@ -2208,14 +2263,14 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
                 .alignment_bytes = align_bytes,
                 .byte_len = @sizeOf(RootT),
             });
-            try self.run_value(RootT, root_ptr);
+            try self.run_value(RootT, root_ptr, .LITTLE_ENDIAN);
         }
 
-        fn step_for(comptime T: type) *const fn (state: *anyopaque, frame: *Frame) anyerror!bool {
+        fn step_for(comptime T: type, comptime ENCODE: EncodingAlias) *const fn (state: *anyopaque, frame: *Frame) anyerror!bool {
             return &struct {
                 fn step(state_opaque: *anyopaque, frame: *Frame) anyerror!bool {
                     const state: *Self = @ptrCast(@alignCast(state_opaque));
-                    return step_impl(T, state, frame);
+                    return step_impl(T, ENCODE, state, frame);
                 }
             }.step;
         }
@@ -2233,39 +2288,47 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
             return @ptrCast(@constCast(sp.*.ptr));
         }
 
-        fn step_impl(comptime T: type, state: *Self, frame: *Frame) anyerror!bool {
+        fn step_impl(comptime T: type, comptime ENCODE: EncodingAlias, state: *Self, frame: *Frame) anyerror!bool {
             switch (@typeInfo(T)) {
                 .void => return true,
                 .bool => {
                     const p = ptr_mut(T, frame);
-                    try state.read_codec_scalar(bool, p);
+                    try state.read_codec_scalar(bool, ENCODE, p);
                     return true;
                 },
                 .int => {
                     const p = ptr_mut(T, frame);
                     if (comptime T == usize) {
-                        var raw: u64 = undefined;
-                        try state.read_codec_scalar(u64, &raw);
-                        if (raw > std.math.maxInt(usize)) return error.SERIALIZER_NON_CANONICAL_INTEGER;
-                        p.* = @intCast(raw);
+                        if (comptime ENCODE.is_varint()) {
+                            try state.read_codec_scalar(usize, ENCODE, p);
+                        } else {
+                            var raw: u64 = undefined;
+                            try state.read_codec_scalar(u64, ENCODE, &raw);
+                            if (raw > std.math.maxInt(usize)) return error.SERIALIZER_NON_CANONICAL_INTEGER;
+                            p.* = @intCast(raw);
+                        }
                     } else if (comptime T == isize) {
-                        var raw: i64 = undefined;
-                        try state.read_codec_scalar(i64, &raw);
-                        if (raw < std.math.minInt(isize) or raw > std.math.maxInt(isize)) return error.SERIALIZER_NON_CANONICAL_INTEGER;
-                        p.* = @intCast(raw);
+                        if (comptime ENCODE.is_varint()) {
+                            try state.read_codec_scalar(isize, ENCODE, p);
+                        } else {
+                            var raw: i64 = undefined;
+                            try state.read_codec_scalar(i64, ENCODE, &raw);
+                            if (raw < std.math.minInt(isize) or raw > std.math.maxInt(isize)) return error.SERIALIZER_NON_CANONICAL_INTEGER;
+                            p.* = @intCast(raw);
+                        }
                     } else {
-                        try state.read_codec_scalar(T, p);
+                        try state.read_codec_scalar(T, ENCODE, p);
                     }
                     return true;
                 },
                 .float => {
                     const p = ptr_mut(T, frame);
-                    try state.read_codec_scalar(T, p);
+                    try state.read_codec_scalar(T, ENCODE, p);
                     return true;
                 },
                 .@"enum" => {
                     const p = ptr_mut(T, frame);
-                    try state.read_codec_scalar(T, p);
+                    try state.read_codec_scalar(T, ENCODE, p);
                     return true;
                 },
                 .optional => |opt| {
@@ -2282,7 +2345,7 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
                         p.* = @as(opt.child, undefined);
                         frame.index = 1;
                         if (p.*) |*payload| {
-                            try state.push_value(opt.child, @ptrCast(payload));
+                            try state.push_value(opt.child, @ptrCast(payload), ENCODE);
                         } else unreachable;
                         return false;
                     }
@@ -2297,7 +2360,7 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
                             p.* = @as(eu.payload, undefined);
                             frame.index = 1;
                             if (p.*) |*payload| {
-                                try state.push_value(eu.payload, @ptrCast(payload));
+                                try state.push_value(eu.payload, @ptrCast(payload), ENCODE);
                             } else |_| unreachable;
                             return false;
                         }
@@ -2321,7 +2384,7 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
                         const p = ptr_mut(T, frame);
                         const idx = frame.index;
                         frame.index = idx + 1;
-                        try state.push_value(arr.child, @ptrCast(&p.*[idx]));
+                        try state.push_value(arr.child, @ptrCast(&p.*[idx]), ENCODE);
                         return false;
                     }
                     if (arr.sentinel_ptr != null) {
@@ -2337,7 +2400,7 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
                     var v = p.*;
                     inline for (0..vec.len) |i| {
                         var lane: vec.child = undefined;
-                        try state.run_value(vec.child, @ptrCast(&lane));
+                        try state.run_value(vec.child, @ptrCast(&lane), ENCODE);
                         v[i] = lane;
                     }
                     p.* = v;
@@ -2349,7 +2412,7 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
                         inline for (si.field_names, si.field_types, si.field_attrs) |fname, ftype, attr| {
                             if (attr.@"comptime") continue;
                             var tmp: ftype = undefined;
-                            try state.run_value(ftype, @ptrCast(&tmp));
+                            try state.run_value(ftype, @ptrCast(&tmp), ENCODE);
                             @field(p.*, fname) = tmp;
                         }
                         return true;
@@ -2362,10 +2425,10 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
                     inline for (plan, 0..) |fp, i| {
                         if (idx == i) {
                             const field_ptr: *fp.typ = &@field(p.*, fp.name);
-                            if (fp.custom) {
-                                try state.invoke_custom_field(T, fp.typ, fp.name, field_ptr, p);
-                            } else {
-                                try state.push_value(fp.typ, @ptrCast(field_ptr));
+                            switch (fp.mode) {
+                                .AUTO => try state.push_value(fp.typ, @ptrCast(field_ptr), ENCODE),
+                                .ENCODING_ALIAS => try state.push_value(fp.typ, @ptrCast(field_ptr), fp.encoding),
+                                .MANUAL => try state.invoke_custom_field(T, fp.typ, fp.name, field_ptr, p),
                             }
                             return false;
                         }
@@ -2379,7 +2442,7 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
                     if (frame.index == 1) return true;
                     const tag_type = ui.tag_type.?;
                     var tag_val: tag_type = undefined;
-                    try state.read_codec_scalar(tag_type, &tag_val);
+                    try state.read_codec_scalar(tag_type, ENCODE, &tag_val);
                     const tag_int = @backingInt(tag_val);
                     const p = ptr_mut(T, frame);
                     inline for (ui.field_names, ui.field_types) |fname, ftype| {
@@ -2387,12 +2450,21 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
                         if (tag_int == @backingInt(variant_tag)) {
                             p.* = @unionInit(T, fname, undefined);
                             const field_ptr: *ftype = &@field(p.*, fname);
-                            if (comptime has_custom_field_handler(T, fname)) {
-                                try state.invoke_custom_field(T, ftype, fname, field_ptr, p);
-                                return true;
+                            if (comptime serial_field_handler(T, serial_info_for(T), fname)) |handler| {
+                                switch (handler) {
+                                    .MANUAL => {
+                                        try state.invoke_custom_field(T, ftype, fname, field_ptr, p);
+                                        return true;
+                                    },
+                                    .ENCODING_ALIAS => |enc| {
+                                        frame.index = 1;
+                                        try state.push_value(ftype, @ptrCast(field_ptr), enc);
+                                        return false;
+                                    },
+                                }
                             }
                             frame.index = 1;
-                            try state.push_value(ftype, @ptrCast(field_ptr));
+                            try state.push_value(ftype, @ptrCast(field_ptr), ENCODE);
                             return false;
                         }
                     }
@@ -2428,7 +2500,7 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
                             _ = try state.add_node(@ptrCast(alloc_ptr), comptime type_token(ptr.child), alloc_align_bytes, byte_len);
                             p.* = @ptrCast(@alignCast(alloc_ptr));
                             frame.index = 1;
-                            try state.push_value(ptr.child, @ptrCast(alloc_ptr));
+                            try state.push_value(ptr.child, @ptrCast(alloc_ptr), ENCODE);
                             return false;
                         },
                         .slice => {
@@ -2468,7 +2540,7 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
                             const idx = frame.index;
                             frame.index = idx + 1;
                             const raw = current_slice_ptr(T, frame);
-                            try state.push_value(ptr.child, @ptrCast(&raw[idx]));
+                            try state.push_value(ptr.child, @ptrCast(&raw[idx]), ENCODE);
                             return false;
                         },
                         .many => {
@@ -2501,7 +2573,7 @@ pub fn deser_state_for(comptime DDEF: anytype) type {
                             frame.index = idx + 1;
                             const mp = p.*;
                             const mutable_base: [*]ptr.child = @ptrCast(@constCast(mp));
-                            try state.push_value(ptr.child, @ptrCast(&mutable_base[idx]));
+                            try state.push_value(ptr.child, @ptrCast(&mutable_base[idx]), ENCODE);
                             return false;
                         },
                         .c => @compileError("automatic deserialization does not support C pointer type `" ++ @typeName(T) ++ "`; define a custom `SERIAL` handler"),
