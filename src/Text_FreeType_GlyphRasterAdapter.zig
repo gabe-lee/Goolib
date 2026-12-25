@@ -156,25 +156,25 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
         };
 
         const USIZE_4 = @sizeOf(usize) == 4;
+        const USIZE_8 = @sizeOf(usize) == 8;
+        pub inline fn special_has_translated_dist() bool {
+            return USIZE_8;
+        }
 
-        // Packs date for the Face to keep track of into a usize so it can be written to `face.generic.data` with no allocations
-        const FaceSpecialData = packed struct(usize) {
-            px_translated_x: i16 = 0,
-            px_translated_y: i16 = 0,
-            __pad_3: if (USIZE_4) void else u8 = if (USIZE_4) {} else 0,
-            __pad_4: if (USIZE_4) void else u8 = if (USIZE_4) {} else 0,
-            __pad_5: if (USIZE_4) void else u8 = if (USIZE_4) {} else 0,
-            __pad_6: if (USIZE_4) void else u8 = if (USIZE_4) {} else 0,
+        // Packs data for the Face to keep track of into a usize so it can be written to `face.generic.data` with no allocations
+        const FaceSpecialData = extern struct {
+            glyph_sanity_id: u16 = 0,
+            glyph_is_loaded: bool = false,
+            glyph_is_translated: bool = false,
+            px_translated_x: if (USIZE_8) i16 else void = if (USIZE_8) 0 else void,
+            px_translated_y: if (USIZE_8) i16 else void = if (USIZE_8) 0 else void,
 
             comptime {
-                ct_assert_with_reason_debug_only(@sizeOf(FaceSpecialData) == @sizeOf(usize) and @alignOf(FaceSpecialData) == @alignOf(usize), null, "SpecialData was not sized/aligned to usize, got {d}, {d}", .{ @sizeOf(FaceSpecialData), @alignOf(FaceSpecialData) });
+                ct_assert_with_reason_debug_only(@sizeOf(FaceSpecialData) == @sizeOf(usize) and @alignOf(FaceSpecialData) <= @alignOf(usize), null, "SpecialData was not sized/aligned to usize, got {d}, {d}", .{ @sizeOf(FaceSpecialData), @alignOf(FaceSpecialData) });
             }
 
-            pub fn from_generic(ptr: ?*anyopaque) FaceSpecialData {
-                return @fromBackingInt(@intFromPtr(ptr));
-            }
-            pub fn to_generic(self: FaceSpecialData) ?*anyopaque {
-                return @ptrFromInt(@backingInt(self));
+            pub inline fn ptr_from_generic(ptr: *?*anyopaque) *align(@alignOf(?*anyopaque)) FaceSpecialData {
+                return @ptrCast(@alignCast(ptr));
             }
         };
 
@@ -293,9 +293,11 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
             return load_flags;
         }
 
-        fn get_pixel_box(face: *FT.Face, options: GlyphRasterCheckSizeOptions) anyerror!IRect {
+        fn get_pixel_box_and_sanity(face: *FT.Face, options: GlyphRasterCheckSizeOptions) anyerror!struct { IRect, u16 } {
             var pixel_box: IRect = .{ .pos = .{}, .size = .{} };
             const spread = if (options.render_mode.has_any_bits_in_enum(.SDF_MASK_1_CH_ENUM)) @as(i32, @intCast(options.sdf_spread_distance_max)) else 0;
+            var translate_x: FT.IntPos = 0;
+            var translate_y: FT.IntPos = 0;
             if (face.glyph.?.format == .BITMAP) {
                 pixel_box.pos.x = @as(i32, @intCast(face.glyph.?.bitmap_left)) - spread;
                 pixel_box.pos.y = @as(i32, @intCast(face.glyph.?.bitmap_top)) - @as(i32, @intCast(face.glyph.?.bitmap.rows)) - spread;
@@ -326,15 +328,19 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
 
                 // Move the outline so that the glyph's pixel-aligned bounding box starts at (spread, spread).
                 // The fractional part of the sub-pixel offset is preserved so that it still affects rasterization.
-                const translate_x = sub_x - x_min + (@as(FT.IntPos, spread) << 6);
-                const translate_y = sub_y - y_min + (@as(FT.IntPos, spread) << 6);
+                translate_x = sub_x - x_min + (@as(FT.IntPos, spread) << 6);
+                translate_y = sub_y - y_min + (@as(FT.IntPos, spread) << 6);
                 face.glyph.?.outline.translate(translate_x, translate_y);
             }
-            var special = FaceSpecialData{};
-            special.px_translated_x = @intCast(@max(math.minInt(i16), @min(math.maxInt(i16), pixel_box.pos.x)));
-            special.px_translated_y = @intCast(@max(math.minInt(i16), @min(math.maxInt(i16), pixel_box.pos.y)));
-            face.generic.data = special.to_generic();
-            return pixel_box;
+            var special = FaceSpecialData.ptr_from_generic(&face.generic.data);
+            if (comptime special_has_translated_dist()) {
+                special.px_translated_x = @intCast(@max(math.minInt(i16), @min(math.maxInt(i16), pixel_box.pos.x)));
+                special.px_translated_y = @intCast(@max(math.minInt(i16), @min(math.maxInt(i16), pixel_box.pos.y)));
+            }
+            const sanity_id = @atomicRmw(u16, &special.glyph_sanity_id, .Add, 1, .monotonic);
+            special.glyph_is_loaded = true;
+            special.glyph_is_translated = translate_x != 0 and translate_y != 0;
+            return .{ pixel_box, sanity_id };
         }
 
         /// Get the expected bounding box of the glyph after rasterization as a `GlyphRasterRect`
@@ -349,22 +355,20 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
             if (options.glyph >= face.num_glyphs) return GlyphRasterSizeResult.missing_glyph();
             const load_flags = try set_face_settings(face, options);
             try face.load_glyph(@intCast(options.glyph), load_flags);
-            const pixel_box = try get_pixel_box(face, options);
+            const pixel_box, const sanity_id = try get_pixel_box_and_sanity(face, options);
             if (pixel_box.size.x == 0 or pixel_box.size.y == 0) return GlyphRasterSizeResult.glyph_is_non_rendered();
-            // The pixel box is expressed in FreeType's Y-up glyph space, so `pixel_box.pos`
-            // is the bottom-left corner and the caller must move up by `pixel_box.size.y`
-            // to reach the true top-left corner.
-            return GlyphRasterSizeResult.glyph_bounding_rect(pixel_box, .Y_INCREASES_UPWARD);
+            return GlyphRasterSizeResult.glyph_bounding_rect(pixel_box, .Y_INCREASES_UPWARD, @intCast(sanity_id));
         }
 
         /// Move one row in the destination's positive-Y direction. This takes both
         /// `first_pixel_corner` and `y_direction_of_dest` into account.
         fn advance_dest_row(dst_row: [*]u8, dest: RasterDest) [*]u8 {
-            const signed_stride = dest.signed_row_stride_in_bytes();
-            if (signed_stride >= 0) {
-                return dst_row + @as(usize, @intCast(signed_stride));
+            const unsigned_stride = dest.row_stride_in_bytes();
+            if (dest.unsigned_stride_is_negative()) {
+                return dst_row - @as(usize, @intCast(unsigned_stride));
+            } else {
+                return dst_row + @as(usize, @intCast(unsigned_stride));
             }
-            return dst_row - @as(usize, @intCast(-signed_stride));
         }
 
         fn copy_scratch_to_dest(dest: RasterDest, data: []const u8, src_stride: usize) void {
@@ -387,7 +391,7 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
             }
         }
 
-        fn render_grey_to_dest(self: *Self, face: *FT.Face, dest: RasterDest, comptime MONO: bool) anyerror!void {
+        fn render_grey_to_dest(self: *Self, face: *FT.Face, dest: RasterDest) anyerror!void {
             const width: usize = dest.pixel_width;
             const height: usize = dest.pixel_height;
             if (width == 0 or height == 0) return;
@@ -397,12 +401,9 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
             defer self.alloc.free_bytes(scratch.to_non_null(), scratch_len, {});
             const data = scratch.slice_never_null(scratch_len);
             @memset(data, 0);
-            // A negative pitch stores the bitmap bottom-up (row 0 is the glyph's bottom row).
-            // `rasterize_glyph` therefore starts non-SDF output at the destination's
-            // bottom-left corner (`.BOT_LEFT`).
             const target = FT.Bitmap{
                 .buffer = data.ptr,
-                .num_grays = if (comptime MONO) 2 else 256,
+                .num_grays = 256,
                 .palette = null,
                 .palette_mode = .NONE,
                 .pitch = -@as(c_int, @intCast(width)),
@@ -425,7 +426,6 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
             defer self.alloc.free_bytes(scratch.to_non_null(), scratch_len, {});
             const data = scratch.slice_never_null(scratch_len);
             @memset(data, 0);
-            // See `render_grey_to_dest`: a negative pitch produces bottom-up rows.
             const target = FT.Bitmap{
                 .buffer = data.ptr,
                 .num_grays = 1,
@@ -440,16 +440,33 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
 
             var dst_row: [*]u8 = dest.first_byte_of_first_pixel;
             var y: usize = 0;
-            while (y < height) : (y += 1) {
-                var x: usize = 0;
-                var dst_px: [*]u8 = dst_row;
-                while (x < width) : (x += 1) {
-                    const byte = data[(y * src_stride) + (x >> 3)];
-                    const bit: u8 = (byte >> @intCast(7 - (x & 7))) & 1;
-                    dst_px[0] = if (bit != 0) 255 else 0;
-                    dst_px += dest.bytes_per_pixel;
+            if (dest.sub_byte_pixels()) {
+                while (y < height) : (y += 1) {
+                    var x: usize = 0;
+                    while (x < width) : (x += 1) {
+                        const byte = data[(y * src_stride) + (x >> 3)];
+                        const bit: u8 = (byte >> @intCast(7 - (x & 7))) & 1;
+                        const mask: u8 = @as(u8, 1) << @intCast(7 - (x & 7));
+                        if (bit != 0) {
+                            dst_row[x >> 3] |= mask;
+                        } else {
+                            dst_row[x >> 3] &= ~mask;
+                        }
+                    }
+                    dst_row = advance_dest_row(dst_row, dest);
                 }
-                dst_row = advance_dest_row(dst_row, dest);
+            } else {
+                while (y < height) : (y += 1) {
+                    var x: usize = 0;
+                    var dst_px: [*]u8 = dst_row;
+                    while (x < width) : (x += 1) {
+                        const byte = data[(y * src_stride) + (x >> 3)];
+                        const bit: u8 = (byte >> @intCast(7 - (x & 7))) & 1;
+                        dst_px[0] = if (bit != 0) 255 else 0;
+                        dst_px += dest.bytes_per_pixel;
+                    }
+                    dst_row = advance_dest_row(dst_row, dest);
+                }
             }
         }
 
@@ -492,7 +509,18 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
             const face: *FT.Face = try self.get_face(font_key, options.current_ticks);
             if (options.glyph >= face.num_glyphs) return error.GLYPH_RASTERIZER_MISSING_GLYPH;
 
-            const special = FaceSpecialData.from_generic(face.generic.data);
+            const special = FaceSpecialData.ptr_from_generic(&face.generic.data);
+            if (options.size_check_call_id > math.maxInt(u16)) return error.GLYPH_RASTERIZER_SIZE_CHECK_CALL_ID_INVALID;
+            const curr_sanity_id = @atomicLoad(u16, &special.glyph_sanity_id, .monotonic);
+            const got_sanity_id: u16 = @intCast(options.size_check_call_id);
+            if (!special.glyph_is_loaded or curr_sanity_id != got_sanity_id) {
+                const recalc_rect = try self.get_size_for_rasterized_glyph(options.to_size_opts());
+                switch (recalc_rect) {
+                    .GLYPH_IS_NON_RENDERED => return,
+                    .MISSING_GLYPH => return error.GLYPH_RASTERIZER_MISSING_GLYPH,
+                    .GLYPH_RECT => {},
+                }
+            }
             var bytes_left_in_pixel = options.raster_dest.bytes_per_pixel;
             var byte_offset_in_pixel: u32 = 0;
             var render_flags = options.render_mode;
@@ -501,6 +529,7 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
             }
 
             if (render_flags.has_enum(.GREY_1_BIT)) {
+                assert_with_reason(options.raster_dest.bits_per_pixel == 1, @src(), "`.GREY_1_BIT` requires a 1-bit-per-pixel RasterDest, got `bits_per_pixel == {d}`", .{options.raster_dest.bits_per_pixel});
                 if (bytes_left_in_pixel < 1) return error.GLYPH_RASTERIZER_TARGET_RAN_OUT_OF_BYTES_IN_PIXEL;
                 var dest = options.raster_dest.change_corner(.BOT_LEFT);
                 dest.first_byte_of_first_pixel += byte_offset_in_pixel;
@@ -509,36 +538,50 @@ pub fn Adapter(comptime DEF: AdapterDef) type {
                 byte_offset_in_pixel += 1;
             }
             if (render_flags.has_enum(.GREY_8_BIT)) {
+                assert_with_reason(!options.raster_dest.sub_byte_pixels(), @src(), "`.GREY_8_BIT` requires a RasterDest with bits_per_pixel a multiple of 8, got `bits_per_pixel == {d}`", .{options.raster_dest.bits_per_pixel});
                 if (bytes_left_in_pixel < 1) return error.GLYPH_RASTERIZER_TARGET_RAN_OUT_OF_BYTES_IN_PIXEL;
                 var dest = options.raster_dest.change_corner(.BOT_LEFT);
                 dest.first_byte_of_first_pixel += byte_offset_in_pixel;
-                try self.render_grey_to_dest(face, dest, false);
+                try self.render_grey_to_dest(face, dest);
                 bytes_left_in_pixel -= 1;
                 byte_offset_in_pixel += 1;
             }
             if (render_flags.has_enum(.GREY_8_BIT_NO_AA)) {
+                assert_with_reason(!options.raster_dest.sub_byte_pixels(), @src(), "`.GREY_8_BIT_NO_AA` requires a RasterDest with bits_per_pixel a multiple of 8, got `bits_per_pixel == {d}`", .{options.raster_dest.bits_per_pixel});
                 if (bytes_left_in_pixel < 1) return error.GLYPH_RASTERIZER_TARGET_RAN_OUT_OF_BYTES_IN_PIXEL;
                 var dest = options.raster_dest.change_corner(.BOT_LEFT);
                 dest.first_byte_of_first_pixel += byte_offset_in_pixel;
-                try self.render_grey_to_dest(face, dest, true);
+                try self.render_mono_to_dest(face, dest);
                 bytes_left_in_pixel -= 1;
                 byte_offset_in_pixel += 1;
             }
             if (render_flags.has_enum(.SDF_8_BIT) or render_flags.has_enum(.PSDF_8_BIT)) {
+                assert_with_reason(!options.raster_dest.sub_byte_pixels(), @src(), "`.SDF_8_BIT` and `.PSDF_8_BIT` requires a RasterDest with bits_per_pixel a multiple of 8, got `bits_per_pixel == {d}`", .{options.raster_dest.bits_per_pixel});
                 if (bytes_left_in_pixel < 1) return error.GLYPH_RASTERIZER_TARGET_RAN_OUT_OF_BYTES_IN_PIXEL;
                 var dest = options.raster_dest.change_corner(.TOP_LEFT);
                 dest.first_byte_of_first_pixel += byte_offset_in_pixel;
-                if (special.px_translated_x != 0 or special.px_translated_y != 0) {
-                    if (special.px_translated_x == math.minInt(i16) or special.px_translated_x == math.maxInt(i16) or special.px_translated_y == math.minInt(i16) or special.px_translated_y == math.maxInt(i16)) {
-                        // We cannot simply un-translate because it might have been clamped, so reload the entire glyph.
+                if (special.glyph_is_translated) {
+                    // The SDF renderer requires the glyph to be at its original position after glyph load,
+                    // so we either need to un-translate the glyph (if possible) or re-load it
+                    var need_reload: bool = false;
+                    if (comptime !special_has_translated_dist()) {
+                        // We don't have the translated distances so we just have to reload the glyph
+                        need_reload = true;
+                    } else if (special.px_translated_x != 0 or special.px_translated_y != 0) {
+                        if (special.px_translated_x == math.minInt(i16) or special.px_translated_x == math.maxInt(i16) or special.px_translated_y == math.minInt(i16) or special.px_translated_y == math.maxInt(i16)) {
+                            // We cannot simply un-translate because it might have been clamped, so reload the entire glyph.
+                            need_reload = true;
+                        } else {
+                            // un-translate the glyph back to its original position
+                            face.glyph.?.outline.translate((@as(FT.IntPos, @intCast(special.px_translated_x)) << 6), (@as(FT.IntPos, @intCast(special.px_translated_y)) << 6));
+                        }
+                    }
+                    if (need_reload) {
                         const reload_flags = try set_face_settings(face, options.to_size_opts());
                         try face.load_glyph(options.glyph, reload_flags);
-                    } else {
-                        // Calling `get_pixel_box` moved the outline so its pixel box starts at (spread, spread) or (0, 0).
-                        // FreeType's SDF renderer generates its own bitmap around the outline, so move it back.
-                        face.glyph.?.outline.translate((@as(FT.IntPos, @intCast(special.px_translated_x)) << 6), (@as(FT.IntPos, @intCast(special.px_translated_y)) << 6));
                     }
                 }
+
                 const spread: FT.Int = @intCast(options.sdf_spread_distance_max);
                 const flip_y: FT.Int = 0;
                 try self.lib.property_set("sdf", "spread", &spread);

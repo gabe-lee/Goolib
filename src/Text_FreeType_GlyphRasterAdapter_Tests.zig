@@ -134,6 +134,7 @@ fn dest_for_grid(grid: OutGrid, x: u32, y: u32, width: u32, height: u32, stride_
         .pixel_height = height,
         .row_stride_in_pixels = stride_in_pixels,
         .bytes_per_pixel = 1,
+        .bits_per_pixel = 8,
         .first_pixel_corner = .TOP_LEFT,
         .y_direction_of_dest = .Y_INCREASES_DOWNWARD,
     };
@@ -146,6 +147,7 @@ fn dest_for_grid_adv(grid: OutGridAdv, x: u32, y: u32, width: u32, height: u32, 
         .pixel_height = height,
         .row_stride_in_pixels = stride_in_pixels,
         .bytes_per_pixel = 4,
+        .bits_per_pixel = 32,
         .first_pixel_corner = .TOP_LEFT,
         .y_direction_of_dest = .Y_INCREASES_DOWNWARD,
     };
@@ -166,7 +168,7 @@ fn render_glyph_to_grid(
     var grid: OutGrid = .{};
     grid.discard_and_realloc(width, height, 0, alloc);
     const dest = dest_for_grid(grid, 0, 0, width, height, width);
-    try adapter.rasterize_glyph(options.to_raster_options(dest));
+    try adapter.rasterize_glyph(options.to_raster_options(dest, rect.call_id));
     return grid;
 }
 
@@ -185,7 +187,7 @@ fn render_glyph_to_grid_adv(
     var grid: OutGridAdv = .{};
     grid.discard_and_realloc(width, height, @splat(0), alloc);
     const dest = dest_for_grid_adv(grid, 0, 0, width, height, width);
-    try adapter.rasterize_glyph(options.to_raster_options(dest));
+    try adapter.rasterize_glyph(options.to_raster_options(dest, rect.call_id));
     return grid;
 }
 
@@ -355,8 +357,47 @@ test "FreeType GlyphRasterAdapter -> 1-bit and SDF render modes" {
     const info = try query_font_info(lib);
     var adapter = RasterAdapter.init_empty(lib, alloc, io);
 
-    var mono_grid = try render_glyph_to_grid(&adapter, alloc, size_options(info.a_index, .GREY_1_BIT));
+    const mono_options = size_options(info.a_index, .GREY_1_BIT);
+    const mono_rect = try require_rect(try adapter.get_size_for_rasterized_glyph(mono_options));
+    const mono_width: u32 = @intCast(mono_rect.rect.size.x);
+    const mono_height: u32 = @intCast(mono_rect.rect.size.y);
+    const mono_row_bytes = (mono_width + 7) / 8;
+    const mono_bits = try alloc.alloc(u8, mono_row_bytes * mono_height);
+    defer alloc.free(mono_bits);
+    @memset(mono_bits, 0);
+    const mono_dest = RasterDest{
+        .first_byte_of_first_pixel = mono_bits.ptr,
+        .pixel_width = mono_width,
+        .pixel_height = mono_height,
+        .row_stride_in_pixels = mono_width,
+        .bytes_per_pixel = 1,
+        .bits_per_pixel = 1,
+        .first_pixel_corner = .TOP_LEFT,
+        .y_direction_of_dest = .Y_INCREASES_DOWNWARD,
+    };
+    try adapter.rasterize_glyph(mono_options.to_raster_options(mono_dest, mono_rect.call_id));
+
+    var mono_grid: OutGrid = .{};
     defer mono_grid.free_if_non_zero(alloc);
+    mono_grid.discard_and_realloc(mono_width, mono_height, 0, alloc);
+    var mono_ink_bits: usize = 0;
+    var padding_bits_clear = true;
+    for (0..mono_height) |y| {
+        const row = mono_bits[y * mono_row_bytes ..][0..mono_row_bytes];
+        for (0..mono_width) |x| {
+            const bit: u8 = (row[x >> 3] >> @intCast(7 - (x & 7))) & 1;
+            if (bit != 0) mono_ink_bits += 1;
+            mono_grid.set_cell(@intCast(x), @intCast(y), if (bit != 0) 255 else 0);
+        }
+        var padding_x: usize = mono_width;
+        while (padding_x < mono_row_bytes * 8) : (padding_x += 1) {
+            if (((row[padding_x >> 3] >> @intCast(7 - (padding_x & 7))) & 1) != 0) {
+                padding_bits_clear = false;
+            }
+        }
+    }
+    try expect(mono_ink_bits > 0);
+    try expect(padding_bits_clear);
     try expect(count_in_range(mono_grid, is_ink) > 0);
     try expectEqual(grid_cells(mono_grid).len, count_in_range(mono_grid, is_mono));
     try save_grid(mono_grid, "glyph_A_grey1.bmp", alloc, io);
@@ -364,7 +405,7 @@ test "FreeType GlyphRasterAdapter -> 1-bit and SDF render modes" {
     var no_aa_grid = try render_glyph_to_grid(&adapter, alloc, size_options(info.a_index, .GREY_8_BIT_NO_AA));
     defer no_aa_grid.free_if_non_zero(alloc);
     try expect(count_in_range(no_aa_grid, is_ink) > 0);
-    // try expectEqual(grid_cells(no_aa_grid).len, count_in_range(no_aa_grid, is_mono));
+    try expectEqual(grid_cells(no_aa_grid).len, count_in_range(no_aa_grid, is_mono));
     try save_grid(no_aa_grid, "glyph_A_grey8_no_aa.bmp", alloc, io);
 
     var sdf_grid = try render_glyph_to_grid(&adapter, alloc, size_options(info.a_index, .SDF_8_BIT));
@@ -439,7 +480,7 @@ test "FreeType GlyphRasterAdapter -> glyph sheet through DataGrid regions" {
         const w: u32 = @intCast(rects[i].rect.size.x);
         const h: u32 = @intCast(rects[i].rect.size.y);
         const dest = dest_for_grid(sheet, x, MARGIN, w, h, sheet_width);
-        try adapter.rasterize_glyph(size_options(glyph, .GREY_8_BIT).to_raster_options(dest));
+        try adapter.rasterize_glyph(size_options(glyph, .GREY_8_BIT).to_raster_options(dest, rects[i].call_id));
         x += w + GAP;
     }
 

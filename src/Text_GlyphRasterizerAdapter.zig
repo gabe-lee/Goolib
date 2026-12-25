@@ -120,11 +120,27 @@ pub const RasterDest = struct {
     pixel_height: u32,
     row_stride_in_pixels: u32,
     bytes_per_pixel: u32,
+    bits_per_pixel: u32,
     first_pixel_corner: FirstByteCorner,
     y_direction_of_dest: YDirection,
 
     pub fn row_stride_in_bytes(self: RasterDest) u32 {
+        if (self.sub_byte_pixels()) {
+            return (self.row_stride_in_pixels * self.bits_per_pixel + 7) / 8;
+        }
         return self.row_stride_in_pixels * self.bytes_per_pixel;
+    }
+    pub fn unsigned_stride_is_negative(self: RasterDest) bool {
+        return switch (self.first_pixel_corner) {
+            .TOP_LEFT => switch (self.y_direction_of_dest) {
+                .Y_INCREASES_DOWNWARD => false,
+                .Y_INCREASES_UPWARD => true,
+            },
+            .BOT_LEFT => switch (self.y_direction_of_dest) {
+                .Y_INCREASES_DOWNWARD => true,
+                .Y_INCREASES_UPWARD => false,
+            },
+        };
     }
     pub fn signed_row_stride_in_bytes(self: RasterDest) i32 {
         var istride: i32 = @intCast(self.row_stride_in_bytes());
@@ -143,6 +159,9 @@ pub const RasterDest = struct {
             },
         }
         return istride;
+    }
+    pub fn sub_byte_pixels(self: RasterDest) bool {
+        return self.bits_per_pixel & 7 > 0;
     }
     pub fn change_corner(self: RasterDest, new_corner: FirstByteCorner) RasterDest {
         if (self.first_pixel_corner == new_corner) return self;
@@ -554,7 +573,7 @@ pub const GlyphRasterCheckSizeOptions = struct {
         };
     }
 
-    pub fn to_raster_options(self: GlyphRasterCheckSizeOptions, raster_dest: RasterDest) GlyphRasterOptions {
+    pub fn to_raster_options(self: GlyphRasterCheckSizeOptions, raster_dest: RasterDest, size_check_call_id: u64) GlyphRasterOptions {
         return GlyphRasterOptions{
             .font = self.font,
             .font_index = self.font_index,
@@ -569,6 +588,7 @@ pub const GlyphRasterCheckSizeOptions = struct {
             .var_axes = self.var_axes,
             .raster_dest = raster_dest,
             .current_ticks = self.current_ticks,
+            .size_check_call_id = size_check_call_id,
         };
     }
 };
@@ -588,6 +608,17 @@ pub const GlyphRasterRect = struct {
     /// top-left corner is `rect.pos + (0, rect.size.y)`.
     /// When `Y_INCREASES_DOWNWARD`, `rect.pos` is already the top-left corner.
     rect_y_dir: YDirection,
+    /// An id assigned for each unique call of `get_size_for_rasterized_glyph`.
+    ///
+    /// This may be unique within a given font face, unique for the entire
+    /// GlyphRasterAdapter, or not unique at all.
+    /// The implementation may choose to use this to check whether the currently
+    /// loaded/cached glyph data is exactly the same as the one resulting from
+    /// a call to `get_size_for_rasterized_glyph` as a safety mechanism.
+    ///
+    /// It should always be passed back to the adapter exactly as given
+    /// when calling `rasterize_glyph`
+    call_id: u64,
 };
 
 pub const GlyphRasterSizeResult = union(GlyphRasterSizeKind) {
@@ -601,8 +632,8 @@ pub const GlyphRasterSizeResult = union(GlyphRasterSizeKind) {
     pub fn glyph_is_non_rendered() GlyphRasterSizeResult {
         return GlyphRasterSizeResult{ .GLYPH_IS_NON_RENDERED = {} };
     }
-    pub fn glyph_bounding_rect(rect: IRect, rect_y_dir: YDirection) GlyphRasterSizeResult {
-        return GlyphRasterSizeResult{ .GLYPH_RECT = .{ .rect = rect, .rect_y_dir = rect_y_dir } };
+    pub fn glyph_bounding_rect(rect: IRect, rect_y_dir: YDirection, call_id: u64) GlyphRasterSizeResult {
+        return GlyphRasterSizeResult{ .GLYPH_RECT = .{ .rect = rect, .rect_y_dir = rect_y_dir, .call_id = call_id } };
     }
 };
 
@@ -650,6 +681,8 @@ pub const GlyphRasterOptions = struct {
     var_axes: AxisVariations = AxisVariations.use_default_variable_axes_settings(),
     /// The destination bytes to rasterize to.
     raster_dest: RasterDest,
+    /// The value from the `call_id` field returned by `get_size_for_rasterized_glyph`
+    size_check_call_id: u64,
     /// The current relative application time (ticks since application start).
     /// Implementations may choose to ignore this parameter, and applications that do not have
     /// ticks may choose to supply the exact same value on every call, which the implementation
