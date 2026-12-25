@@ -38,11 +38,13 @@ const CustomWhole = struct {
     y: u16,
     hidden: u32,
     pub const SERIAL = struct {
-        pub fn serialize(self: *const CustomWhole, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
-            try ser.write_u16(.LITTLE_ENDIAN, self.x + self.y);
+        pub fn serialize(self: *const CustomWhole, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+            const sum = self.x + self.y;
+            _ = try ser.write_type(u16, .LITTLE_ENDIAN, &sum);
         }
-        pub fn deserialize(self: *CustomWhole, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
-            const sum = try de.read_u16(.LITTLE_ENDIAN);
+        pub fn deserialize(self: *CustomWhole, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+            var sum: u16 = undefined;
+            _ = try de.read_type(u16, .LITTLE_ENDIAN, &sum);
             self.x = sum;
             self.y = 0;
             self.hidden = 99;
@@ -56,13 +58,16 @@ const CustomFieldParent = struct {
     pub const SERIAL = struct {
         pub const fields = struct {
             pub const manual_b = struct {
-                pub fn serialize(self: *const u16, parent: *const CustomFieldParent, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+                pub fn serialize(self: *const u16, parent: *const CustomFieldParent, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
                     _ = parent;
-                    try ser.write_u16(.LITTLE_ENDIAN, self.* + 1);
+                    const value = self.* + 1;
+                    _ = try ser.write_type(u16, .LITTLE_ENDIAN, &value);
                 }
-                pub fn deserialize(self: *u16, parent: *CustomFieldParent, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+                pub fn deserialize(self: *u16, parent: *CustomFieldParent, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
                     _ = parent;
-                    self.* = (try de.read_u16(.LITTLE_ENDIAN)) - 1;
+                    var value: u16 = undefined;
+                    _ = try de.read_type(u16, .LITTLE_ENDIAN, &value);
+                    self.* = value - 1;
                 }
             };
         };
@@ -500,10 +505,10 @@ test "Serializer -> pointer validation, alignment, rollback, limits, deep stack"
     defer scratch_buf.deinit();
     const TempSource = AllocSource.passed_allocator_interface();
     const TempAdapter = AllocAdapter(TempSource);
-    try BRW.Serial.serialize_root(RW.SERIALIZER_DEF(TempSource), &td.rw, &nodes[0], .{ .PLAIN = {} }, {}, .{ .max_depth = 500 }, TempSource, TempAdapter.new({}), scratch_buf.allocator());
+    try BRW.Serial.serialize_root_object(RW.SERIALIZER_DEF(TempSource), &td.rw, &nodes[0], .{ .PLAIN = {} }, {}, .{ .max_depth = 500 }, TempSource, TempAdapter.new({}), scratch_buf.allocator());
     var rd = RW.init(&td.list, {}, {}, .{});
     var dec_nodes: Node = undefined;
-    try BRW.Serial.deserialize_root(RW.SERIALIZER_DEF(TempSource), &rd, &dec_nodes, .{ .PLAIN = {} }, {}, .{ .max_depth = 500 }, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), TempSource, TempAdapter.new({}), scratch_buf.allocator());
+    try BRW.Serial.deserialize_root_object(RW.SERIALIZER_DEF(TempSource), &rd, &dec_nodes, .{ .PLAIN = {} }, {}, .{ .max_depth = 500 }, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), TempSource, TempAdapter.new({}), scratch_buf.allocator());
     var cur: ?*Node = &dec_nodes;
     var expected_v: u32 = 0;
     while (cur) |cn| : (expected_v += 1) {
@@ -634,13 +639,16 @@ const CustomTaggedUnion = union(enum) {
     pub const SERIAL = struct {
         pub const fields = struct {
             pub const special = struct {
-                pub fn serialize(self: *const u16, parent: *const CustomTaggedUnion, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+                pub fn serialize(self: *const u16, parent: *const CustomTaggedUnion, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
                     _ = parent;
-                    try ser.write_u16(.LITTLE_ENDIAN, self.* ^ 0xFFFF);
+                    const value = self.* ^ 0xFFFF;
+                    _ = try ser.write_type(u16, .LITTLE_ENDIAN, &value);
                 }
-                pub fn deserialize(self: *u16, parent: *CustomTaggedUnion, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+                pub fn deserialize(self: *u16, parent: *CustomTaggedUnion, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
                     _ = parent;
-                    self.* = (try de.read_u16(.LITTLE_ENDIAN)) ^ 0xFFFF;
+                    var value: u16 = undefined;
+                    _ = try de.read_type(u16, .LITTLE_ENDIAN, &value);
+                    self.* = value ^ 0xFFFF;
                 }
             };
         };
@@ -657,22 +665,22 @@ const GroupedFields = struct {
     pub const SERIAL = struct {
         pub const fields = struct {
             pub const a = struct {
-                pub fn serialize(self: *const u16, parent: *const GroupedFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
-                    try ser.write_u16(.LITTLE_ENDIAN, self.*);
-                    try ser.write_u16(.LITTLE_ENDIAN, parent.b);
+                pub fn serialize(self: *const u16, parent: *const GroupedFields, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+                    _ = try ser.write_type(u16, .LITTLE_ENDIAN, self);
+                    _ = try ser.write_type(u16, .LITTLE_ENDIAN, &parent.b);
                 }
-                pub fn deserialize(self: *u16, parent: *GroupedFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
-                    self.* = try de.read_u16(.LITTLE_ENDIAN);
-                    parent.b = try de.read_u16(.LITTLE_ENDIAN);
+                pub fn deserialize(self: *u16, parent: *GroupedFields, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+                    _ = try de.read_type(u16, .LITTLE_ENDIAN, self);
+                    _ = try de.read_type(u16, .LITTLE_ENDIAN, &parent.b);
                 }
             };
             pub const b = struct {
-                pub fn serialize(self: *const u16, parent: *const GroupedFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+                pub fn serialize(self: *const u16, parent: *const GroupedFields, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
                     _ = self;
                     _ = parent;
                     _ = ser;
                 }
-                pub fn deserialize(self: *u16, parent: *GroupedFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+                pub fn deserialize(self: *u16, parent: *GroupedFields, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
                     _ = self;
                     _ = parent;
                     _ = de;
@@ -685,20 +693,20 @@ const GroupedFields = struct {
 const WrapperCustom = struct {
     x: u16,
     pub const SERIAL = struct {
-        pub fn serialize(self: *const WrapperCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+        pub fn serialize(self: *const WrapperCustom, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
             const bytes = [_]u8{ @intCast(self.x & 0xff), @intCast(self.x >> 8) };
             try ser.write_n_bytes(2, &bytes);
             _ = try ser.write_up_to_n_bytes(0, &bytes);
             _ = try ser.write_type(u16, .LE, &self.x);
-            _ = try ser.seek_write_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+            _ = try ser.seek_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
         }
-        pub fn deserialize(self: *WrapperCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+        pub fn deserialize(self: *WrapperCustom, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
             var b: [2]u8 = undefined;
             try de.read_n_bytes(2, &b);
             self.x = b[0] | (@as(u16, b[1]) << 8);
             var tmp: u16 = 0;
             _ = try de.read_type(u16, .LE, &tmp);
-            _ = try de.seek_read_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
+            _ = try de.seek_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
         }
     };
 };
@@ -706,10 +714,10 @@ const WrapperCustom = struct {
 const RecursiveCustom = struct {
     next: ?*RecursiveCustom,
     pub const SERIAL = struct {
-        pub fn serialize(self: *const RecursiveCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+        pub fn serialize(self: *const RecursiveCustom, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
             try ser.serialize(&self.next);
         }
-        pub fn deserialize(self: *RecursiveCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+        pub fn deserialize(self: *RecursiveCustom, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
             try de.deserialize(&self.next);
         }
     };
@@ -814,18 +822,20 @@ test "Serializer -> defs, custom union/group/self-cycle, recursive slices, wrapp
 const OpWrapperCustom = struct {
     x: u16,
     pub const SERIAL = struct {
-        pub fn serialize(self: *const OpWrapperCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+        pub fn serialize(self: *const OpWrapperCustom, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
             const bytes = [_]u8{ @intCast(self.x & 0xff), @intCast(self.x >> 8) };
-            const res = try ser.write_op(.COPY, .bytes(), .EXACTLY, bytes.len, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &bytes });
+            const res = try ser.write(.COPY, .bytes(), .EXACTLY, bytes.len, .AT_WRITE_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &bytes });
             if (res.bytes != 2) return error.Unexpected;
-            try ser.write_varint(u16, @intCast(self.x));
+            const x: u16 = @intCast(self.x);
+            _ = try ser.write_type(u16, .VARINT, &x);
         }
-        pub fn deserialize(self: *OpWrapperCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+        pub fn deserialize(self: *OpWrapperCustom, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
             var buf: [2]u8 = undefined;
-            const res = try de.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &buf });
+            const res = try de.read(.COPY, .bytes(), .EXACTLY, 2, .AT_READ_POS, {}, .native_endian_byte_order, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &buf });
             if (res.bytes != 2) return error.Unexpected;
             self.x = buf[0] | (@as(u16, buf[1]) << 8);
-            const v = try de.read_varint(u16);
+            var v: u16 = undefined;
+            _ = try de.read_type(u16, .VARINT, &v);
             if (v != self.x) return error.Unexpected;
         }
     };
@@ -975,7 +985,7 @@ test "Serializer -> protected HMAC roundtrip and tamper detection" {
     @memset(&buf, 0);
     var list = ProtectedL.from_slice_set_empty(buf[0..]);
     var wr = ProtectedRW.init(&list, {}, {}, .{});
-    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA256 };
+    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA_256 };
     const mode_init = BRW.SerialModeInit(mode, .SERIALIZE){
         .init_val = 0x0102030405060708,
         .secret_key = "secret-key",
@@ -1045,7 +1055,7 @@ test "Serializer -> protected HMAC exact layout and digest" {
     @memset(&buf, 0);
     var list = ProtectedL.from_slice_set_empty(buf[0..]);
     var wr = ProtectedRW.init(&list, {}, {}, .{});
-    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA256 };
+    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA_256 };
     const init_val: u64 = 0x0102030405060708;
     const key = "known-key";
     try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = init_val, .secret_key = key }, .{}, NoTempSource, NoTempAdapter{}, {});
@@ -1104,16 +1114,18 @@ const GapCustom = struct {
     a: u8 = 0,
     b: u8 = 0,
     pub const SERIAL = struct {
-        pub fn serialize(self: *const GapCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+        pub fn serialize(self: *const GapCustom, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
             _ = self;
-            try ser.write_u8(0xAA);
-            try ser.skip_write_n_bytes(3);
-            try ser.write_u8(0xBB);
+            const a: u8 = 0xAA;
+            _ = try ser.write_type(u8, .LITTLE_ENDIAN, &a);
+            try ser.skip_n_bytes(3);
+            const b: u8 = 0xBB;
+            _ = try ser.write_type(u8, .LITTLE_ENDIAN, &b);
         }
-        pub fn deserialize(self: *GapCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
-            self.a = try de.read_u8();
-            try de.skip_read_n_bytes(3);
-            self.b = try de.read_u8();
+        pub fn deserialize(self: *GapCustom, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+            _ = try de.read_type(u8, .LITTLE_ENDIAN, &self.a);
+            try de.skip_n_bytes(3);
+            _ = try de.read_type(u8, .LITTLE_ENDIAN, &self.b);
         }
     };
 };
@@ -1123,7 +1135,7 @@ test "Serializer -> growable protected modes zero gaps deterministically" {
     var list = GrowL.allocate_new(4, alloc);
     defer list.free(alloc);
     var wr = GrowRW.init(&list, alloc, {}, .{});
-    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA256 };
+    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA_256 };
     const val = GapCustom{};
     try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 1, .secret_key = "key" }, .{}, NoTempSource, NoTempAdapter{}, {});
     // Header 16 + payload 5 + mac 32.
@@ -1164,7 +1176,7 @@ const LimitProbe = struct {
     observed_lower: u32 = 0,
     observed_upper: u32 = 0,
     pub const SERIAL = struct {
-        pub fn serialize(self: *const LimitProbe, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+        pub fn serialize(self: *const LimitProbe, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
             const rw = ser.byte_reader_writer();
             if (@as(u32, @intCast(rw.lower_limit)) != self.expect_lower) return error.UnexpectedLowerLimit;
             if (self.expect_upper != 0 and @as(u32, @intCast(rw.upper_limit)) != self.expect_upper) return error.UnexpectedUpperLimit;
@@ -1172,13 +1184,15 @@ const LimitProbe = struct {
             rw.lower_limit += 1;
             rw.upper_limit -= 1;
             rw.restore_limits(snap);
-            try ser.write_u8(7);
+            const value: u8 = 7;
+            _ = try ser.write_type(u8, .LITTLE_ENDIAN, &value);
         }
-        pub fn deserialize(self: *LimitProbe, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+        pub fn deserialize(self: *LimitProbe, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
             const rw = de.byte_reader_writer();
             self.observed_lower = @intCast(rw.lower_limit);
             self.observed_upper = @intCast(rw.upper_limit);
-            _ = try de.read_u8();
+            var value: u8 = undefined;
+            _ = try de.read_type(u8, .LITTLE_ENDIAN, &value);
         }
     };
 };
@@ -1190,7 +1204,7 @@ test "Serializer -> payload limits active only around codec and restored" {
     // Initial caller bounds [2, 100], frame starts at write pos 2.
     var wr = ProtectedRW.init(&list, {}, {}, .{ .lower_limit = 2, .upper_limit = 100 });
     wr.local_write_pos = 2;
-    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA256 };
+    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA_256 };
     // Header 16 -> payload_start 18. One-byte payload. Upper passed to codec leaves
     // footer room: 100 - footer(32) = 68.
     const val = LimitProbe{ .expect_lower = 18, .expect_upper = 68 };
@@ -1215,15 +1229,17 @@ test "Serializer -> payload limits active only around codec and restored" {
 
 const HeaderAttack = struct {
     pub const SERIAL = struct {
-        pub fn serialize(self: *const HeaderAttack, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+        pub fn serialize(self: *const HeaderAttack, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
             _ = self;
             const rw = ser.byte_reader_writer();
             _ = try rw.seek_write_absolute(0, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
-            try ser.write_u8(1);
+            const value: u8 = 1;
+            _ = try ser.write_type(u8, .LITTLE_ENDIAN, &value);
         }
-        pub fn deserialize(self: *HeaderAttack, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+        pub fn deserialize(self: *HeaderAttack, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
             _ = self;
-            try de.read_u8();
+            var value: u8 = undefined;
+            _ = try de.read_type(u8, .LITTLE_ENDIAN, &value);
         }
     };
 };
@@ -1234,7 +1250,7 @@ test "Serializer -> protected codec cannot escape payload limits and limits rest
     var list = ProtectedL.from_slice_set_empty(buf[0..]);
     var wr = ProtectedRW.init(&list, {}, {}, .{ .lower_limit = 2, .upper_limit = 100 });
     wr.local_write_pos = 2;
-    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA256 };
+    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA_256 };
     const val = HeaderAttack{};
     try std.testing.expectError(error.BYTE_WRITER_SEEK_WRITE_BEFORE_LOWER_LIMIT, wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 1, .secret_key = "key" }, .{}, NoTempSource, NoTempAdapter{}, {}));
     try std.testing.expectEqual(@as(u32, 2), @as(u32, @intCast(wr.lower_limit)));
@@ -1254,7 +1270,7 @@ test "Serializer -> protected serialization clips zeroing to initial bounds and 
     var wr = ProtectedRW.init(&list, {}, {}, .{ .lower_limit = 8, .upper_limit = 64 });
     wr.local_write_pos = 8;
     const val = @as(u8, 0x5A);
-    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA256 };
+    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA_256 };
     try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 3, .secret_key = "key" }, .{}, NoTempSource, NoTempAdapter{}, {});
     // 8-byte prefix + 16 header + 1 payload + 32 footer = 57.
     try std.testing.expectEqual(@as(usize, 57), @as(usize, list.get_len()));
@@ -1274,7 +1290,7 @@ test "Serializer -> protected max_serial_length, truncation and tampered length"
     @memset(&buf, 0);
     var list = ProtectedL.from_slice_set_empty(buf[0..]);
     var wr = ProtectedRW.init(&list, {}, {}, .{});
-    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA256 };
+    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA_256 };
     try std.testing.expectError(error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED, wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 1, .secret_key = "key" }, .{ .max_serial_length = 47 }, NoTempSource, NoTempAdapter{}, {}));
     try std.testing.expectEqual(@as(usize, 0), @as(usize, list.get_len()));
     try std.testing.expectError(error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED, wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 1, .secret_key = "key" }, .{ .max_serial_length = 51 }, NoTempSource, NoTempAdapter{}, {}));
@@ -1310,7 +1326,7 @@ test "Serializer -> HMAC deserialization streams from source and AEAD custom rou
     @memset(&frame_buf, 0);
     var frame_list = ProtectedL.from_slice_set_empty(frame_buf[0..]);
     var fw = ProtectedRW.init(&frame_list, {}, {}, .{});
-    const hmode = BRW.SerialMode{ .HMAC = .HMAC_SHA512 };
+    const hmode = BRW.SerialMode{ .HMAC = .HMAC_SHA_512 };
     try fw.serialize(&val, hmode, BRW.SerialModeInit(hmode, .SERIALIZE){ .init_val = 42, .secret_key = "stream-key" }, .{}, NoTempSource, NoTempAdapter{}, {});
     const frame_len: usize = @intCast(frame_list.get_len());
     var frame_copy: [128]u8 = undefined;
@@ -1358,11 +1374,12 @@ test "Serializer -> HMAC deserialization streams from source and AEAD custom rou
 const AuthProbe = struct {
     touched: bool = false,
     pub const SERIAL = struct {
-        pub fn serialize(self: *const AuthProbe, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+        pub fn serialize(self: *const AuthProbe, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
             _ = self;
-            try ser.write_u8(1);
+            const value: u8 = 1;
+            _ = try ser.write_type(u8, .LITTLE_ENDIAN, &value);
         }
-        pub fn deserialize(self: *AuthProbe, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+        pub fn deserialize(self: *AuthProbe, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
             _ = de;
             self.touched = true;
             return error.ShouldNotRun;
@@ -1375,7 +1392,7 @@ test "Serializer -> deserialization auth failure occurs before codec and preserv
     @memset(&buf, 0);
     var list = ProtectedL.from_slice_set_empty(buf[0..]);
     var wr = ProtectedRW.init(&list, {}, {}, .{});
-    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA256 };
+    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA_256 };
     const val = AuthProbe{};
     try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 4, .secret_key = "key" }, .{}, NoTempSource, NoTempAdapter{}, {});
     const len: usize = @intCast(list.get_len());
@@ -1406,7 +1423,7 @@ test "Serializer -> protected serialization supports lower-only writer limits" {
     var list = ProtectedL.from_slice_set_empty(buf[0..]);
     var wr = LowerOnlyRW.init(&list, {}, {}, .{ .lower_limit = 2 });
     wr.local_write_pos = 2;
-    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA256 };
+    const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA_256 };
     try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 1, .secret_key = "key" }, .{}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u32, 2), @as(u32, @intCast(wr.lower_limit)));
     // Prefix untouched; frame is 16 header + 2 payload + 32 mac = 50 bytes.
@@ -1479,22 +1496,28 @@ const OrderedCustomFields = struct {
         pub const fields = struct {
             // Custom handlers intentionally use a different order than the struct fields.
             pub const third = struct {
-                pub fn serialize(self: *const u16, parent: *const OrderedCustomFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
-                    try ser.write_u16(.LITTLE_ENDIAN, self.* + @as(u16, parent.second));
+                pub fn serialize(self: *const u16, parent: *const OrderedCustomFields, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+                    const value = self.* + @as(u16, parent.second);
+                    _ = try ser.write_type(u16, .LITTLE_ENDIAN, &value);
                 }
-                pub fn deserialize(self: *u16, parent: *OrderedCustomFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+                pub fn deserialize(self: *u16, parent: *OrderedCustomFields, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
                     // This is valid because every automatic field is decoded before custom fields.
-                    self.* = (try de.read_u16(.LITTLE_ENDIAN)) - @as(u16, parent.second);
+                    var value: u16 = undefined;
+                    _ = try de.read_type(u16, .LITTLE_ENDIAN, &value);
+                    self.* = value - @as(u16, parent.second);
                 }
             };
             pub const first = struct {
-                pub fn serialize(self: *const u16, parent: *const OrderedCustomFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+                pub fn serialize(self: *const u16, parent: *const OrderedCustomFields, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
                     _ = parent;
-                    try ser.write_u16(.LITTLE_ENDIAN, self.* + 1);
+                    const value = self.* + 1;
+                    _ = try ser.write_type(u16, .LITTLE_ENDIAN, &value);
                 }
-                pub fn deserialize(self: *u16, parent: *OrderedCustomFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+                pub fn deserialize(self: *u16, parent: *OrderedCustomFields, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
                     _ = parent;
-                    self.* = (try de.read_u16(.LITTLE_ENDIAN)) - 1;
+                    var value: u16 = undefined;
+                    _ = try de.read_type(u16, .LITTLE_ENDIAN, &value);
+                    self.* = value - 1;
                 }
             };
         };
@@ -1519,13 +1542,13 @@ test "Serializer -> automatic fields precede custom fields in SERIAL.fields orde
 
 const LimitTamperChild = struct {
     pub const SERIAL = struct {
-        pub fn serialize(self: *const LimitTamperChild, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+        pub fn serialize(self: *const LimitTamperChild, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
             _ = self;
             const rw = ser.byte_reader_writer();
             rw.lower_limit = 0;
             rw.upper_limit = std.math.maxInt(@TypeOf(rw.upper_limit));
         }
-        pub fn deserialize(self: *LimitTamperChild, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+        pub fn deserialize(self: *LimitTamperChild, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
             _ = self;
             const rw = de.byte_reader_writer();
             rw.lower_limit = 0;
@@ -1542,13 +1565,13 @@ const LimitCheckChild = struct {
     }
 
     pub const SERIAL = struct {
-        pub fn serialize(self: *const LimitCheckChild, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+        pub fn serialize(self: *const LimitCheckChild, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
             try check_limits(ser.byte_reader_writer());
-            try ser.write_u8(self.value);
+            _ = try ser.write_type(u8, .LITTLE_ENDIAN, &self.value);
         }
-        pub fn deserialize(self: *LimitCheckChild, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+        pub fn deserialize(self: *LimitCheckChild, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
             try check_limits(de.byte_reader_writer());
-            self.value = try de.read_u8();
+            _ = try de.read_type(u8, .LITTLE_ENDIAN, &self.value);
         }
     };
 };
@@ -1586,15 +1609,15 @@ const AlignCustom = struct {
     a: u16,
     b: u16,
     pub const SERIAL = struct {
-        pub fn serialize(self: *const AlignCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
-            try ser.write_u16(.LITTLE_ENDIAN, self.a);
-            _ = try ser.skip_write_to_align(4);
-            try ser.write_u16(.LITTLE_ENDIAN, self.b);
+        pub fn serialize(self: *const AlignCustom, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+            _ = try ser.write_type(u16, .LITTLE_ENDIAN, &self.a);
+            _ = try ser.skip_to_align(4);
+            _ = try ser.write_type(u16, .LITTLE_ENDIAN, &self.b);
         }
-        pub fn deserialize(self: *AlignCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
-            self.a = try de.read_u16(.LITTLE_ENDIAN);
-            _ = try de.skip_read_to_align(4);
-            self.b = try de.read_u16(.LITTLE_ENDIAN);
+        pub fn deserialize(self: *AlignCustom, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+            _ = try de.read_type(u16, .LITTLE_ENDIAN, &self.a);
+            _ = try de.skip_to_align(4);
+            _ = try de.read_type(u16, .LITTLE_ENDIAN, &self.b);
         }
     };
 };
@@ -1631,13 +1654,16 @@ const OpEncodingFields = struct {
     pub const SERIAL = struct {
         pub const fields = struct {
             pub const manual = struct {
-                pub fn serialize(self: *const u16, parent: *const OpEncodingFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+                pub fn serialize(self: *const u16, parent: *const OpEncodingFields, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
                     _ = parent;
-                    try ser.write_u16(.LITTLE_ENDIAN, self.* + 1);
+                    const value = self.* + 1;
+                    _ = try ser.write_type(u16, .LITTLE_ENDIAN, &value);
                 }
-                pub fn deserialize(self: *u16, parent: *OpEncodingFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+                pub fn deserialize(self: *u16, parent: *OpEncodingFields, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
                     _ = parent;
-                    self.* = (try de.read_u16(.LITTLE_ENDIAN)) - 1;
+                    var value: u16 = undefined;
+                    _ = try de.read_type(u16, .LITTLE_ENDIAN, &value);
+                    self.* = value - 1;
                 }
             };
             pub const be = BRW.OpEncoding.BIG_ENDIAN;
