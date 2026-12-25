@@ -39,10 +39,10 @@ const CustomWhole = struct {
     hidden: u32,
     pub const SERIAL = struct {
         pub fn serialize(self: *const CustomWhole, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
-            try ser.write_u16(self.x + self.y);
+            try ser.write_u16(.LITTLE_ENDIAN, self.x + self.y);
         }
         pub fn deserialize(self: *CustomWhole, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
-            const sum = try de.read_u16();
+            const sum = try de.read_u16(.LITTLE_ENDIAN);
             self.x = sum;
             self.y = 0;
             self.hidden = 99;
@@ -58,11 +58,11 @@ const CustomFieldParent = struct {
             pub const manual_b = struct {
                 pub fn serialize(self: *const u16, parent: *const CustomFieldParent, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
                     _ = parent;
-                    try ser.write_u16(self.* + 1);
+                    try ser.write_u16(.LITTLE_ENDIAN, self.* + 1);
                 }
                 pub fn deserialize(self: *u16, parent: *CustomFieldParent, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
                     _ = parent;
-                    self.* = (try de.read_u16()) - 1;
+                    self.* = (try de.read_u16(.LITTLE_ENDIAN)) - 1;
                 }
             };
         };
@@ -229,7 +229,7 @@ test "Serializer -> error handling and limits" {
     list2.append_one_assume_cap(2);
     var r2 = RW.init(&list2, {}, {}, .{});
     var b: bool = false;
-    try std.testing.expectError(error.SERIALIZER_INVALID_BOOL_BYTE, r2.deserialize(&b, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.BYTE_READER_INVALID_BOOL_VALUE, r2.deserialize(&b, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
 
     // Max depth limit on nested optional chain.
     var t3 = TestBuf(128){};
@@ -304,13 +304,13 @@ test "Serializer -> non-byte ints, floats, bool, enum, optional, errors" {
     list_bad.append_one_assume_cap(0xFF);
     var rbad = RW.init(&list_bad, {}, {}, .{});
     var u3out: u3 = 0;
-    try std.testing.expectError(error.SERIALIZER_NON_CANONICAL_INTEGER, rbad.deserialize(&u3out, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.BYTE_READER_NON_CANONICAL_PADDING_BITS, rbad.deserialize(&u3out, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
 
     // Invalid bool, optional, enum bytes.
     inline for (.{
-        .{ bool, @as(u8, 2), "SERIALIZER_INVALID_BOOL_BYTE" },
+        .{ bool, @as(u8, 2), "BYTE_READER_INVALID_BOOL_VALUE" },
         .{ ?u8, @as(u8, 2), "SERIALIZER_INVALID_OPTIONAL_BYTE" },
-        .{ TestEnum, @as(u8, 3), "SERIALIZER_INVALID_ENUM_VALUE" },
+        .{ TestEnum, @as(u8, 3), "BYTE_READER_INVALID_ENUM_VALUE" },
     }) |case| {
         _ = case[2];
         var tb = TestBuf(8){};
@@ -636,11 +636,11 @@ const CustomTaggedUnion = union(enum) {
             pub const special = struct {
                 pub fn serialize(self: *const u16, parent: *const CustomTaggedUnion, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
                     _ = parent;
-                    try ser.write_u16(self.* ^ 0xFFFF);
+                    try ser.write_u16(.LITTLE_ENDIAN, self.* ^ 0xFFFF);
                 }
                 pub fn deserialize(self: *u16, parent: *CustomTaggedUnion, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
                     _ = parent;
-                    self.* = (try de.read_u16()) ^ 0xFFFF;
+                    self.* = (try de.read_u16(.LITTLE_ENDIAN)) ^ 0xFFFF;
                 }
             };
         };
@@ -658,12 +658,12 @@ const GroupedFields = struct {
         pub const fields = struct {
             pub const a = struct {
                 pub fn serialize(self: *const u16, parent: *const GroupedFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
-                    try ser.write_u16(self.*);
-                    try ser.write_u16(parent.b);
+                    try ser.write_u16(.LITTLE_ENDIAN, self.*);
+                    try ser.write_u16(.LITTLE_ENDIAN, parent.b);
                 }
                 pub fn deserialize(self: *u16, parent: *GroupedFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
-                    self.* = try de.read_u16();
-                    parent.b = try de.read_u16();
+                    self.* = try de.read_u16(.LITTLE_ENDIAN);
+                    parent.b = try de.read_u16(.LITTLE_ENDIAN);
                 }
             };
             pub const b = struct {
@@ -687,14 +687,14 @@ const WrapperCustom = struct {
     pub const SERIAL = struct {
         pub fn serialize(self: *const WrapperCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
             const bytes = [_]u8{ @intCast(self.x & 0xff), @intCast(self.x >> 8) };
-            try ser.write_n(2, &bytes);
-            _ = try ser.write_up_to_n(0, &bytes);
+            try ser.write_n_bytes(2, &bytes);
+            _ = try ser.write_up_to_n_bytes(0, &bytes);
             try ser.write_type(u16, .LE, &self.x);
             _ = try ser.seek_write_absolute(2, .RETURN_ERROR_IF_SEEK_BEYOND_LIMITS);
         }
         pub fn deserialize(self: *WrapperCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
             var b: [2]u8 = undefined;
-            try de.read_n(2, &b);
+            try de.read_n_bytes(2, &b);
             self.x = b[0] | (@as(u16, b[1]) << 8);
             var tmp: u16 = 0;
             try de.read_type(u16, .LE, &tmp);
@@ -799,7 +799,7 @@ test "Serializer -> defs, custom union/group/self-cycle, recursive slices, wrapp
     ll.append_one_assume_cap(0x00);
     var rl = RW.init(&ll, {}, {}, .{});
     var slice_out: []const u8 = undefined;
-    try std.testing.expectError(error.SERIALIZER_INVALID_LENGTH_VARINT, rl.deserialize(&slice_out, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.BYTE_READER_OVERLONG_VARINT, rl.deserialize(&slice_out, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
 
     const wc = WrapperCustom{ .x = 0x2211 };
     var tw = TestBuf(64){};
@@ -816,16 +816,16 @@ const OpWrapperCustom = struct {
     pub const SERIAL = struct {
         pub fn serialize(self: *const OpWrapperCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
             const bytes = [_]u8{ @intCast(self.x & 0xff), @intCast(self.x >> 8) };
-            const res = try ser.write_op(.COPY, .bytes(), .EXACTLY, bytes.len, .AT_WRITE_POS, {}, .NO_ENCODING, .ADVANCE_WRITE_POS, {}, .{ .src = &bytes });
+            const res = try ser.write_op(.COPY, .bytes(), .EXACTLY, bytes.len, .AT_WRITE_POS, {}, .NO_ENCODING, .{}, .ADVANCE_WRITE_POS, {}, .{ .src = &bytes });
             if (res.bytes != 2) return error.Unexpected;
-            try ser.write_varint(@intCast(self.x));
+            try ser.write_varint(u16, @intCast(self.x));
         }
         pub fn deserialize(self: *OpWrapperCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
             var buf: [2]u8 = undefined;
-            const res = try de.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_READ_POS, {}, .NO_ENCODING, .ADVANCE_READ_POS, {}, .{ .dest = &buf });
+            const res = try de.read_op(.COPY, .bytes(), .EXACTLY, 2, .AT_READ_POS, {}, .NO_ENCODING, .{}, .ADVANCE_READ_POS, {}, .{ .dest = &buf });
             if (res.bytes != 2) return error.Unexpected;
             self.x = buf[0] | (@as(u16, buf[1]) << 8);
-            const v = try de.read_varint();
+            const v = try de.read_varint(u16);
             if (v != self.x) return error.Unexpected;
         }
     };
@@ -1104,12 +1104,12 @@ const GapCustom = struct {
         pub fn serialize(self: *const GapCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
             _ = self;
             try ser.write_u8(0xAA);
-            try ser.skip_write_n(3);
+            try ser.skip_write_n_bytes(3);
             try ser.write_u8(0xBB);
         }
         pub fn deserialize(self: *GapCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
             self.a = try de.read_u8();
-            try de.skip_read_n(3);
+            try de.skip_read_n_bytes(3);
             self.b = try de.read_u8();
         }
     };
@@ -1439,7 +1439,7 @@ test "Serializer -> large non-byte integers roundtrip and reject high bits" {
     bad.buf[16] = 0x02;
     var bad_reader = RW.init(&bad.list, {}, {}, .{});
     var out: u129 = undefined;
-    try std.testing.expectError(error.SERIALIZER_NON_CANONICAL_INTEGER, bad_reader.deserialize(&out, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.BYTE_READER_NON_CANONICAL_PADDING_BITS, bad_reader.deserialize(&out, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
 }
 
 test "Serializer -> equal-address nested objects and many-pointer interiors are rejected safely" {
@@ -1475,21 +1475,21 @@ const OrderedCustomFields = struct {
             // Custom handlers intentionally use a different order than the struct fields.
             pub const third = struct {
                 pub fn serialize(self: *const u16, parent: *const OrderedCustomFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
-                    try ser.write_u16(self.* + @as(u16, parent.second));
+                    try ser.write_u16(.LITTLE_ENDIAN, self.* + @as(u16, parent.second));
                 }
                 pub fn deserialize(self: *u16, parent: *OrderedCustomFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
                     // This is valid because every automatic field is decoded before custom fields.
-                    self.* = (try de.read_u16()) - @as(u16, parent.second);
+                    self.* = (try de.read_u16(.LITTLE_ENDIAN)) - @as(u16, parent.second);
                 }
             };
             pub const first = struct {
                 pub fn serialize(self: *const u16, parent: *const OrderedCustomFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
                     _ = parent;
-                    try ser.write_u16(self.* + 1);
+                    try ser.write_u16(.LITTLE_ENDIAN, self.* + 1);
                 }
                 pub fn deserialize(self: *u16, parent: *OrderedCustomFields, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
                     _ = parent;
-                    self.* = (try de.read_u16()) - 1;
+                    self.* = (try de.read_u16(.LITTLE_ENDIAN)) - 1;
                 }
             };
         };
@@ -1575,4 +1575,38 @@ test "Serializer -> custom codec limit changes are scoped to each invocation" {
     try std.testing.expectEqual(value.check.value, decoded.check.value);
     try std.testing.expectEqual(@as(u32, 2), reader.lower_limit);
     try std.testing.expectEqual(@as(u32, 16), reader.upper_limit);
+}
+
+const AlignCustom = struct {
+    a: u16,
+    b: u16,
+    pub const SERIAL = struct {
+        pub fn serialize(self: *const AlignCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+            try ser.write_u16(.LITTLE_ENDIAN, self.a);
+            _ = try ser.skip_write_to_align(4);
+            try ser.write_u16(.LITTLE_ENDIAN, self.b);
+        }
+        pub fn deserialize(self: *AlignCustom, comptime RWLS_DEF: BRW.ListSliceByteReaderWriterDeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+            self.a = try de.read_u16(.LITTLE_ENDIAN);
+            _ = try de.skip_read_to_align(4);
+            self.b = try de.read_u16(.LITTLE_ENDIAN);
+        }
+    };
+};
+
+test "Serializer -> align conveniences forward to the ByteReaderWriter" {
+    var t = TestBuf(16){};
+    t.init();
+    @memset(&t.buf, 0);
+    const value = AlignCustom{ .a = 0x0102, .b = 0x0304 };
+    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    // u16 at 0..2, two align pad bytes to reach position 4, u16 at 4..6.
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0x02, 0x01, 0x00, 0x00, 0x04, 0x03 }, t.bytes());
+
+    var reader = RW.init(&t.list, {}, {}, .{});
+    reader.local_write_pos = 0;
+    var decoded: AlignCustom = undefined;
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try std.testing.expectEqual(value.a, decoded.a);
+    try std.testing.expectEqual(value.b, decoded.b);
 }
