@@ -76,29 +76,12 @@ const RasterDest = AdapterModule.RasterDest;
 const GlyphRasterCheckSizeOptions = AdapterModule.GlyphRasterCheckSizeOptions;
 const GlyphRasterSizeResult = AdapterModule.GlyphRasterSizeResult;
 const GlyphRasterOptions = AdapterModule.GlyphRasterOptions;
+const TextCommon = Root.Text.CommonTypes;
 
 const IRect = AdapterModule.IRect;
 
-const FontSource = AdapterModule.FontSource;
-const FontSourceWithIndex = struct {
-    source: FontSource,
-    index: u32,
-
-    pub fn new(source: FontSource, index: u32) FontSourceWithIndex {
-        return FontSourceWithIndex{ .source = source, .index = index };
-    }
-
-    pub fn hash(self: FontSourceWithIndex) u64 {
-        var h = std.hash.Wyhash.init(0);
-        h.update(std.mem.asBytes(&self.index));
-        self.source.hash_to(&h);
-        return h.final();
-    }
-
-    pub fn eql(a: FontSourceWithIndex, b: FontSourceWithIndex) bool {
-        return a.index == b.index and a.source.eql(b.source);
-    }
-};
+const FontSource = TextCommon.FontSource;
+const FontSourceWithIndex = TextCommon.FontSourceWithIndex;
 
 pub const EvictionPolicy = enum {
     NO_EVICTION,
