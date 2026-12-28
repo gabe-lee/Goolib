@@ -91,41 +91,43 @@ pub const GlyphAtlasAdapterTypeDef = struct {
     /// The size type used by the rasterizer. This is commonly
     /// a numeric type that can be negative. MUST be a numeric type.
     RASTER_SIZE_TYPE: type = i32,
+    /// The type of the vector components for the `min_pos_to_pen_pos` field
+    /// on the glyph location. Must be a numeric type, and it is recommended
+    /// that it is a numeric type that can be negative.
+    OFFSET_SIZE_TYPE: type = f32,
     /// The layer type that the atlas defines. This can be any type,
     /// including `void`, and is generally only used for atlas targets
     /// that have 'layers', such as a 2D texture array.
     LAYER_TYPE: type = u8,
+    /// An additional userdata type that is attached to each glyph
+    GLYPH_USERDATA: type = void,
 };
 
-pub fn GlyphLocation(comptime SIZE_TYPE: type, comptime LAYER_TYPE: type) type {
+pub fn GlyphLocation(comptime TYPE_DEF: GlyphAtlasAdapterTypeDef) type {
     return struct {
         const Self = @This();
 
         /// The rect position within the atlas (within the layer, if any)
         /// where the glyph exists
-        rect: Rect2(SIZE_TYPE),
+        rect: Rect2(TYPE_DEF.ATLAS_SIZE_TYPE),
         /// The layer where the glyph rect is relative to. Usually,
-        /// this would correspon to the layer of the 2D texture where the rect
+        /// this would correspond to the layer of the 2D texture where the rect
         /// exists, or has no meaning (or is void) if the atlas references
         /// a location with no layers.
-        layer: LAYER_TYPE,
+        layer: TYPE_DEF.LAYER_TYPE,
         /// The offset from the top-left (min) position
         /// of the glyph rect to the pen position (font glyph origin)
         /// for the glyph. Negating this offset yeilds the offset from the
         /// pen position to the rect top left (min) position
-        min_pos_to_pen_pos: Vec2(SIZE_TYPE),
+        min_pos_to_pen_pos: Vec2(TYPE_DEF.OFFSET_SIZE_TYPE),
+        /// Additional userdata attached to the glyph
+        userdata: TYPE_DEF.GLYPH_USERDATA,
 
-        pub inline fn get_offset_pen_pos_to_rect_pos(self: Self, comptime PEN_SIZE_TYPE: type) Vec2(PEN_SIZE_TYPE) {
-            return Vec2(PEN_SIZE_TYPE){
-                .x = -num_cast(self.min_pos_to_pen_pos.x, PEN_SIZE_TYPE),
-                .y = -num_cast(self.min_pos_to_pen_pos.y, PEN_SIZE_TYPE),
-            };
+        pub inline fn get_offset_pen_pos_to_rect_pos(self: Self) Vec2(TYPE_DEF.OFFSET_SIZE_TYPE) {
+            return self.min_pos_to_pen_pos.negate();
         }
-        pub inline fn get_offset_rect_pos_to_pen_pos(self: Self, comptime PEN_SIZE_TYPE: type) Vec2(PEN_SIZE_TYPE) {
-            return Vec2(PEN_SIZE_TYPE){
-                .x = num_cast(self.min_pos_to_pen_pos.x, PEN_SIZE_TYPE),
-                .y = num_cast(self.min_pos_to_pen_pos.y, PEN_SIZE_TYPE),
-            };
+        pub inline fn get_offset_rect_pos_to_pen_pos(self: Self) Vec2(TYPE_DEF.OFFSET_SIZE_TYPE) {
+            return self.min_pos_to_pen_pos;
         }
     };
 }
@@ -140,7 +142,8 @@ pub fn GlyphAtlasInterface(comptime DEF: GlyphAtlasAdapterTypeDef) type {
         pub const Rect = Rect2(DEF.ATLAS_SIZE_TYPE);
         pub const RasterRect = Rect2(DEF.RASTER_SIZE_TYPE);
         pub const AABB = AABB2(DEF.ATLAS_SIZE_TYPE);
-        pub const GlyphLoc = GlyphLocation(DEF.ATLAS_SIZE_TYPE, DEF.LAYER_TYPE);
+        pub const GlyphLoc = GlyphLocation(DEF);
+        pub const USERDATA = DEF.GLYPH_USERDATA;
 
         pub const VTable = struct {
             /// Return the glyph location for a given glyph raster key, if it already exists in the atlas.
@@ -160,7 +163,7 @@ pub fn GlyphAtlasInterface(comptime DEF: GlyphAtlasAdapterTypeDef) type {
             ///
             /// If this returns an error, it means space for the glyph could not be found in the atlas, and/or the atlas does not
             /// have the ability to expand itself to fit the glyph, or some other error occured.
-            add_new_glyph: *const fn (object: ?*anyopaque, glyph_key: GlyphRasterKey, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection) anyerror!GlyphLoc,
+            add_new_glyph: *const fn (object: ?*anyopaque, glyph_key: GlyphRasterKey, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection, userdata: USERDATA) anyerror!GlyphLoc,
         };
 
         /// Return the glyph location for a given glyph raster key, if it already exists in the atlas.
@@ -182,8 +185,8 @@ pub fn GlyphAtlasInterface(comptime DEF: GlyphAtlasAdapterTypeDef) type {
         ///
         /// If this returns an error, it means space for the glyph could not be found in the atlas, and/or the atlas does not
         /// have the ability to expand itself to fit the glyph, or some other error occured.
-        pub inline fn add_new_glyph(self: Self, glyph_key: GlyphRasterKey, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection) anyerror!GlyphLoc {
-            return self.vtable.add_new_glyph(self.object, glyph_key, raster_size_rect, raster_rect_y_dir);
+        pub inline fn add_new_glyph(self: Self, glyph_key: GlyphRasterKey, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection, userdata: USERDATA) anyerror!GlyphLoc {
+            return self.vtable.add_new_glyph(self.object, glyph_key, raster_size_rect, raster_rect_y_dir, userdata);
         }
     };
 }
@@ -307,8 +310,8 @@ pub fn GlyphAtlasSource(comptime TYPE_DEF: GlyphAtlasAdapterTypeDef) type {
             };
         }
         pub fn ct_assert_type_is_compliant_type(comptime T: type) void {
-            ct_assert_with_reason(Types.type_has_decl_with_type(T, "get_existing_glyph_location", fn (self: *const T, glyph_key: GlyphRasterKey) ?GlyphLocation(TYPE_DEF.ATLAS_SIZE_TYPE, TYPE_DEF.LAYER_TYPE)), @src(), "type `{s}` is missing the `pub fn get_existing_glyph_location(self: *const {s}, glyph_key: GlyphRasterKey) ?GlyphLocation({s}, {s})` function", .{ @typeName(T), @typeName(T), @typeName(TYPE_DEF.ATLAS_SIZE_TYPE), @typeName(TYPE_DEF.LAYER_TYPE) });
-            ct_assert_with_reason(Types.type_has_decl_with_type(T, "add_new_glyph", fn (self: *T, glyph_key: GlyphRasterKey, raster_size_rect: Rect2(TYPE_DEF.RASTER_SIZE_TYPE), raster_rect_y_dir: YDirection) anyerror!GlyphLocation(TYPE_DEF.ATLAS_SIZE_TYPE, TYPE_DEF.LAYER_TYPE)), @src(), "type `{s}` is missing the `pub fn get_existing_glyph_location(self: *const {s}, glyph_key: GlyphRasterKey, raster_size_rect: Rect2({s}), raster_rect_y_dir: YDirection) anyerror!GlyphLocation({s}, {s})` function", .{ @typeName(T), @typeName(T), @typeName(TYPE_DEF.RASTER_SIZE_TYPE), @typeName(TYPE_DEF.ATLAS_SIZE_TYPE), @typeName(TYPE_DEF.LAYER_TYPE) });
+            ct_assert_with_reason(Types.type_has_decl_with_type(T, "get_existing_glyph_location", fn (self: *const T, glyph_key: GlyphRasterKey) ?GlyphLocation(TYPE_DEF)), @src(), "type `{s}` is missing the `pub fn get_existing_glyph_location(self: *const {s}, glyph_key: GlyphRasterKey) ?GlyphLocation(GlyphAtlasAdapterTypeDef{})` function", .{ @typeName(T), @typeName(T) });
+            ct_assert_with_reason(Types.type_has_decl_with_type(T, "add_new_glyph", fn (self: *T, glyph_key: GlyphRasterKey, raster_size_rect: Rect2(TYPE_DEF.RASTER_SIZE_TYPE), raster_rect_y_dir: YDirection, userdata: TYPE_DEF.GLYPH_USERDATA) anyerror!GlyphLocation(TYPE_DEF)), @src(), "type `{s}` is missing the `pub fn get_existing_glyph_location(self: *const {s}, glyph_key: GlyphRasterKey, raster_size_rect: Rect2({s}), raster_rect_y_dir: YDirection, userdata: {s}) anyerror!GlyphLocation(GlyphAtlasAdapterTypeDef{})` function", .{ @typeName(T), @typeName(T), @typeName(TYPE_DEF.RASTER_SIZE_TYPE), @typeName(TYPE_DEF.GLYPH_USERDATA) });
         }
     };
 }
@@ -336,7 +339,8 @@ pub fn GlyphAtlasAdapter(comptime TYPE_DEF: GlyphAtlasAdapterTypeDef, comptime A
         pub const Rect = Rect2(TYPE_DEF.ATLAS_SIZE_TYPE);
         pub const RasterRect = Rect2(TYPE_DEF.RASTER_SIZE_TYPE);
         pub const AABB = AABB2(TYPE_DEF.ATLAS_SIZE_TYPE);
-        pub const GlyphLoc = GlyphLocation(TYPE_DEF.ATLAS_SIZE_TYPE, TYPE_DEF.LAYER_TYPE);
+        pub const GlyphLoc = GlyphLocation(TYPE_DEF.ATLAS_SIZE_TYPE, TYPE_DEF.LAYER_TYPE, TYPE_DEF.GLYPH_USERDATA);
+        pub const USERDATA = TYPE_DEF.GLYPH_USERDATA;
 
         pub fn glyph_atlas_adapter(cache: CachedType) Self {
             return Self{ .cache = cache };
@@ -368,13 +372,13 @@ pub fn GlyphAtlasAdapter(comptime TYPE_DEF: GlyphAtlasAdapterTypeDef, comptime A
         ///
         /// If this returns an error, it means space for the glyph could not be found in the atlas, and/or the atlas does not
         /// have the ability to expand itself to fit the glyph, or some other error occured.
-        pub inline fn add_new_glyph(self: Self, glyph_key: GlyphRasterKey, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection, passed_glyph_atlas: PassedType) anyerror!GlyphLoc {
+        pub inline fn add_new_glyph(self: Self, glyph_key: GlyphRasterKey, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection, userdata: USERDATA, passed_glyph_atlas: PassedType) anyerror!GlyphLoc {
             if (comptime ATLAS_SOURCE.USE_PASSED()) {
-                return passed_glyph_atlas.add_new_glyph(glyph_key, raster_size_rect, raster_rect_y_dir);
+                return passed_glyph_atlas.add_new_glyph(glyph_key, raster_size_rect, raster_rect_y_dir, userdata);
             } else if (comptime ATLAS_SOURCE.USE_FIELD()) {
-                return self.cache.add_new_glyph(glyph_key, raster_size_rect, raster_rect_y_dir);
+                return self.cache.add_new_glyph(glyph_key, raster_size_rect, raster_rect_y_dir, userdata);
             } else {
-                return STATIC.add_new_glyph(glyph_key, raster_size_rect, raster_rect_y_dir);
+                return STATIC.add_new_glyph(glyph_key, raster_size_rect, raster_rect_y_dir, userdata);
             }
         }
     };

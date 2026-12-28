@@ -491,11 +491,11 @@ pub fn Vec2(comptime T: type) type {
             return Self{ .x = MathX.upgrade_multiply_out(self.x, cos, T) - MathX.upgrade_multiply_out(self.y, sin, T), .y = MathX.upgrade_multiply_out(self.x, sin, T) + MathX.upgrade_multiply_out(self.y, cos, T) };
         }
 
-        pub fn negate(self: Self) Self {
+        pub inline fn negate(self: Self) Self {
             return Self{ .x = -self.x, .y = -self.y };
         }
 
-        pub fn equals(self: Self, other: Self) bool {
+        pub inline fn equals(self: Self, other: Self) bool {
             return self.x == other.x and self.y == other.y;
         }
 

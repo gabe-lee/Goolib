@@ -58,6 +58,7 @@ pub const HarfBuzz = if (CONFIG.INCLUDE_HARFBUZZ) @import("./Text_HarfBuzz.zig")
 pub const EziCode = if (CONFIG.INCLUDE_EZI_CODE) @import("./Text_EziCode.zig") else Empty;
 pub const SimpleTrueType = @import("./Text_SimpleTrueType.zig");
 pub const GlyphRasterAdapter = @import("./Text_GlyphRasterizerAdapter.zig");
+pub const GlyphAtlasAdapter = @import("./Text_GlyphAtlasAdapter.zig");
 pub const CommonTypes = @import("./Text_CommonTypes.zig");
 
 comptime {
@@ -67,6 +68,7 @@ comptime {
         _ = if (CONFIG.INCLUDE_EZI_CODE) @import("./Text_EziCode.zig") else Empty;
         _ = @import("./Text_SimpleTrueType.zig");
         _ = @import("./Text_GlyphRasterizerAdapter.zig");
+        _ = @import("./Text_GlyphAtlasAdapter.zig");
         _ = @import("./Text_CommonTypes.zig");
     }
 }

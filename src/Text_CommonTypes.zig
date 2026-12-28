@@ -46,8 +46,8 @@ const Rect2 = Root.Rect2.Rect2;
 const Vec2 = Root.Vec2.Vec2;
 const Flags = Root.Flags.Flags;
 const ComptimeTypePointer = Common.ComptimeTypePointer;
-const Fixed_16_16 = if (CONFIG.INCLUDE_FREETYPE) Root.Text.FreeType.IntFixed else i64;
-const Fixed_26_6 = if (CONFIG.INCLUDE_FREETYPE) Root.Text.FreeType.F26Dot6 else i64;
+pub const Fixed_16_16 = if (CONFIG.INCLUDE_FREETYPE) Root.Text.FreeType.IntFixed else i32;
+pub const Fixed_26_6 = if (CONFIG.INCLUDE_FREETYPE) Root.Text.FreeType.F26Dot6 else i32;
 
 const dummy_alloc = AllocatorModule.Dummy.allocator_panic_free_noop;
 const assert_with_reason = Assert.assert_with_reason;

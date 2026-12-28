@@ -441,6 +441,7 @@ pub fn AllocatorAdapter(comptime SOURCE: AllocSource) type {
         const C: ConstAlloc = ConstAllocInit;
         f: CachedAlloc = CachedAllocInit,
 
+        pub const ALLOC_SOURCE = SOURCE;
         pub const PassedAlloc = SOURCE.PARAM_TYPE();
         pub const NilPassedAlloc = SOURCE.PARAM_NIL();
         pub const CachedAlloc = SOURCE.FIELD_TYPE();

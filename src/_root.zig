@@ -50,6 +50,7 @@ pub const FrameTimingManager = @import("./FrameTimingManager.zig");
 pub const Fuzz = @import("./Fuzz.zig");
 pub const SerialUnion = @import("./SerialUnion.zig");
 pub const HashMap = @import("./HashMap.zig");
+pub const IdPool = @import("./IdPool.zig");
 pub const ImageUtils = @import("./ImageUtils.zig");
 pub const Io = @import("./Io.zig");
 pub const KeyedMutex = @import("./KeyedMutex.zig");
@@ -104,6 +105,7 @@ comptime {
         _ = @import("./Fuzz.zig");
         _ = @import("./SerialUnion.zig");
         _ = @import("./HashMap.zig");
+        _ = @import("./IdPool.zig");
         _ = @import("./ImageUtils.zig");
         _ = @import("./Layout.zig");
         _ = @import("./ListSlice.zig");
