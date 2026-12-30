@@ -1992,6 +1992,9 @@ test "ParametricStateSystem - main test" {
         fn f32_equals(a: f32, b: f32) bool {
             return a == b;
         }
+        fn vec_equals(a: Vec, b: Vec) bool {
+            return a.equals(b);
+        }
     };
     const PSS = comptime ParametricStateSystem(settings, Cats, .{
         CatDef{
@@ -1999,14 +2002,14 @@ test "ParametricStateSystem - main test" {
             .allow_free_slots = false,
             .default_value_for_type = @ptrCast(&Vec.ZERO),
             .param_type = Vec,
-            .type_equality_func = Vec.equals,
+            .type_equality_func = PROTO.vec_equals,
         },
         CatDef{
             .category = .SIZES,
             .allow_free_slots = true,
             .default_value_for_type = @ptrCast(&Vec.ZERO),
             .param_type = Vec,
-            .type_equality_func = Vec.equals,
+            .type_equality_func = PROTO.vec_equals,
         },
         CatDef{
             .category = .AREAS,

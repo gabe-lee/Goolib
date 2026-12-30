@@ -50,6 +50,7 @@ const ComptimeTypePointer = Common.ComptimeTypePointer;
 const Fixed_16_16 = if (CONFIG.INCLUDE_FREETYPE) Root.Text.FreeType.IntFixed else i32;
 const Fixed_26_6 = if (CONFIG.INCLUDE_FREETYPE) Root.Text.FreeType.F26Dot6 else i32;
 const TextCommon = Root.Text.CommonTypes;
+const XYOrigin = Common.XYOrigin;
 
 const dummy_alloc = AllocatorModule.Dummy.allocator_panic_free_noop;
 const assert_with_reason = Assert.assert_with_reason;
@@ -88,6 +89,8 @@ pub const GlyphAtlasAdapterTypeDef = struct {
     /// x/y integer offset into a 2D array of pixels. MUST be a numeric
     /// type.
     ATLAS_SIZE_TYPE: type = u32,
+    /// The allocator source used by the atlas.
+    ATLAS_ALLOC_SOURCE: AllocatorModule.AllocSource = .passed_allocator_interface(),
     /// The size type used by the rasterizer. This is commonly
     /// a numeric type that can be negative. MUST be a numeric type.
     RASTER_SIZE_TYPE: type = i32,
@@ -95,6 +98,13 @@ pub const GlyphAtlasAdapterTypeDef = struct {
     /// on the glyph location. Must be a numeric type, and it is recommended
     /// that it is a numeric type that can be negative.
     OFFSET_SIZE_TYPE: type = f32,
+    /// A type used by the implementation to more quickly identify a unique GlyphRasterKey.
+    ///
+    /// This is provided for implementations and end users to pre-compute a 'fast' id version of a GlyphRasterKey
+    /// for use in the 'fast' methods, if any.
+    ///
+    /// This could be a hash value, and integer index into a cache, or just a GlyphRasterKey (meaning there is no fast path).
+    GLYPH_KEY_FAST_TYPE: type = GlyphRasterKey,
     /// The layer type that the atlas defines. This can be any type,
     /// including `void`, and is generally only used for atlas targets
     /// that have 'layers', such as a 2D texture array.
@@ -110,6 +120,10 @@ pub fn GlyphLocation(comptime TYPE_DEF: GlyphAtlasAdapterTypeDef) type {
         /// The rect position within the atlas (within the layer, if any)
         /// where the glyph exists
         rect: Rect2(TYPE_DEF.ATLAS_SIZE_TYPE),
+        /// If `true`, the rect should be considered rotated 90 degrees clockwise.
+        /// This may be used by some atlases for more efficient packing at the cost
+        /// of a tiny amount of extra processing to pack/unpack data
+        rect_is_rotated: bool,
         /// The layer where the glyph rect is relative to. Usually,
         /// this would correspond to the layer of the 2D texture where the rect
         /// exists, or has no meaning (or is void) if the atlas references
@@ -139,19 +153,41 @@ pub fn GlyphAtlasInterface(comptime DEF: GlyphAtlasAdapterTypeDef) type {
         object: ?*anyopaque = null,
         vtable: *const VTable = undefined,
 
+        pub const AllocSource = DEF.ATLAS_ALLOC_SOURCE;
+        pub const Alloc = AllocatorModule.AllocatorAdapter(AllocSource);
+        pub const PassedAlloc = Alloc.PassedAlloc;
         pub const Rect = Rect2(DEF.ATLAS_SIZE_TYPE);
         pub const RasterRect = Rect2(DEF.RASTER_SIZE_TYPE);
         pub const AABB = AABB2(DEF.ATLAS_SIZE_TYPE);
         pub const GlyphLoc = GlyphLocation(DEF);
-        pub const USERDATA = DEF.GLYPH_USERDATA;
+        pub const Userdata = DEF.GLYPH_USERDATA;
+        pub const GlyphKeyFast = DEF.GLYPH_KEY_FAST_TYPE;
 
         pub const VTable = struct {
+            /// A method that pre-computes a 'fast' version of the GlyphRasterKey for faster lookups, if any.
+            fast_glyph_key_id: *const fn (object: ?*anyopaque, glyph_key: GlyphRasterKey) GlyphKeyFast,
+            /// Sets the userdata value on the glyph. Returns an error if the glyph didn't exist in the atlas, or some other error occured.
+            set_userdata: *const fn (object: ?*anyopaque, glyph_key: GlyphRasterKey, userdata: Userdata) anyerror!void,
+            /// Sets the userdata value on the glyph. Returns an error if the glyph didn't exist in the atlas, or some other error occured.
+            ///
+            /// This is intended to be faster for repeated lookups if the GlyphRasterKey is pre-computed into a 'fast' GlyphKeyFast,
+            /// or at the very least about the same speed if no fast version is available.
+            set_userdata_fast: *const fn (object: ?*anyopaque, glyph_key_fast: GlyphKeyFast, userdata: Userdata) anyerror!void,
             /// Return the glyph location for a given glyph raster key, if it already exists in the atlas.
             /// It is intended that this method is queried first before doing any rasteriaization sizing/caluculation
             ///
             /// Glyph locations are always oriented with the 'min_position' of the rect as the top-left corner, with y values increasing
             /// in the downward direction.
             get_existing_glyph_location: *const fn (object: ?*anyopaque, glyph_key: GlyphRasterKey) ?GlyphLoc,
+            /// Return the glyph location for a given glyph raster key, if it already exists in the atlas.
+            /// It is intended that this method is queried first before doing any rasteriaization sizing/caluculation
+            ///
+            /// Glyph locations are always oriented with the 'min_position' of the rect as the top-left corner, with y values increasing
+            /// in the downward direction.
+            ///
+            /// This is intended to be faster for repeated lookups if the GlyphRasterKey is pre-computed into a 'fast' GlyphKeyFast,
+            /// or at the very least about the same speed if no fast version is available.
+            get_existing_glyph_location_fast: *const fn (object: ?*anyopaque, glyph_key_fast: GlyphKeyFast) ?GlyphLoc,
             /// Return the location of a new atlas location for a given glyph raster key and the raster size that results from the
             /// rasterization process of the key. Strictly speaking, the implementation MAY choose to check whether the glyph key already exists
             /// in the atlas and return that location, but it is intended that `get_existing_glyph_location` is queried first and that result is used
@@ -163,9 +199,49 @@ pub fn GlyphAtlasInterface(comptime DEF: GlyphAtlasAdapterTypeDef) type {
             ///
             /// If this returns an error, it means space for the glyph could not be found in the atlas, and/or the atlas does not
             /// have the ability to expand itself to fit the glyph, or some other error occured.
-            add_new_glyph: *const fn (object: ?*anyopaque, glyph_key: GlyphRasterKey, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection, userdata: USERDATA) anyerror!GlyphLoc,
+            add_new_glyph: *const fn (object: ?*anyopaque, glyph_key: GlyphRasterKey, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection, userdata: Userdata, passed_alloc: PassedAlloc) anyerror!GlyphLoc,
+            /// Return the location of a new atlas location for a given glyph raster key and the raster size that results from the
+            /// rasterization process of the key. Strictly speaking, the implementation MAY choose to check whether the glyph key already exists
+            /// in the atlas and return that location, but it is intended that `get_existing_glyph_location` is queried first and that result is used
+            /// if it exists, and as such it is generally more efficient for an implementation to assume that if this method is called,
+            /// the glyph raster key DOES NOT exist in the atlas.
+            ///
+            /// Glyph locations are always oriented with the 'min_position' of the rect as the top-left corner, with y values increasing
+            /// in the downward direction.
+            ///
+            /// If this returns an error, it means space for the glyph could not be found in the atlas, and/or the atlas does not
+            /// have the ability to expand itself to fit the glyph, or some other error occured.
+            ///
+            /// This is intended to be faster for repeated lookups if the GlyphRasterKey is pre-computed into a 'fast' GlyphKeyFast,
+            /// or at the very least about the same speed if no fast version is available.
+            add_new_glyph_fast: *const fn (object: ?*anyopaque, glyph_key_fast: GlyphKeyFast, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection, userdata: Userdata, passed_alloc: PassedAlloc) anyerror!GlyphLoc,
+            /// Deletes the given glyph from the atlas, returning an error if the glyph as not in the atlas, or some other error occured
+            delete_glyph: *const fn (object: ?*anyopaque, glyph_key: GlyphRasterKey, passed_alloc: PassedAlloc) anyerror!void,
+            /// Deletes the given glyph from the atlas, returning an error if the glyph as not in the atlas, or some other error occured
+            ///
+            /// This is intended to be faster for repeated lookups if the GlyphRasterKey is pre-computed into a 'fast' GlyphKeyFast,
+            /// or at the very least about the same speed if no fast version is available.
+            delete_glyph_fast: *const fn (object: ?*anyopaque, glyph_key_fast: GlyphKeyFast, passed_alloc: PassedAlloc) anyerror!void,
+            /// Returns the 'origin' location of the atlas, which also describes the x and y directions
+            atlas_origin: *const fn (object: ?*anyopaque) XYOrigin,
         };
 
+        /// A method that pre-computes a 'fast' version of the GlyphRasterKey for faster lookups, if any.
+        pub inline fn fast_glyph_key_id(self: Self, glyph_key: GlyphRasterKey) GlyphKeyFast {
+            return self.vtable.fast_glyph_key_id(self.object, glyph_key);
+        }
+
+        /// Sets the userdata value on the glyph. Returns an error if the glyph didn't exist in the atlas, or some other error occured.
+        pub inline fn set_userdata(self: Self, glyph_key: GlyphRasterKey, userdata: Userdata) anyerror!void {
+            return self.vtable.set_userdata(self.object, glyph_key, userdata);
+        }
+        /// Sets the userdata value on the glyph. Returns an error if the glyph didn't exist in the atlas, or some other error occured.
+        ///
+        /// This is intended to be faster for repeated lookups if the GlyphRasterKey is pre-computed into a 'fast' GlyphKeyFast,
+        /// or at the very least about the same speed if no fast version is available.
+        pub inline fn set_userdata_fast(self: Self, glyph_key_fast: GlyphKeyFast, userdata: Userdata) anyerror!void {
+            return self.vtable.set_userdata_fast(self.object, glyph_key_fast, userdata);
+        }
         /// Return the glyph location for a given glyph raster key, if it already exists in the atlas.
         /// It is intended that this method is queried first before doing any rasteriaization sizing/caluculation
         ///
@@ -173,6 +249,17 @@ pub fn GlyphAtlasInterface(comptime DEF: GlyphAtlasAdapterTypeDef) type {
         /// in the downward direction.
         pub inline fn get_existing_glyph_location(self: Self, glyph_key: GlyphRasterKey) ?GlyphLoc {
             return self.vtable.get_existing_glyph_location(self.object, glyph_key);
+        }
+        /// Return the glyph location for a given glyph raster key, if it already exists in the atlas.
+        /// It is intended that this method is queried first before doing any rasteriaization sizing/caluculation
+        ///
+        /// Glyph locations are always oriented with the 'min_position' of the rect as the top-left corner, with y values increasing
+        /// in the downward direction.
+        ///
+        /// This is intended to be faster for repeated lookups if the GlyphRasterKey is pre-computed into a 'fast' GlyphKeyFast,
+        /// or at the very least about the same speed if no fast version is available.
+        pub inline fn get_existing_glyph_location_fast(self: Self, glyph_key_fast: GlyphKeyFast) ?GlyphLoc {
+            return self.vtable.get_existing_glyph_location_fast(self.object, glyph_key_fast);
         }
         /// Return the location of a new atlas location for a given glyph raster key and the raster size that results from the
         /// rasterization process of the key. Strictly speaking, the implementation MAY choose to check whether the glyph key already exists
@@ -185,8 +272,40 @@ pub fn GlyphAtlasInterface(comptime DEF: GlyphAtlasAdapterTypeDef) type {
         ///
         /// If this returns an error, it means space for the glyph could not be found in the atlas, and/or the atlas does not
         /// have the ability to expand itself to fit the glyph, or some other error occured.
-        pub inline fn add_new_glyph(self: Self, glyph_key: GlyphRasterKey, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection, userdata: USERDATA) anyerror!GlyphLoc {
-            return self.vtable.add_new_glyph(self.object, glyph_key, raster_size_rect, raster_rect_y_dir, userdata);
+        pub inline fn add_new_glyph(self: Self, glyph_key: GlyphRasterKey, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection, userdata: Userdata, passed_alloc: PassedAlloc) anyerror!GlyphLoc {
+            return self.vtable.add_new_glyph(self.object, glyph_key, raster_size_rect, raster_rect_y_dir, userdata, passed_alloc);
+        }
+        /// Return the location of a new atlas location for a given glyph raster key and the raster size that results from the
+        /// rasterization process of the key. Strictly speaking, the implementation MAY choose to check whether the glyph key already exists
+        /// in the atlas and return that location, but it is intended that `get_existing_glyph_location` is queried first and that result is used
+        /// if it exists, and as such it is generally more efficient for an implementation to assume that if this method is called,
+        /// the glyph raster key DOES NOT exist in the atlas.
+        ///
+        /// Glyph locations are always oriented with the 'min_position' of the rect as the top-left corner, with y values increasing
+        /// in the downward direction.
+        ///
+        /// If this returns an error, it means space for the glyph could not be found in the atlas, and/or the atlas does not
+        /// have the ability to expand itself to fit the glyph, or some other error occured.
+        ///
+        /// This is intended to be faster for repeated lookups if the GlyphRasterKey is pre-computed into a 'fast' GlyphKeyFast,
+        /// or at the very least about the same speed if no fast version is available.
+        pub inline fn add_new_glyph_fast(self: Self, glyph_key_fast: GlyphKeyFast, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection, userdata: Userdata, passed_alloc: PassedAlloc) anyerror!GlyphLoc {
+            return self.vtable.add_new_glyph_fast(self.object, glyph_key_fast, raster_size_rect, raster_rect_y_dir, userdata, passed_alloc);
+        }
+        /// Deletes the given glyph from the atlas, returning an error if the glyph as not in the atlas, or some other error occured
+        pub inline fn delete_glyph(self: Self, glyph_key: GlyphRasterKey, passed_alloc: PassedAlloc) anyerror!void {
+            return self.vtable.delete_glyph(self.object, glyph_key, passed_alloc);
+        }
+        /// Deletes the given glyph from the atlas, returning an error if the glyph as not in the atlas, or some other error occured
+        ///
+        /// This is intended to be faster for repeated lookups if the GlyphRasterKey is pre-computed into a 'fast' GlyphKeyFast,
+        /// or at the very least about the same speed if no fast version is available.
+        pub inline fn delete_glyph_fast(self: Self, glyph_key_fast: GlyphKeyFast, passed_alloc: PassedAlloc) anyerror!void {
+            return self.vtable.delete_glyph_fast(self.object, glyph_key_fast, passed_alloc);
+        }
+        /// Returns the 'origin' location of the atlas, which also describes the x and y directions
+        pub inline fn atlas_origin(self: Self) XYOrigin {
+            return self.vtable.atlas_origin(self.object);
         }
     };
 }
@@ -310,8 +429,21 @@ pub fn GlyphAtlasSource(comptime TYPE_DEF: GlyphAtlasAdapterTypeDef) type {
             };
         }
         pub fn ct_assert_type_is_compliant_type(comptime T: type) void {
+            const GlyphKeyFast = TYPE_DEF.GLYPH_KEY_FAST_TYPE;
+            const Userdata = TYPE_DEF.GLYPH_USERDATA;
+            const AllocSource = TYPE_DEF.ATLAS_ALLOC_SOURCE;
+            const Alloc = AllocatorModule.AllocatorAdapter(AllocSource);
+            const PassedAlloc = Alloc.PassedAlloc;
+            ct_assert_with_reason(Types.type_has_decl_with_type(T, "fast_glyph_key_id", fn (self: *const T, glyph_key: GlyphRasterKey) GlyphKeyFast), @src(), "type `{s}` is missing the `pub fn fast_glyph_key_id(self: *const {s}, glyph_key: GlyphRasterKey) {s}` function", .{ @typeName(T), @typeName(T), @typeName(GlyphKeyFast) });
+            ct_assert_with_reason(Types.type_has_decl_with_type(T, "set_userdata", fn (self: *const T, glyph_key: GlyphRasterKey, userdata: Userdata) anyerror!void), @src(), "type `{s}` is missing the `pub fn set_userdata(self: *const {s}, glyph_key: GlyphRasterKey, userdata: {s}) anyerror!void` function", .{ @typeName(T), @typeName(T), @typeName(Userdata) });
+            ct_assert_with_reason(Types.type_has_decl_with_type(T, "set_userdata_fast", fn (self: *const T, glyph_key_fast: GlyphKeyFast, userdata: Userdata) anyerror!void), @src(), "type `{s}` is missing the `pub fn set_userdata_fast(self: *const {s}, glyph_key_fast: {s}, userdata: {s}) anyerror!void` function", .{ @typeName(T), @typeName(T), @typeName(GlyphKeyFast), @typeName(Userdata) });
             ct_assert_with_reason(Types.type_has_decl_with_type(T, "get_existing_glyph_location", fn (self: *const T, glyph_key: GlyphRasterKey) ?GlyphLocation(TYPE_DEF)), @src(), "type `{s}` is missing the `pub fn get_existing_glyph_location(self: *const {s}, glyph_key: GlyphRasterKey) ?GlyphLocation(GlyphAtlasAdapterTypeDef{})` function", .{ @typeName(T), @typeName(T) });
-            ct_assert_with_reason(Types.type_has_decl_with_type(T, "add_new_glyph", fn (self: *T, glyph_key: GlyphRasterKey, raster_size_rect: Rect2(TYPE_DEF.RASTER_SIZE_TYPE), raster_rect_y_dir: YDirection, userdata: TYPE_DEF.GLYPH_USERDATA) anyerror!GlyphLocation(TYPE_DEF)), @src(), "type `{s}` is missing the `pub fn get_existing_glyph_location(self: *const {s}, glyph_key: GlyphRasterKey, raster_size_rect: Rect2({s}), raster_rect_y_dir: YDirection, userdata: {s}) anyerror!GlyphLocation(GlyphAtlasAdapterTypeDef{})` function", .{ @typeName(T), @typeName(T), @typeName(TYPE_DEF.RASTER_SIZE_TYPE), @typeName(TYPE_DEF.GLYPH_USERDATA) });
+            ct_assert_with_reason(Types.type_has_decl_with_type(T, "get_existing_glyph_location_fast", fn (self: *const T, glyph_key_fast: GlyphKeyFast) ?GlyphLocation(TYPE_DEF)), @src(), "type `{s}` is missing the `pub fn get_existing_glyph_location_fast(self: *const {s}, glyph_key_fast: {s}) ?GlyphLocation(GlyphAtlasAdapterTypeDef{})` function", .{ @typeName(T), @typeName(T), @typeName(GlyphKeyFast) });
+            ct_assert_with_reason(Types.type_has_decl_with_type(T, "add_new_glyph", fn (self: *T, glyph_key: GlyphRasterKey, raster_size_rect: Rect2(TYPE_DEF.RASTER_SIZE_TYPE), raster_rect_y_dir: YDirection, userdata: TYPE_DEF.GLYPH_USERDATA, alloc: PassedAlloc) anyerror!GlyphLocation(TYPE_DEF)), @src(), "type `{s}` is missing the `pub fn add_new_glyph(self: *const {s}, glyph_key: GlyphRasterKey, raster_size_rect: Rect2({s}), raster_rect_y_dir: YDirection, userdata: {s}, alloc: PassedAlloc) anyerror!GlyphLocation(GlyphAtlasAdapterTypeDef{})` function", .{ @typeName(T), @typeName(T), @typeName(TYPE_DEF.RASTER_SIZE_TYPE), @typeName(TYPE_DEF.GLYPH_USERDATA) });
+            ct_assert_with_reason(Types.type_has_decl_with_type(T, "add_new_glyph_fast", fn (self: *T, glyph_key_fast: GlyphKeyFast, raster_size_rect: Rect2(TYPE_DEF.RASTER_SIZE_TYPE), raster_rect_y_dir: YDirection, userdata: TYPE_DEF.GLYPH_USERDATA, alloc: PassedAlloc) anyerror!GlyphLocation(TYPE_DEF)), @src(), "type `{s}` is missing the `pub fn add_new_glyph_fast(self: *const {s}, glyph_key_fast: {s}, raster_size_rect: Rect2({s}), raster_rect_y_dir: YDirection, userdata: {s}, alloc: PassedAlloc) anyerror!GlyphLocation(GlyphAtlasAdapterTypeDef{})` function", .{ @typeName(T), @typeName(T), @typeName(GlyphKeyFast), @typeName(TYPE_DEF.RASTER_SIZE_TYPE), @typeName(TYPE_DEF.GLYPH_USERDATA) });
+            ct_assert_with_reason(Types.type_has_decl_with_type(T, "delete_glyph", fn (self: *T, glyph_key: GlyphRasterKey, alloc: PassedAlloc) anyerror!void), @src(), "type `{s}` is missing the `pub fn delete_glyph(self: *{s}, glyph_key: GlyphRasterKey, alloc: PassedAlloc) anyerror!void` function", .{ @typeName(T), @typeName(T) });
+            ct_assert_with_reason(Types.type_has_decl_with_type(T, "delete_glyph_fast", fn (self: *T, glyph_key_fast: GlyphKeyFast, alloc: PassedAlloc) anyerror!void), @src(), "type `{s}` is missing the `pub fn delete_glyph_fast(self: *{s}, glyph_key_fast: {s}, alloc: PassedAlloc) anyerror!void` function", .{ @typeName(T), @typeName(T), @typeName(GlyphKeyFast) });
+            ct_assert_with_reason(Types.type_has_decl_with_type(T, "atlas_origin", fn (self: *const T) XYOrigin), @src(), "type `{s}` is missing the `pub fn atlas_origin(self: *const {s}) XYOrigin` function", .{ @typeName(T), @typeName(T) });
         }
     };
 }
@@ -340,10 +472,50 @@ pub fn GlyphAtlasAdapter(comptime TYPE_DEF: GlyphAtlasAdapterTypeDef, comptime A
         pub const RasterRect = Rect2(TYPE_DEF.RASTER_SIZE_TYPE);
         pub const AABB = AABB2(TYPE_DEF.ATLAS_SIZE_TYPE);
         pub const GlyphLoc = GlyphLocation(TYPE_DEF.ATLAS_SIZE_TYPE, TYPE_DEF.LAYER_TYPE, TYPE_DEF.GLYPH_USERDATA);
-        pub const USERDATA = TYPE_DEF.GLYPH_USERDATA;
+        pub const Userdata = TYPE_DEF.GLYPH_USERDATA;
+        pub const GlyphKeyFast = TYPE_DEF.GLYPH_KEY_FAST_TYPE;
+        pub const AllocSource = TYPE_DEF.ATLAS_ALLOC_SOURCE;
+        pub const Alloc = AllocatorModule.AllocatorAdapter(AllocSource);
+        pub const PassedAlloc = Alloc.PassedAlloc;
 
         pub fn glyph_atlas_adapter(cache: CachedType) Self {
             return Self{ .cache = cache };
+        }
+
+        /// A method that pre-computes a 'fast' version of the GlyphRasterKey for faster lookups, if any.
+        pub inline fn fast_glyph_key_id(self: Self, glyph_key: GlyphRasterKey, passed_glyph_atlas: PassedType) GlyphKeyFast {
+            if (comptime ATLAS_SOURCE.USE_PASSED()) {
+                return passed_glyph_atlas.fast_glyph_key_id(glyph_key);
+            } else if (comptime ATLAS_SOURCE.USE_FIELD()) {
+                return self.cache.fast_glyph_key_id(glyph_key);
+            } else {
+                return STATIC.fast_glyph_key_id(glyph_key);
+            }
+        }
+
+        /// Sets the userdata value on the glyph. Returns an error if the glyph didn't exist in the atlas, or some other error occured.
+        pub inline fn set_userdata(self: Self, glyph_key: GlyphRasterKey, userdata: Userdata, passed_glyph_atlas: PassedType) anyerror!void {
+            if (comptime ATLAS_SOURCE.USE_PASSED()) {
+                return passed_glyph_atlas.set_userdata(glyph_key, userdata);
+            } else if (comptime ATLAS_SOURCE.USE_FIELD()) {
+                return self.cache.set_userdata(glyph_key, userdata);
+            } else {
+                return STATIC.set_userdata(glyph_key, userdata);
+            }
+        }
+
+        /// Sets the userdata value on the glyph. Returns an error if the glyph didn't exist in the atlas, or some other error occured.
+        ///
+        /// This is intended to be faster for repeated lookups if the GlyphRasterKey is pre-computed into a 'fast' GlyphKeyFast,
+        /// or at the very least about the same speed if no fast version is available.
+        pub inline fn set_userdata_fast(self: Self, glyph_key_fast: GlyphKeyFast, userdata: Userdata, passed_glyph_atlas: PassedType) anyerror!void {
+            if (comptime ATLAS_SOURCE.USE_PASSED()) {
+                return passed_glyph_atlas.set_userdata_fast(glyph_key_fast, userdata);
+            } else if (comptime ATLAS_SOURCE.USE_FIELD()) {
+                return self.cache.set_userdata_fast(glyph_key_fast, userdata);
+            } else {
+                return STATIC.set_userdata_fast(glyph_key_fast, userdata);
+            }
         }
 
         /// Return the glyph location for a given glyph raster key, if it already exists in the atlas.
@@ -361,6 +533,24 @@ pub fn GlyphAtlasAdapter(comptime TYPE_DEF: GlyphAtlasAdapterTypeDef, comptime A
             }
         }
 
+        /// Return the glyph location for a given glyph raster key, if it already exists in the atlas.
+        /// It is intended that this method is queried first before doing any rasteriaization sizing/caluculation
+        ///
+        /// Glyph locations are always oriented with the 'min_position' of the rect as the top-left corner, with y values increasing
+        /// in the downward direction.
+        ///
+        /// This is intended to be faster for repeated lookups if the GlyphRasterKey is pre-computed into a 'fast' GlyphKeyFast,
+        /// or at the very least about the same speed if no fast version is available.
+        pub inline fn get_existing_glyph_location_fast(self: Self, glyph_key_fast: GlyphKeyFast, passed_glyph_atlas: PassedType) ?GlyphLoc {
+            if (comptime ATLAS_SOURCE.USE_PASSED()) {
+                return passed_glyph_atlas.get_existing_glyph_location_fast(glyph_key_fast);
+            } else if (comptime ATLAS_SOURCE.USE_FIELD()) {
+                return self.cache.get_existing_glyph_location_fast(glyph_key_fast);
+            } else {
+                return STATIC.get_existing_glyph_location_fast(glyph_key_fast);
+            }
+        }
+
         /// Return the location of a new atlas location for a given glyph raster key and the raster size that results from the
         /// rasterization process of the key. Strictly speaking, the implementation MAY choose to check whether the glyph key already exists
         /// in the atlas and return that location, but it is intended that `get_existing_glyph_location` is queried first and that result is used
@@ -372,13 +562,73 @@ pub fn GlyphAtlasAdapter(comptime TYPE_DEF: GlyphAtlasAdapterTypeDef, comptime A
         ///
         /// If this returns an error, it means space for the glyph could not be found in the atlas, and/or the atlas does not
         /// have the ability to expand itself to fit the glyph, or some other error occured.
-        pub inline fn add_new_glyph(self: Self, glyph_key: GlyphRasterKey, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection, userdata: USERDATA, passed_glyph_atlas: PassedType) anyerror!GlyphLoc {
+        pub inline fn add_new_glyph(self: Self, glyph_key: GlyphRasterKey, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection, userdata: Userdata, passed_glyph_atlas: PassedType, alloc: PassedAlloc) anyerror!GlyphLoc {
             if (comptime ATLAS_SOURCE.USE_PASSED()) {
-                return passed_glyph_atlas.add_new_glyph(glyph_key, raster_size_rect, raster_rect_y_dir, userdata);
+                return passed_glyph_atlas.add_new_glyph(glyph_key, raster_size_rect, raster_rect_y_dir, userdata, alloc);
             } else if (comptime ATLAS_SOURCE.USE_FIELD()) {
-                return self.cache.add_new_glyph(glyph_key, raster_size_rect, raster_rect_y_dir, userdata);
+                return self.cache.add_new_glyph(glyph_key, raster_size_rect, raster_rect_y_dir, userdata, alloc);
             } else {
-                return STATIC.add_new_glyph(glyph_key, raster_size_rect, raster_rect_y_dir, userdata);
+                return STATIC.add_new_glyph(glyph_key, raster_size_rect, raster_rect_y_dir, userdata, alloc);
+            }
+        }
+
+        /// Return the location of a new atlas location for a given glyph raster key and the raster size that results from the
+        /// rasterization process of the key. Strictly speaking, the implementation MAY choose to check whether the glyph key already exists
+        /// in the atlas and return that location, but it is intended that `get_existing_glyph_location` is queried first and that result is used
+        /// if it exists, and as such it is generally more efficient for an implementation to assume that if this method is called,
+        /// the glyph raster key DOES NOT exist in the atlas.
+        ///
+        /// Glyph locations are always oriented with the 'min_position' of the rect as the top-left corner, with y values increasing
+        /// in the downward direction.
+        ///
+        /// If this returns an error, it means space for the glyph could not be found in the atlas, and/or the atlas does not
+        /// have the ability to expand itself to fit the glyph, or some other error occured.
+        ///
+        /// This is intended to be faster for repeated lookups if the GlyphRasterKey is pre-computed into a 'fast' GlyphKeyFast,
+        /// or at the very least about the same speed if no fast version is available.
+        pub inline fn add_new_glyph_fast(self: Self, glyph_key_fast: GlyphKeyFast, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection, userdata: Userdata, passed_glyph_atlas: PassedType, alloc: PassedAlloc) anyerror!GlyphLoc {
+            if (comptime ATLAS_SOURCE.USE_PASSED()) {
+                return passed_glyph_atlas.add_new_glyph_fast(glyph_key_fast, raster_size_rect, raster_rect_y_dir, userdata, alloc);
+            } else if (comptime ATLAS_SOURCE.USE_FIELD()) {
+                return self.cache.add_new_glyph_fast(glyph_key_fast, raster_size_rect, raster_rect_y_dir, userdata, alloc);
+            } else {
+                return STATIC.add_new_glyph_fast(glyph_key_fast, raster_size_rect, raster_rect_y_dir, userdata, alloc);
+            }
+        }
+
+        /// Deletes the given glyph from the atlas, returning an error if the glyph as not in the atlas, or some other error occured
+        pub inline fn delete_glyph(self: Self, glyph_key: GlyphRasterKey, passed_glyph_atlas: PassedType, alloc: PassedAlloc) anyerror!void {
+            if (comptime ATLAS_SOURCE.USE_PASSED()) {
+                return passed_glyph_atlas.delete_glyph(glyph_key, alloc);
+            } else if (comptime ATLAS_SOURCE.USE_FIELD()) {
+                return self.cache.delete_glyph(glyph_key, alloc);
+            } else {
+                return STATIC.delete_glyph(glyph_key, alloc);
+            }
+        }
+
+        /// Deletes the given glyph from the atlas, returning an error if the glyph as not in the atlas, or some other error occured
+        ///
+        /// This is intended to be faster for repeated lookups if the GlyphRasterKey is pre-computed into a 'fast' GlyphKeyFast,
+        /// or at the very least about the same speed if no fast version is available.
+        pub inline fn delete_glyph_fast(self: Self, glyph_key_fast: GlyphKeyFast, passed_glyph_atlas: PassedType, alloc: PassedAlloc) anyerror!void {
+            if (comptime ATLAS_SOURCE.USE_PASSED()) {
+                return passed_glyph_atlas.delete_glyph_fast(glyph_key_fast, alloc);
+            } else if (comptime ATLAS_SOURCE.USE_FIELD()) {
+                return self.cache.delete_glyph_fast(glyph_key_fast, alloc);
+            } else {
+                return STATIC.delete_glyph_fast(glyph_key_fast, alloc);
+            }
+        }
+
+        /// Returns the 'origin' location of the atlas, which also describes the x and y directions
+        pub inline fn atlas_origin(self: Self, passed_glyph_atlas: PassedType) XYOrigin {
+            if (comptime ATLAS_SOURCE.USE_PASSED()) {
+                return passed_glyph_atlas.atlas_origin();
+            } else if (comptime ATLAS_SOURCE.USE_FIELD()) {
+                return self.cache.atlas_origin();
+            } else {
+                return STATIC.atlas_origin();
             }
         }
     };

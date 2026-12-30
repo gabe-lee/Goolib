@@ -250,10 +250,7 @@ pub const FontSourceWithIndex = struct {
     }
 };
 
-pub const YDirection = enum {
-    Y_INCREASES_UPWARD,
-    Y_INCREASES_DOWNWARD,
-};
+pub const YDirection = Common.YDirection;
 
 pub const GlyphHinting = Flags(enum(u8) {
     // zig fmt: off

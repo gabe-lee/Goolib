@@ -1273,7 +1273,7 @@ pub fn LayeredRowPackedAtlas(
             self.packer.uninit(self.alloc.pass(alloc));
         }
 
-        pub fn claim_rect(
+        pub inline fn claim_rect(
             self: *Self,
             key: KEY,
             size: Vec,
@@ -1284,9 +1284,24 @@ pub fn LayeredRowPackedAtlas(
             alloc: PassedAlloc,
             userdata: Packer.Userdata,
         ) ?HydratedRect {
+            const hash_parts = Map.hash_parts(key);
+            return self.claim_rect_hash_parts(hash_parts, size, threshold, waste, rotation, grow, alloc, userdata);
+        }
+
+        pub fn claim_rect_hash_parts(
+            self: *Self,
+            key: KEY,
+            hash_parts: Map.HashParts,
+            size: Vec,
+            threshold: Threshold,
+            waste: WasteMode,
+            rotation: RotationMode,
+            grow: GrowMode,
+            alloc: PassedAlloc,
+            userdata: Packer.Userdata,
+        ) ?HydratedRect {
             self.lock_for_write();
             defer self.unlock_for_write();
-            const hash_parts = Map.hash_parts(key);
             assert_with_reason(!self.hash_map.contains_hash_parts(key, hash_parts), @src(), "key `{}` is already claimed in the atlas", .{key});
             const possible_rect = self.packer.claim_rect(size, threshold, waste, rotation, grow, self.alloc.pass(alloc), userdata);
             if (possible_rect) |packed_rect| {
@@ -1311,11 +1326,51 @@ pub fn LayeredRowPackedAtlas(
             return self.packer.hydrate_rect(self.hash_map.get(key));
         }
 
+        pub fn lookup_rect_if_exists_hash_parts(self: *Self, key: KEY, hash_parts: Map.HashParts) ?HydratedRect {
+            self.lock_for_read();
+            defer self.unlock_for_read();
+            if (self.hash_map.get_if_exists_key_hash_parts(key, hash_parts)) |packed_rect| {
+                return self.packer.hydrate_rect(packed_rect);
+            }
+            return null;
+        }
+
+        pub fn lookup_rect_hash_parts(self: *Self, key: KEY, hash_parts: Map.HashParts) HydratedRect {
+            self.lock_for_read();
+            defer self.unlock_for_read();
+            return self.packer.hydrate_rect(self.hash_map.get_key_hash_parts(key, hash_parts));
+        }
+
         pub fn release_rect(self: *Self, key: KEY, alloc: PassedAlloc) void {
             self.lock_for_write();
             defer self.unlock_for_write();
             const packed_rect = self.hash_map.remove_key(key);
             self.packer.release_rect(packed_rect, self.alloc.pass(alloc));
+        }
+
+        pub fn release_rect_hash_parts(self: *Self, key: KEY, hash_parts: Map.HashParts, alloc: PassedAlloc) void {
+            self.lock_for_write();
+            defer self.unlock_for_write();
+            const packed_rect = self.hash_map.remove_key_hash_parts(key, hash_parts);
+            self.packer.release_rect(packed_rect, self.alloc.pass(alloc));
+        }
+
+        pub fn release_rect_return_old(self: *Self, key: KEY, alloc: PassedAlloc) HydratedRect {
+            self.lock_for_write();
+            defer self.unlock_for_write();
+            const packed_rect = self.hash_map.remove_key(key);
+            const hydrated = self.packer.hydrate_rect(packed_rect);
+            self.packer.release_rect(packed_rect, self.alloc.pass(alloc));
+            return hydrated;
+        }
+
+        pub fn release_rect_return_old_hash_parts(self: *Self, key: KEY, hash_parts: Map.HashParts, alloc: PassedAlloc) HydratedRect {
+            self.lock_for_write();
+            defer self.unlock_for_write();
+            const packed_rect = self.hash_map.remove_key_hash_parts(key, hash_parts);
+            const hydrated = self.packer.hydrate_rect(packed_rect);
+            self.packer.release_rect(packed_rect, self.alloc.pass(alloc));
+            return hydrated;
         }
 
         pub fn add_layer(self: *Self, alloc: PassedAlloc) LAYER_IDX {

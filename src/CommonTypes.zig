@@ -762,6 +762,12 @@ pub fn BoolInt(comptime INT: type) type {
         pub inline fn invert(self: Self) Self {
             return new(!self.is_true());
         }
+        pub inline fn multiply(self: Self, val: anytype) Math.Upgraded2Numbers(INT, @TypeOf(val)).T {
+            return Math.upgrade_multiply(@backingInt(self), val);
+        }
+        pub inline fn multiply_out(self: Self, val: anytype, comptime OUT: type) OUT {
+            return Math.upgrade_multiply_out(@backingInt(self), val, OUT);
+        }
     };
 }
 
@@ -812,3 +818,53 @@ pub fn SetFn(comptime DATA_STRUCTURE: type, comptime IDX_TYPE: type, comptime EL
 pub fn SetFnUserdata(comptime DATA_STRUCTURE: type, comptime IDX_TYPE: type, comptime ELEM_TYPE: type, comptime USERDATA_TYPE: type) type {
     return fn (data: DATA_STRUCTURE, idx: IDX_TYPE, val: ELEM_TYPE, userdata: USERDATA_TYPE) DATA_STRUCTURE;
 }
+
+pub const YDirection = enum {
+    Y_INCREASES_UPWARD,
+    Y_INCREASES_DOWNWARD,
+
+    pub const Y_UP = YDirection.Y_INCREASES_UPWARD;
+    pub const Y_DOWN = YDirection.Y_INCREASES_DOWNWARD;
+};
+
+pub const XDirection = enum {
+    X_INCREASES_RIGHTWARD,
+    X_INCREASES_LEFTWARD,
+
+    pub const X_RIGHT = XDirection.X_INCREASES_RIGHTWARD;
+    pub const X_LEFT = XDirection.X_INCREASES_LEFTWARD;
+};
+
+pub const XYOrigin = enum {
+    TOP_LEFT,
+    TOP_RIGHT,
+    BOT_LEFT,
+    BOT_RIGHT,
+
+    pub fn from_dirs(x_dir_: XDirection, y_dir_: YDirection) XYOrigin {
+        return switch (x_dir_) {
+            .X_INCREASES_RIGHTWARD => switch (y_dir_) {
+                .Y_INCREASES_DOWNWARD => .TOP_LEFT,
+                .Y_INCREASES_UPWARD => .BOT_LEFT,
+            },
+            .X_INCREASES_LEFTWARD => switch (y_dir_) {
+                .Y_INCREASES_DOWNWARD => .TOP_RIGHT,
+                .Y_INCREASES_UPWARD => .BOT_RIGHT,
+            },
+        };
+    }
+
+    pub fn y_dir(self: XYOrigin) YDirection {
+        return switch (self) {
+            .TOP_LEFT, .TOP_RIGHT => YDirection.Y_INCREASES_DOWNWARD,
+            .BOT_LEFT, .BOT_RIGHT => YDirection.Y_INCREASES_UPWARD,
+        };
+    }
+
+    pub fn x_dir(self: XYOrigin) XDirection {
+        return switch (self) {
+            .TOP_LEFT, .BOT_LEFT => XDirection.X_INCREASES_RIGHTWARD,
+            .TOP_RIGHT, .BOT_RIGHT => XDirection.X_INCREASES_LEFTWARD,
+        };
+    }
+};

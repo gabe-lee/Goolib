@@ -224,17 +224,53 @@ pub fn Vec2(comptime T: type) type {
             return .from_vec(self.to_vec() + other.to_vec());
         }
 
+        pub inline fn add_component(self: Self, comptime axis: Axis, val: T) Self {
+            var out = self;
+            switch (comptime axis) {
+                .X => out.x += val,
+                .Y => out.y += val,
+            }
+            return out;
+        }
+
         pub fn subtract(self: Self, other: Self) Self {
             return .from_vec(self.to_vec() - other.to_vec());
+        }
+
+        pub inline fn subtract_component(self: Self, comptime axis: Axis, val: T) Self {
+            var out = self;
+            switch (comptime axis) {
+                .X => out.x -= val,
+                .Y => out.y -= val,
+            }
+            return out;
         }
 
         pub fn multiply(self: Self, other: Self) Self {
             return .from_vec(self.to_vec() * other.to_vec());
         }
 
+        pub inline fn multiply_component(self: Self, comptime axis: Axis, val: T) Self {
+            var out = self;
+            switch (comptime axis) {
+                .X => out.x *= val,
+                .Y => out.y *= val,
+            }
+            return out;
+        }
+
         pub fn divide(self: Self, other: Self) Self {
             assert_with_reason(!@reduce(.Or, other.to_vec() == ZERO.to_vec()), @src(), "cannot divide two vectors when one of the components of the divisor vector is 0, got divisor = {any}", .{other});
             return .from_vec(self.to_vec() / other.to_vec());
+        }
+
+        pub inline fn divide_component(self: Self, comptime axis: Axis, val: T) Self {
+            var out = self;
+            switch (comptime axis) {
+                .X => out.x /= val,
+                .Y => out.y /= val,
+            }
+            return out;
         }
 
         pub fn scale(self: Self, val: anytype) Self {
@@ -493,6 +529,15 @@ pub fn Vec2(comptime T: type) type {
 
         pub inline fn negate(self: Self) Self {
             return Self{ .x = -self.x, .y = -self.y };
+        }
+
+        pub inline fn negate_component(self: Self, comptime axis: Axis) Self {
+            var out = self;
+            switch (comptime axis) {
+                .X => out.x = -out.x,
+                .Y => out.y = -out.y,
+            }
+            return out;
         }
 
         pub inline fn equals(self: Self, other: Self) bool {

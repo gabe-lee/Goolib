@@ -65,6 +65,7 @@ const IdPool = Root.IdPool.SimpleIdPool;
 const IdPoolDef = Root.IdPool.IdPoolDef;
 const TextCommon = Root.Text.CommonTypes;
 pub const HashMapOverrides = LayeredRowPackerModule.HashMapOverrides;
+pub const XYOrigin = Common.XYOrigin;
 
 const dummy_alloc = AllocatorModule.Dummy.allocator_panic_free_noop;
 const assert_with_reason = Assert.assert_with_reason;
@@ -132,7 +133,11 @@ pub const AtlasDef = struct {
     CUSTOM_HASH: ?fn (GlyphRasterKey) u64,
     /// An override replacement for `GlyphRasterKey.eql()`
     CUSTOM_KEYS_EQUAL: ?fn (GlyphRasterKey, GlyphRasterKey) bool,
-    HASH_MAP_OVERRIDES: HashMapOverrides,
+    HASH_MAP_OVERRIDES: HashMapOverrides = .{},
+    ATLAS_WASTE_MODE: LayeredRowPackerModule.WasteMode = .LEAST_WASTE,
+    GLYPH_ROTATION_MODE: LayeredRowPackerModule.RotationMode = .DO_NOT_ALLOW_ROTATION,
+    ATLAS_GROW_MODE: LayeredRowPackerModule.GrowMode = .NEVER_ADD_LAYERS,
+    ATLAS_ORIGIN: XYOrigin,
 
     pub fn PACKED_USERDATA(comptime self: AtlasDef) type {
         return struct {
@@ -164,9 +169,15 @@ pub const AtlasDef = struct {
             .USERDATA_TYPE = self.PACKED_USERDATA(),
         };
     }
+
+    pub fn ATLAS_TRESHOLD(comptime self: AtlasDef) type {
+        const HASH = if (self.CUSTOM_HASH) |FN| FN else GlyphRasterKey.hash;
+        const KEY_EQL = if (self.CUSTOM_KEYS_EQUAL) |FN| FN else GlyphRasterKey.eql;
+        return LayeredRowPackedAtlas(GlyphRasterKey, HASH, KEY_EQL, self.HASH_MAP_OVERRIDES, self.PACKER_DEF()).Threshold;
+    }
 };
 
-pub fn LayerdRowPackerGlyphAtlas(comptime DEF: AtlasDef) type {
+pub fn LayerdRowPackerGlyphAtlas(comptime DEF: AtlasDef, comptime SNUG_FIT_THRESHOLD: DEF.ATLAS_TRESHOLD()) type {
     if (comptime DEF.GLYPH_STABLE_ID_TYPE) |ID| {
         ct_assert_with_reason(Type.type_is_unsigned_int(ID), @src(), "`GLYPH_STABLE_ID_TYPE` must be an unsigned integer type if included, got {s}", .{@typeName(ID)});
     }
@@ -207,7 +218,19 @@ pub fn LayerdRowPackerGlyphAtlas(comptime DEF: AtlasDef) type {
         pub const PackedRect = Atlas.PackedRect;
         pub const RasterRect = Rect2(DEF.RASTER_SIZE_TYPE);
         pub const GlyphLoc = GlyphLocation(DEF.ATLAS_SIZE_TYPE, DEF.LAYER_IDX, Userdata);
-        // pub const PackedAABB = Atlas.PackedAABB;
+        pub const GlyphKeyFast = struct {
+            key: GlyphRasterKey,
+            hash_parts: Atlas.Map.HashParts,
+        };
+        pub const GlyphAtlasSourceTypeDef = AtlasTypeDef{
+            .ATLAS_ALLOC_SOURCE = DEF.ALLOC_SOURCE,
+            .ATLAS_SIZE_TYPE = DEF.ATLAS_SIZE_TYPE,
+            .GLYPH_KEY_FAST_TYPE = GlyphKeyFast,
+            .GLYPH_USERDATA = Userdata,
+            .LAYER_TYPE = DEF.LAYER_IDX,
+            .OFFSET_SIZE_TYPE = DEF.OFFSET_SIZE_TYPE,
+            .RASTER_SIZE_TYPE = DEF.RASTER_SIZE_TYPE,
+        };
 
         /// The atlas that holds the glyph locations
         altas: Atlas = .{},
@@ -221,15 +244,58 @@ pub fn LayerdRowPackerGlyphAtlas(comptime DEF: AtlasDef) type {
             atlas_hole_tracker_init_cap: 0,
             atlas_initial_region: Rect,
             atlas_default_height_fit_threshold: AtlasThresholdVal = .threshold_val(0.8, 6),
+            stable_id_pool_cap: if (USE_STABLE_ID) GlyphStableId else void = if (USE_STABLE_ID) 0 else {},
             io: LockIo = LockIoInit,
         };
 
         pub fn init(self: *Self, opts: InitOptions) void {
             self.altas.init(opts.atlas_hash_map_init_cap, opts.atlas_row_packer_init_cap, opts.atlas_hole_tracker_init_cap, opts.atlas_initial_region, opts.atlas_default_height_fit_threshold, opts.atlas_alloc_init, opts.io);
+            if (comptime USE_STABLE_ID) self.stable_id_pool.init_cap(opts.stable_id_pool_cap, opts.atlas_alloc_init);
         }
 
         pub fn uninit(self: *Self, atlas_alloc: AtlasAllocPassed) void {
+            if (comptime USE_STABLE_ID) self.stable_id_pool.uninit(atlas_alloc);
             self.altas.uninit(atlas_alloc);
+        }
+
+        inline fn hydrated_to_glyph_loc(hydrated: Atlas.HydratedRect) GlyphLoc {
+            return GlyphLoc{
+                .layer = hydrated.layer_idx,
+                .rect_is_rotated = hydrated.is_rotated,
+                .rect = hydrated.rect,
+                .min_pos_to_pen_pos = hydrated.userdata.min_pos_to_pen_pos,
+                .userdata = Userdata{
+                    .stable_id = hydrated.userdata.stable_id,
+                    .extra = hydrated.userdata.extra,
+                },
+            };
+        }
+
+        /// A method that pre-computes the glyph_key hash parts for faster repeated queries
+        pub fn fast_glyph_key_id(_: *const Self, glyph_key: GlyphRasterKey) GlyphKeyFast {
+            return .{
+                .key = glyph_key,
+                .hash_parts = Atlas.Map.hash_parts(glyph_key),
+            };
+        }
+
+        /// Sets the userdata value on the glyph. Returns an error if the glyph didn't exist in the atlas, or some other error occured.
+        ///
+        /// NOTE: This DOES NOT set the `stable_id` field
+        pub fn set_userdata(self: *const Self, glyph_key: GlyphRasterKey, userdata: Userdata) anyerror!void {
+            const ptr = self.altas.hash_map.get_ptr(glyph_key);
+            ptr.userdata.extra = userdata.extra;
+        }
+
+        /// Sets the userdata value on the glyph. Returns an error if the glyph didn't exist in the atlas, or some other error occured.
+        ///
+        /// NOTE: This DOES NOT set the `stable_id` field
+        ///
+        /// This method is slightly faster if you have a cached `GlyphKeyFast` and need to check for an existing glyph location, then immediately add a new glyph
+        /// if it doesn't exist, then possibly set userdata.
+        pub fn set_userdata_fast(self: *const Self, glyph_key_fast: GlyphKeyFast, userdata: Userdata) anyerror!void {
+            const ptr = self.altas.hash_map.get_ptr_key_hash_parts(glyph_key_fast.key, glyph_key_fast.hash_parts);
+            ptr.userdata.extra = userdata.extra;
         }
 
         /// Return the glyph location for a given glyph raster key, if it already exists in the atlas.
@@ -237,35 +303,100 @@ pub fn LayerdRowPackerGlyphAtlas(comptime DEF: AtlasDef) type {
         ///
         /// Glyph locations are always oriented with the 'min_position' of the rect as the top-left corner, with y values increasing
         /// in the downward direction.
-        pub inline fn get_existing_glyph_location(self: *const Self, glyph_key: GlyphRasterKey) ?GlyphLoc {
+        pub fn get_existing_glyph_location(self: *const Self, glyph_key: GlyphRasterKey) ?GlyphLoc {
             const hydrated_rect_or_null = self.altas.lookup_rect_if_exists(glyph_key);
             if (hydrated_rect_or_null) |hydrated_rect| {
-                return GlyphLoc{
-                    .layer = hydrated_rect.layer_idx,
-                    .rect = hydrated_rect.rect,
-                    .min_pos_to_pen_pos = hydrated_rect.userdata.min_pos_to_pen_pos,
-                    .userdata = Userdata{
-                        .stable_id = hydrated_rect.userdata.stable_id,
-                        .extra = hydrated_rect.userdata.extra,
-                    },
-                };
+                return hydrated_to_glyph_loc(hydrated_rect);
+            }
+            return null;
+        }
+
+        /// Return the glyph location for a given glyph raster key, if it already exists in the atlas.
+        /// It is intended that this method is queried first before doing any rasteriaization sizing/caluculation
+        ///
+        /// Glyph locations are always oriented with the 'min_position' of the rect as the top-left corner, with y values increasing
+        /// in the downward direction.
+        ///
+        /// This method is slightly faster if you have a cached `GlyphKeyFast` and need to check for an existing glyph location, then immediately add a new glyph
+        /// if it doesn't exist, then possibly set userdata.
+        pub fn get_existing_glyph_location_fast(self: *const Self, glyph_key_fast: GlyphKeyFast) ?GlyphLoc {
+            const hydrated_rect_or_null = self.altas.lookup_rect_if_exists_hash_parts(glyph_key_fast.key, glyph_key_fast.hash_parts);
+            if (hydrated_rect_or_null) |hydrated_rect| {
+                return hydrated_to_glyph_loc(hydrated_rect);
             }
             return null;
         }
 
         /// Return the location of a new atlas location for a given glyph raster key and the raster size that results from the
-        /// rasterization process of the key. Strictly speaking, the implementation MAY choose to check whether the glyph key already exists
-        /// in the atlas and return that location, but it is intended that `get_existing_glyph_location` is queried first and that result is used
-        /// if it exists, and as such it is generally more efficient for an implementation to assume that if this method is called,
-        /// the glyph raster key DOES NOT exist in the atlas.
+        /// rasterization process of the key. This implementation requires that the key MUST NOT exist in the atlas when this is called.
         ///
         /// Glyph locations are always oriented with the 'min_position' of the rect as the top-left corner, with y values increasing
         /// in the downward direction.
         ///
         /// If this returns an error, it means space for the glyph could not be found in the atlas, and/or the atlas does not
         /// have the ability to expand itself to fit the glyph, or some other error occured.
-        pub inline fn add_new_glyph(self: Self, glyph_key: GlyphRasterKey, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection, userdata: Userdata) anyerror!GlyphLoc {
-            // TODO
+        pub fn add_new_glyph(self: *Self, glyph_key: GlyphRasterKey, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection, userdata: Userdata, passed_alloc: AtlasAllocPassed) anyerror!GlyphLoc {
+            const fast = GlyphKeyFast{
+                .key = glyph_key,
+                .hash_parts = Atlas.Map.hash_parts(glyph_key),
+            };
+            self.add_new_glyph_fast(fast, raster_size_rect, raster_rect_y_dir, userdata, passed_alloc);
+        }
+
+        /// Return the location of a new atlas location for a given glyph raster key and the raster size that results from the
+        /// rasterization process of the key. This implementation requires that the key MUST NOT exist in the atlas when this is called.
+        ///
+        /// Glyph locations are always oriented with the 'min_position' of the rect as the top-left corner, with y values increasing
+        /// in the downward direction.
+        ///
+        /// If this returns an error, it means space for the glyph could not be found in the atlas, and/or the atlas does not
+        /// have the ability to expand itself to fit the glyph, or some other error occured.
+        ///
+        /// This method is slightly faster if you you have a cached `GlyphKeyFast` and need to check for an existing glyph location, then immediately add a new glyph
+        /// if it doesn't exist, then possibly set userdata.
+        pub fn add_new_glyph_fast(self: *Self, glyph_key_fast: GlyphKeyFast, raster_size_rect: RasterRect, raster_rect_y_dir: YDirection, userdata: Userdata, passed_alloc: AtlasAllocPassed) anyerror!GlyphLoc {
+            const size = raster_size_rect.size.change_component_type(DEF.ATLAS_SIZE_TYPE);
+            const raster_rect_normalized = raster_size_rect.convert_origin_pos_inclusive_rt_ct(XYOrigin.from_dirs(.X_INCREASES_RIGHTWARD, raster_rect_y_dir), DEF.ATLAS_ORIGIN, RasterRect.ExtentInclusivity.extent_excluded_with_unit(1));
+            const min_pos_to_pen_pos_raster = raster_rect_normalized.pos.negate();
+            const min_pos_to_pen_pos = min_pos_to_pen_pos_raster.change_component_type(DEF.OFFSET_SIZE_TYPE);
+            const id: GlyphStableId = if (USE_STABLE_ID) self.stable_id_pool.claim() else {};
+            const packed_userdata = PackUserdata{
+                .extra = userdata,
+                .stable_id = id,
+                .min_pos_to_pen_pos = min_pos_to_pen_pos,
+            };
+            const claimed_or_null = self.altas.claim_rect_hash_parts(glyph_key_fast.key, glyph_key_fast.hash_parts, size, SNUG_FIT_THRESHOLD, DEF.ATLAS_WASTE_MODE, DEF.GLYPH_ROTATION_MODE, DEF.ATLAS_GROW_MODE, passed_alloc, packed_userdata);
+            if (claimed_or_null) |claimed| {
+                return hydrated_to_glyph_loc(claimed);
+            }
+            return error.GLYPH_ATLAS_FAILED_TO_CLAIM_RECT;
+        }
+
+        /// Deletes the given glyph from the atlas, returning an error if the glyph as not in the atlas, or some other error occured
+        pub fn delete_glyph(self: *Self, glyph_key: GlyphRasterKey, passed_alloc: AtlasAllocPassed) anyerror!void {
+            if (comptime USE_STABLE_ID) {
+                const removed = self.altas.release_rect_return_old(glyph_key, passed_alloc);
+                self.stable_id_pool.release(removed.userdata.stable_id, passed_alloc);
+            } else {
+                self.altas.release_rect(glyph_key, passed_alloc);
+            }
+        }
+
+        /// Deletes the given glyph from the atlas, returning an error if the glyph as not in the atlas, or some other error occured
+        ///
+        /// This method is slightly faster if you have a cached `GlyphKeyFast`
+        pub fn delete_glyph_fast(self: *Self, glyph_key_fast: GlyphKeyFast, passed_alloc: AtlasAllocPassed) anyerror!void {
+            if (comptime USE_STABLE_ID) {
+                const removed = self.altas.release_rect_return_old_hash_parts(glyph_key_fast.key, glyph_key_fast.hash_parts, passed_alloc);
+                self.stable_id_pool.release(removed.userdata.stable_id, passed_alloc);
+            } else {
+                self.altas.release_rect_hash_parts(glyph_key_fast, passed_alloc);
+            }
+        }
+
+        /// Returns the 'origin' location of the atlas, which also describes the x and y directions
+        pub fn atlas_origin(_: *const Self) XYOrigin {
+            return DEF.ATLAS_ORIGIN;
         }
     };
 }
