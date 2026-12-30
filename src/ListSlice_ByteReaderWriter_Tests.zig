@@ -2448,6 +2448,7 @@ test "ByteReaderWriter -> oversized counts and zero-sized types are safe" {
 }
 
 const NarrowEnum = enum(u12) { A = 0, B = 0x0ABC };
+const SignedNarrowEnum = enum(i5) { NEG = -7, POS = 6 };
 const SparseEnum = enum(u8) { A = 1, B = 7 };
 const NarrowPacked = packed struct(u24) { a: u12, b: u12 };
 
@@ -3006,5 +3007,188 @@ test "ByteReaderWriter -> trusted settings across quantities, usages, and modes"
         const res = try rws.read(.COPY, .bytes(), .UNTIL_DELIMITER_INCLUDED, 9, .AT_READ_POS, {}, .native_endian_byte_order, TrustedStream, .ADVANCE_READ_POS, .STREAM_IN_EXTRA_DATA_IF_NEEDED, .{ .dest = &out });
         try Test.expect_equal_src(res.bytes, 6, @src(), "trusted stream delimiter bytes", .{});
         try Test.expect_slices_equal_t_src(u8, out[0..6], &.{ 2, 3, 4, 5, 6, 9 }, @src(), "trusted stream delimiter data", .{});
+    }
+}
+
+test "ByteReaderWriter -> chunked canonical scalars match scalar reference" {
+    const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const RW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_WRITER_FIXED });
+    const LANES = std.simd.suggestVectorLength(u8) orelse 1;
+    const COUNT = LANES * 2 + 3;
+    const Values = struct {
+        bools: [COUNT]bool,
+        unsigned_narrow: [COUNT]u3,
+        signed_narrow: [COUNT]i5,
+        words: [COUNT]u12,
+        narrow_enums: [COUNT]NarrowEnum,
+        signed_narrow_enums: [COUNT]SignedNarrowEnum,
+        sparse_enums: [COUNT]SparseEnum,
+
+        fn init() @This() {
+            var self: @This() = undefined;
+            for (0..COUNT) |i| {
+                self.bools[i] = i % 3 == 0;
+                self.unsigned_narrow[i] = @intCast((i * 5) % 8);
+                self.signed_narrow[i] = @intCast(@as(isize, @intCast(i % 31)) - 15);
+                self.words[i] = @intCast((i * 257) & 0x0FFF);
+                self.narrow_enums[i] = if (i % 2 == 0) .A else .B;
+                self.signed_narrow_enums[i] = if (i % 2 == 0) .NEG else .POS;
+                self.sparse_enums[i] = if (i % 3 == 0) .A else .B;
+            }
+            return self;
+        }
+    };
+
+    const Harness = struct {
+        fn write_chunked(rw: *RW, values: *const Values, comptime ENC: BRW.OpEncoding) !void {
+            _ = try rw.write_n_types(bool, ENC, COUNT, &values.bools);
+            _ = try rw.write_n_types(u3, ENC, COUNT, &values.unsigned_narrow);
+            _ = try rw.write_n_types(i5, ENC, COUNT, &values.signed_narrow);
+            _ = try rw.write_n_types(u12, ENC, COUNT, &values.words);
+            _ = try rw.write_n_types(NarrowEnum, ENC, COUNT, &values.narrow_enums);
+            _ = try rw.write_n_types(SignedNarrowEnum, ENC, COUNT, &values.signed_narrow_enums);
+            _ = try rw.write_n_types(SparseEnum, ENC, COUNT, &values.sparse_enums);
+        }
+
+        fn write_scalar(rw: *RW, values: *const Values, comptime ENC: BRW.OpEncoding) !void {
+            for (&values.bools) |*v| _ = try rw.write_type(bool, ENC, v);
+            for (&values.unsigned_narrow) |*v| _ = try rw.write_type(u3, ENC, v);
+            for (&values.signed_narrow) |*v| _ = try rw.write_type(i5, ENC, v);
+            for (&values.words) |*v| _ = try rw.write_type(u12, ENC, v);
+            for (&values.narrow_enums) |*v| _ = try rw.write_type(NarrowEnum, ENC, v);
+            for (&values.signed_narrow_enums) |*v| _ = try rw.write_type(SignedNarrowEnum, ENC, v);
+            for (&values.sparse_enums) |*v| _ = try rw.write_type(SparseEnum, ENC, v);
+        }
+
+        fn read_strict(rw: *RW, comptime ENC: BRW.OpEncoding) !Values {
+            const Strict: BRW.ExtraReadSettings = .{ .strict_booleans = true, .strict_non_byte_width_ints = true };
+            var out: Values = undefined;
+            _ = try rw.read(.COPY, .types(bool), .EXACTLY, COUNT, .AT_READ_POS, {}, ENC, Strict, .ADVANCE_READ_POS, {}, .{ .dest = &out.bools });
+            _ = try rw.read(.COPY, .types(u3), .EXACTLY, COUNT, .AT_READ_POS, {}, ENC, Strict, .ADVANCE_READ_POS, {}, .{ .dest = &out.unsigned_narrow });
+            _ = try rw.read(.COPY, .types(i5), .EXACTLY, COUNT, .AT_READ_POS, {}, ENC, Strict, .ADVANCE_READ_POS, {}, .{ .dest = &out.signed_narrow });
+            _ = try rw.read(.COPY, .types(u12), .EXACTLY, COUNT, .AT_READ_POS, {}, ENC, Strict, .ADVANCE_READ_POS, {}, .{ .dest = &out.words });
+            _ = try rw.read(.COPY, .types(NarrowEnum), .EXACTLY, COUNT, .AT_READ_POS, {}, ENC, Strict, .ADVANCE_READ_POS, {}, .{ .dest = &out.narrow_enums });
+            _ = try rw.read(.COPY, .types(SignedNarrowEnum), .EXACTLY, COUNT, .AT_READ_POS, {}, ENC, Strict, .ADVANCE_READ_POS, {}, .{ .dest = &out.signed_narrow_enums });
+            _ = try rw.read(.COPY, .types(SparseEnum), .EXACTLY, COUNT, .AT_READ_POS, {}, ENC, Strict, .ADVANCE_READ_POS, {}, .{ .dest = &out.sparse_enums });
+            return out;
+        }
+    };
+
+    const values = Values.init();
+    inline for ([_]BRW.OpEncoding{ .LITTLE_ENDIAN, .BIG_ENDIAN }) |enc| {
+        var chunked_buf: [1024]u8 = undefined;
+        var chunked_list = L.from_slice_set_empty(chunked_buf[0..]);
+        var chunked_writer = RW.init(&chunked_list, {}, {}, .{});
+        try Harness.write_chunked(&chunked_writer, &values, enc);
+
+        var scalar_buf: [1024]u8 = undefined;
+        var scalar_list = L.from_slice_set_empty(scalar_buf[0..]);
+        var scalar_writer = RW.init(&scalar_list, {}, {}, .{});
+        try Harness.write_scalar(&scalar_writer, &values, enc);
+        try std.testing.expectEqualSlices(u8, scalar_list.zig_slice(0, scalar_list.get_len()), chunked_list.zig_slice(0, chunked_list.get_len()));
+
+        var reader = RW.init(&chunked_list, {}, {}, .{});
+        const decoded = try Harness.read_strict(&reader, enc);
+        try std.testing.expectEqualSlices(bool, &values.bools, &decoded.bools);
+        try std.testing.expectEqualSlices(u3, &values.unsigned_narrow, &decoded.unsigned_narrow);
+        try std.testing.expectEqualSlices(i5, &values.signed_narrow, &decoded.signed_narrow);
+        try std.testing.expectEqualSlices(u12, &values.words, &decoded.words);
+        try std.testing.expectEqualSlices(NarrowEnum, &values.narrow_enums, &decoded.narrow_enums);
+        try std.testing.expectEqualSlices(SignedNarrowEnum, &values.signed_narrow_enums, &decoded.signed_narrow_enums);
+        try std.testing.expectEqualSlices(SparseEnum, &values.sparse_enums, &decoded.sparse_enums);
+    }
+}
+
+test "ByteReaderWriter -> chunked canonical validation preserves lenient values and exact errors" {
+    const L = ListNotAllocatedAdvanced(u8, .WHOLE_STRUCTS, .SERIAL_INDEXES);
+    const RW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_FIXED });
+    const LANES = std.simd.suggestVectorLength(u8) orelse 1;
+    const COUNT = LANES * 2 + 3;
+    const BAD = LANES + 1;
+    const Strict: BRW.ExtraReadSettings = .{ .strict_booleans = true, .strict_non_byte_width_ints = true };
+
+    // Lenient bool chunks normalize every nonzero byte without reading bool-vector storage.
+    {
+        var raw: [COUNT]u8 = undefined;
+        for (&raw, 0..) |*v, i| v.* = switch (i % 4) {
+            0 => 0,
+            1 => 1,
+            2 => 2,
+            else => 0xFF,
+        };
+        var list = L.from_slice_set_empty(raw[0..]);
+        list.set_len(raw.len);
+        var reader = RW.init(&list, {}, {}, .{});
+        var out: [COUNT]bool = undefined;
+        _ = try reader.read_n_types(bool, .LITTLE_ENDIAN, COUNT, &out);
+        for (raw, out) |byte, value| try std.testing.expectEqual(byte != 0, value);
+    }
+
+    // Lenient narrow reads discard every padding bit in both wire orders.
+    inline for ([_]BRW.OpEncoding{ .LITTLE_ENDIAN, .BIG_ENDIAN }) |enc| {
+        var raw: [COUNT]u8 = @splat(if (enc == .LITTLE_ENDIAN) 0xF8 else 0x1F);
+        var list = L.from_slice_set_empty(raw[0..]);
+        list.set_len(raw.len);
+        var reader = RW.init(&list, {}, {}, .{});
+        var out: [COUNT]u3 = undefined;
+        _ = try reader.read_n_types(u3, enc, COUNT, &out);
+        for (out) |value| try std.testing.expectEqual(@as(u3, 0), value);
+    }
+
+    // The second bool chunk fails: prior values are decoded, later values remain untouched,
+    // and scalar fallback reports the original element index.
+    {
+        var raw: [COUNT]u8 = @splat(0);
+        raw[BAD] = 2;
+        var list = L.from_slice_set_empty(raw[0..]);
+        list.set_len(raw.len);
+        var reader = RW.init(&list, {}, {}, .{});
+        var out: [COUNT]bool = @splat(true);
+        try std.testing.expectError(error.BYTE_READER_INVALID_BOOL_VALUE, reader.read(.COPY, .types(bool), .EXACTLY, COUNT, .AT_READ_POS, {}, .LITTLE_ENDIAN, Strict, .ADVANCE_READ_POS, {}, .{ .dest = &out }));
+        try std.testing.expectEqual(@as(u32, BAD), reader.err_info.?.count.elements_read);
+        try std.testing.expectEqual(@as(u32, BAD), reader.err_info.?.count.bytes_read);
+        try std.testing.expectEqual(false, out[0]);
+        try std.testing.expectEqual(true, out[BAD + 1]);
+        try std.testing.expectEqual(@as(u32, 0), reader.local_read_pos);
+    }
+
+    // Narrow padding failures use the high unused bits in little-endian order and the low
+    // unused bits in big-endian order.
+    inline for ([_]BRW.OpEncoding{ .LITTLE_ENDIAN, .BIG_ENDIAN }) |enc| {
+        var raw: [COUNT]u8 = @splat(0);
+        raw[BAD] = if (enc == .LITTLE_ENDIAN) 0x80 else 0x01;
+        var list = L.from_slice_set_empty(raw[0..]);
+        list.set_len(raw.len);
+        var reader = RW.init(&list, {}, {}, .{});
+        var out: [COUNT]u3 = @splat(7);
+        try std.testing.expectError(error.BYTE_READER_NON_CANONICAL_PADDING_BITS, reader.read(.COPY, .types(u3), .EXACTLY, COUNT, .AT_READ_POS, {}, enc, Strict, .ADVANCE_READ_POS, {}, .{ .dest = &out }));
+        try std.testing.expectEqual(@as(u32, BAD), reader.err_info.?.count.elements_read);
+        try std.testing.expectEqual(@as(u32, BAD), reader.err_info.?.count.bytes_read);
+        try std.testing.expectEqual(@as(u3, 7), out[BAD + 1]);
+    }
+
+    // Full-width and narrow exhaustive enums both fall back at the exact invalid tag.
+    {
+        var raw: [COUNT]u8 = @splat(1);
+        raw[BAD] = 3;
+        var list = L.from_slice_set_empty(raw[0..]);
+        list.set_len(raw.len);
+        var reader = RW.init(&list, {}, {}, .{});
+        var out: [COUNT]SparseEnum = @splat(.B);
+        try std.testing.expectError(error.BYTE_READER_INVALID_ENUM_VALUE, reader.read_n_types(SparseEnum, .LITTLE_ENDIAN, COUNT, &out));
+        try std.testing.expectEqual(@as(u32, BAD), reader.err_info.?.count.elements_read);
+        try std.testing.expectEqual(SparseEnum.B, out[BAD + 1]);
+    }
+    {
+        var raw: [COUNT * 2]u8 = @splat(0);
+        raw[BAD * 2] = 1;
+        var list = L.from_slice_set_empty(raw[0..]);
+        list.set_len(raw.len);
+        var reader = RW.init(&list, {}, {}, .{});
+        var out: [COUNT]NarrowEnum = @splat(.B);
+        try std.testing.expectError(error.BYTE_READER_INVALID_ENUM_VALUE, reader.read_n_types(NarrowEnum, .LITTLE_ENDIAN, COUNT, &out));
+        try std.testing.expectEqual(@as(u32, BAD), reader.err_info.?.count.elements_read);
+        try std.testing.expectEqual(@as(u32, BAD * 2), reader.err_info.?.count.bytes_read);
+        try std.testing.expectEqual(NarrowEnum.B, out[BAD + 1]);
     }
 }

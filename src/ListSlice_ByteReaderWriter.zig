@@ -489,6 +489,64 @@ fn typed_io_info(comptime T: type) TypedIoInfo {
     };
 }
 
+/// Full-width scalar integers and floats can be byte-swapped in SIMD-sized groups. Narrow
+/// values are excluded because their storage bytes are not their canonical wire bytes.
+fn can_bulk_reverse_scalar(comptime T: type) bool {
+    return switch (@typeInfo(T)) {
+        .int => |info| info.bits >= 8 and @sizeOf(T) * 8 == info.bits,
+        .float => |info| info.bits >= 16 and @sizeOf(T) * 8 == info.bits,
+        .bool => @sizeOf(T) == 1,
+        .@"enum" => blk: {
+            const info = typed_as_uint_info(T);
+            break :blk info.CAN_TREAT_AS_UINT and info.UINT_VALUE_BITS >= 8 and info.UINT_VALUE_BITS == @sizeOf(T) * 8;
+        },
+        else => false,
+    };
+}
+
+fn ScalarStorageUint(comptime T: type) type {
+    return switch (@typeInfo(T)) {
+        .bool => u8,
+        .int, .@"enum" => @Int(.unsigned, @sizeOf(T) * 8),
+        else => @Int(.unsigned, @bitSizeOf(T)),
+    };
+}
+
+fn ReverseScalarInfo(comptime T: type) type {
+    const UInt = ScalarStorageUint(T);
+    const SUGGESTED_LANES = std.simd.suggestVectorLength(UInt) orelse 1;
+    return struct {
+        const VecU = @Vector(SUGGESTED_LANES, UInt);
+        const LANES = SUGGESTED_LANES;
+    };
+}
+
+/// Small canonical values whose wire and storage strides match can be processed directly in
+/// unsigned byte/word vectors. Wider narrow values require gather/pack shuffles instead.
+fn can_chunk_canonical_scalar(comptime T: type) bool {
+    const IO = typed_io_info(T);
+    if (IO.kind != .CANONICAL or IO.elem_count != 1) return false;
+    if (IO.leaf_wire_bytes != IO.leaf_storage_bytes or IO.leaf_wire_bytes > 2) return false;
+    return switch (@typeInfo(T)) {
+        .bool, .int, .@"enum" => true,
+        else => false,
+    };
+}
+
+fn can_chunk_narrow_write(comptime T: type) bool {
+    return can_chunk_canonical_scalar(T) and typed_io_info(T).needs_write_masking;
+}
+
+fn canonical_needs_sign_extension(comptime T: type) bool {
+    const IO = typed_io_info(T);
+    if (IO.value_bits == IO.leaf_wire_bytes * 8) return false;
+    return switch (@typeInfo(T)) {
+        .int => |info| info.signedness == .signed,
+        .@"enum" => |info| @typeInfo(info.tag_type).int.signedness == .signed,
+        else => false,
+    };
+}
+
 /// The unsigned integer type carrying exactly a leaf type's value bits.
 fn LeafUint(comptime LEAF: type) type {
     const info: TypedAsUintInfo = comptime typed_as_uint_info(LEAF);
@@ -2447,6 +2505,106 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             return .{ .value = .{ .v = tmp, .bytes = pos - start_pos } };
         }
 
+        /// Reads small canonical scalar values in suggested SIMD chunks. Validation failures
+        /// rerun only the current chunk through `load_static_value_at`, preserving exact errors
+        /// and diagnostics. Valid chunks are stored as their native integer representation.
+        fn read_canonical_scalars(
+            self: *Self,
+            comptime T: type,
+            dest: [*]T,
+            count: IDX,
+            start_pos: IDX,
+            comptime WIRE_ENDIAN: EndianAlias,
+            comptime EXTRA: ExtraReadSettings,
+            comptime OP: Op,
+        ) anyerror!void {
+            const IO = typed_io_info(T);
+            const INFO = ReverseScalarInfo(T);
+            const UInt = ScalarStorageUint(T);
+            const Shift = std.math.Log2Int(UInt);
+            const VecShift = @Vector(INFO.LANES, Shift);
+            const ValidBits = @Int(.unsigned, INFO.LANES);
+            const STORAGE_BITS = IO.leaf_wire_bytes * 8;
+            const PAD: UInt = @intCast(STORAGE_BITS - IO.value_bits);
+            const VALUE_MASK: UInt = if (PAD == 0) math.maxInt(UInt) else (@as(UInt, 1) << @intCast(IO.value_bits)) - 1;
+            const PAD_MASK: UInt = if (PAD == 0) 0 else (@as(UInt, 1) << @intCast(PAD)) - 1;
+            const T_SIZE: IDX = @intCast(IO.leaf_wire_bytes);
+            const LANES: IDX = @intCast(INFO.LANES);
+            const CHUNK_BYTES: IDX = LANES * T_SIZE;
+            var i: IDX = 0;
+
+            if (comptime can_chunk_canonical_scalar(T) and INFO.LANES > 1) {
+                while (count - i >= LANES) : (i += LANES) {
+                    var raw: INFO.VecU = undefined;
+                    self.read_to_dest_at(start_pos + i * T_SIZE, CHUNK_BYTES, @ptrCast(&raw), .SAME_ORDER);
+                    if (comptime WIRE_ENDIAN.order_to_native() == .REVERSE) {
+                        raw = @byteSwap(raw);
+                    }
+                    var invalid_bits: ValidBits = 0;
+                    var values = raw;
+                    if (comptime IO.is_bool) {
+                        if (comptime EXTRA.need_strict_booleans(FORCE_STRICT_READS)) {
+                            const invalid = raw > @as(INFO.VecU, @splat(1));
+                            invalid_bits |= @bitCast(invalid);
+                        }
+                        values = @select(UInt, raw != @as(INFO.VecU, @splat(0)), @as(INFO.VecU, @splat(1)), @as(INFO.VecU, @splat(0)));
+                    } else {
+                        if (comptime PAD != 0) {
+                            if (comptime WIRE_ENDIAN == .little) {
+                                if (comptime EXTRA.need_strict_non_byte_width_ints(FORCE_STRICT_READS)) {
+                                    const invalid = (raw >> @as(VecShift, @splat(@intCast(IO.value_bits)))) != @as(INFO.VecU, @splat(0));
+                                    invalid_bits |= @bitCast(invalid);
+                                }
+                                values = raw & @as(INFO.VecU, @splat(VALUE_MASK));
+                            } else {
+                                if (comptime EXTRA.need_strict_non_byte_width_ints(FORCE_STRICT_READS)) {
+                                    const invalid = (raw & @as(INFO.VecU, @splat(PAD_MASK))) != @as(INFO.VecU, @splat(0));
+                                    invalid_bits |= @bitCast(invalid);
+                                }
+                                values = raw >> @as(VecShift, @splat(@intCast(PAD)));
+                            }
+                        }
+                        if (comptime IO.enum_needs_validation) {
+                            const ENM = @typeInfo(T).@"enum";
+                            var valid_bits: ValidBits = 0;
+                            inline for (ENM.field_values) |fval| {
+                                const fv: ENM.tag_type = @intCast(fval);
+                                const tag: UInt = if (@typeInfo(ENM.tag_type).int.signedness == .signed)
+                                    @intCast(@as(LeafUint(T), @bitCast(fv)))
+                                else
+                                    @intCast(fv);
+                                const matches = values == @as(INFO.VecU, @splat(tag));
+                                valid_bits |= @bitCast(matches);
+                            }
+                            if (valid_bits != math.maxInt(ValidBits)) invalid_bits = 1;
+                        }
+                        if (comptime canonical_needs_sign_extension(T)) {
+                            const SIGN_BIT: UInt = @as(UInt, 1) << @intCast(IO.value_bits - 1);
+                            const SIGN_MASK: UInt = math.maxInt(UInt) ^ VALUE_MASK;
+                            const negative = (values & @as(INFO.VecU, @splat(SIGN_BIT))) != @as(INFO.VecU, @splat(0));
+                            values = @select(UInt, negative, values | @as(INFO.VecU, @splat(SIGN_MASK)), values);
+                        }
+                    }
+                    if (invalid_bits != 0) break;
+                    const dest_vec: *align(1) INFO.VecU = @ptrCast(dest + @as(usize, @intCast(i)));
+                    dest_vec.* = values;
+                }
+            }
+
+            while (i < count) : (i += 1) {
+                const loaded = self.load_static_value_at(T, start_pos + i * T_SIZE, WIRE_ENDIAN, false, EXTRA);
+                switch (loaded) {
+                    .value => |v| dest[@intCast(i)] = v.v,
+                    .stream_error => |e| return self.make_error(OP, Error.BYTE_READER_STREAM_ERROR, .stream_read_error(e), counts_from(i * T_SIZE, i), void),
+                    .invalid_bool => |info| return self.make_error(OP, Error.BYTE_READER_INVALID_BOOL_VALUE, .invalid_bool_value(info), counts_from(i * T_SIZE, i), void),
+                    .invalid_enum => |info| return self.make_error(OP, Error.BYTE_READER_INVALID_ENUM_VALUE, .invalid_enum_value(info), counts_from(i * T_SIZE, i), void),
+                    .non_canonical_padding => |info| return self.make_error(OP, Error.BYTE_READER_NON_CANONICAL_PADDING_BITS, .non_canonical_padding_bits(info), counts_from(i * T_SIZE, i), void),
+                    .varint_too_large, .overlong_varint => unreachable,
+                    .out_of_data, .out_of_limit, .out_of_write => return self.make_error(OP, Error.BYTE_READER_OUT_OF_DATA, .out_of_data_to_read(.from(self, start_pos + i * T_SIZE, 1, 0, false, 0)), counts_from(i * T_SIZE, i), void),
+                }
+            }
+        }
+
         /// Decodes one varint element of type `T` starting at `start_pos`: least-significant
         /// 7-bit group first with a continuation bit on every group but the last (the same
         /// group order as ULEB128), generalized to any element bit width so the maximum
@@ -2781,6 +2939,59 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     buf[byte_idx] = src_bytes[off + leaf_bytes - 1 - byte_idx];
                 }
                 self.write_to_dest_at(write_pos + num_cast(off, IDX), @ptrCast(&buf), num_cast(leaf_bytes, IDX));
+            }
+        }
+
+        /// Writes full-width scalar values in reverse wire order. Each suggested SIMD chunk is
+        /// byte-swapped as one vector; the final partial chunk uses the existing scalar codec.
+        fn write_reversed_scalars(self: *Self, comptime T: type, src: [*]const T, count: IDX, write_pos: IDX) void {
+            const INFO = ReverseScalarInfo(T);
+            const LANES: IDX = @intCast(INFO.LANES);
+            const T_SIZE: IDX = @intCast(@sizeOf(T));
+            const CHUNK_BYTES: IDX = LANES * T_SIZE;
+            var i: IDX = 0;
+            if (comptime INFO.LANES > 1) {
+                while (count - i >= LANES) : (i += LANES) {
+                    const src_vec: *align(1) const INFO.VecU = @ptrCast(src + @as(usize, @intCast(i)));
+                    var swapped: INFO.VecU = @byteSwap(src_vec.*);
+                    self.write_to_dest_at(write_pos + i * T_SIZE, @ptrCast(&swapped), CHUNK_BYTES);
+                }
+            }
+            while (i < count) : (i += 1) {
+                self.write_from_type(T, &src[@intCast(i)], write_pos + i * T_SIZE, .REVERSE);
+            }
+        }
+
+        /// Writes small narrow scalar values in suggested SIMD chunks. Source padding is masked
+        /// before applying the canonical wire shift/order; tails retain the scalar codec.
+        fn write_narrow_scalars(self: *Self, comptime T: type, src: [*]const T, count: IDX, write_pos: IDX, comptime WIRE_ENDIAN: EndianAlias) void {
+            const IO = typed_io_info(T);
+            const INFO = ReverseScalarInfo(T);
+            const UInt = ScalarStorageUint(T);
+            const Shift = std.math.Log2Int(UInt);
+            const VecShift = @Vector(INFO.LANES, Shift);
+            const PAD: UInt = @intCast((IO.leaf_wire_bytes * 8) - IO.value_bits);
+            const VALUE_MASK: UInt = (@as(UInt, 1) << @intCast(IO.value_bits)) - 1;
+            const LANES: IDX = @intCast(INFO.LANES);
+            const T_SIZE: IDX = @intCast(IO.leaf_wire_bytes);
+            const CHUNK_BYTES: IDX = LANES * T_SIZE;
+            var i: IDX = 0;
+            if (comptime INFO.LANES > 1) {
+                while (count - i >= LANES) : (i += LANES) {
+                    const src_vec: *align(1) const INFO.VecU = @ptrCast(src + @as(usize, @intCast(i)));
+                    const values = src_vec.* & @as(INFO.VecU, @splat(VALUE_MASK));
+                    var wire_values = values;
+                    if (comptime WIRE_ENDIAN == .big) {
+                        wire_values = values << @as(VecShift, @splat(@intCast(PAD)));
+                    }
+                    if (comptime WIRE_ENDIAN.order_to_native() == .REVERSE) {
+                        wire_values = @byteSwap(wire_values);
+                    }
+                    self.write_to_dest_at(write_pos + i * T_SIZE, @ptrCast(&wire_values), CHUNK_BYTES);
+                }
+            }
+            while (i < count) : (i += 1) {
+                _ = self.write_narrow_elem_at(T, &src[@intCast(i)], write_pos + i * T_SIZE, WIRE_ENDIAN);
             }
         }
 
@@ -3474,26 +3685,11 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     if (total_bytes > 0) {
                         if (comptime IS_STATIC_LEN) {
                             if (comptime CANON_STATIC) {
-                                var i: IDX = 0;
-                                while (i < total_elems) : (i += 1) {
-                                    const loaded = self.load_static_value_at(T, start_pos + i * T_SIZE, WIRE_ENDIAN, false, EXTRA);
-                                    switch (loaded) {
-                                        .value => |v| dest_ptr[@intCast(i)] = v.v,
-                                        .stream_error => |e| return self.make_error(OP, Error.BYTE_READER_STREAM_ERROR, .stream_read_error(e), counts_from(i * T_SIZE, i), RESULT),
-                                        .invalid_bool => |info| return self.make_error(OP, Error.BYTE_READER_INVALID_BOOL_VALUE, .invalid_bool_value(info), counts_from(i * T_SIZE, i), RESULT),
-                                        .invalid_enum => |info| return self.make_error(OP, Error.BYTE_READER_INVALID_ENUM_VALUE, .invalid_enum_value(info), counts_from(i * T_SIZE, i), RESULT),
-                                        .non_canonical_padding => |info| return self.make_error(OP, Error.BYTE_READER_NON_CANONICAL_PADDING_BITS, .non_canonical_padding_bits(info), counts_from(i * T_SIZE, i), RESULT),
-                                        .varint_too_large, .overlong_varint => unreachable,
-                                        .out_of_data, .out_of_limit, .out_of_write => {
-                                            if (comptime SKIP_LIMIT_CHECKS) {
-                                                return assert_unreachable(@src(), "op_never_clamps_or_exceeds_limits is set but a pre-validated copy load at position {d} ran out of data", .{start_pos + i * T_SIZE});
-                                            }
-                                            return self.make_error(OP, Error.BYTE_READER_OUT_OF_DATA, .out_of_data_to_read(.from(self, start_pos + i * T_SIZE, 1, 0, false, 0)), counts_from(i * T_SIZE, i), RESULT);
-                                        },
-                                    }
-                                }
+                                try self.read_canonical_scalars(T, dest_ptr, total_elems, start_pos, WIRE_ENDIAN, EXTRA, OP);
                             } else if (comptime ORDER == .SAME_ORDER) {
                                 self.read_to_dest_at(start_pos, total_bytes, @ptrCast(dest_ptr), .SAME_ORDER);
+                            } else if (comptime can_bulk_reverse_scalar(T)) {
+                                try self.read_reversed_scalars(T, dest_ptr, total_elems, start_pos, OP);
                             } else {
                                 var i: IDX = 0;
                                 while (i < total_elems) : (i += 1) {
@@ -3619,21 +3815,11 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                 if (comptime USAGE == .COPY) {
                     if (total_bytes > 0) {
                         if (comptime CANON_STATIC) {
-                            var i: IDX = 0;
-                            while (i < total_elems) : (i += 1) {
-                                const loaded = self.load_static_value_at(T, start_pos + i * T_SIZE, WIRE_ENDIAN, false, EXTRA);
-                                switch (loaded) {
-                                    .value => |v| dest_ptr[@intCast(i)] = v.v,
-                                    .stream_error => |e| return self.make_error(OP, Error.BYTE_READER_STREAM_ERROR, .stream_read_error(e), counts_from(i * T_SIZE, i), RESULT),
-                                    .invalid_bool => |info| return self.make_error(OP, Error.BYTE_READER_INVALID_BOOL_VALUE, .invalid_bool_value(info), counts_from(i * T_SIZE, i), RESULT),
-                                    .invalid_enum => |info| return self.make_error(OP, Error.BYTE_READER_INVALID_ENUM_VALUE, .invalid_enum_value(info), counts_from(i * T_SIZE, i), RESULT),
-                                    .non_canonical_padding => |info| return self.make_error(OP, Error.BYTE_READER_NON_CANONICAL_PADDING_BITS, .non_canonical_padding_bits(info), counts_from(i * T_SIZE, i), RESULT),
-                                    .varint_too_large, .overlong_varint => unreachable,
-                                    .out_of_data, .out_of_limit, .out_of_write => return self.make_error(OP, Error.BYTE_READER_OUT_OF_DATA, .out_of_data_to_read(.from(self, start_pos + i * T_SIZE, 1, 0, false, 0)), counts_from(i * T_SIZE, i), RESULT),
-                                }
-                            }
+                            try self.read_canonical_scalars(T, dest_ptr, total_elems, start_pos, WIRE_ENDIAN, EXTRA, OP);
                         } else if (comptime ORDER == .SAME_ORDER) {
                             self.read_to_dest_at(start_pos, total_bytes, @ptrCast(dest_ptr), .SAME_ORDER);
+                        } else if (comptime can_bulk_reverse_scalar(T)) {
+                            try self.read_reversed_scalars(T, dest_ptr, total_elems, start_pos, OP);
                         } else {
                             var i: IDX = 0;
                             while (i < total_elems) : (i += 1) {
@@ -4266,11 +4452,15 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     if (comptime USAGE == .COPY) {
                         if (comptime ELEM == .BYTES or (ORDER == .SAME_ORDER and !NARROW_WRITE)) {
                             self.write_to_dest_at(start_pos, @ptrCast(src_ptr), total_bytes);
+                        } else if (comptime !NARROW_WRITE and can_bulk_reverse_scalar(T)) {
+                            self.write_reversed_scalars(T, src_ptr, total_elems, start_pos);
                         } else if (comptime !NARROW_WRITE) {
                             var i: IDX = 0;
                             while (i < total_elems) : (i += 1) {
                                 self.write_from_type(T, &src_ptr[@intCast(i)], start_pos + i * T_SIZE, ORDER);
                             }
+                        } else if (comptime can_chunk_narrow_write(T)) {
+                            self.write_narrow_scalars(T, src_ptr, total_elems, start_pos, WIRE_ENDIAN);
                         } else {
                             var i: IDX = 0;
                             while (i < total_elems) : (i += 1) {
@@ -4310,11 +4500,15 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
                     if (comptime USAGE == .COPY) {
                         if (comptime ELEM == .BYTES or (ORDER == .SAME_ORDER and !NARROW_WRITE)) {
                             self.write_to_dest_at(start_pos, @ptrCast(src_ptr), total_bytes);
+                        } else if (comptime !NARROW_WRITE and can_bulk_reverse_scalar(T)) {
+                            self.write_reversed_scalars(T, src_ptr, total_elems, start_pos);
                         } else if (comptime !NARROW_WRITE) {
                             var i: IDX = 0;
                             while (i < total_elems) : (i += 1) {
                                 self.write_from_type(T, &src_ptr[@intCast(i)], start_pos + i * T_SIZE, ORDER);
                             }
+                        } else if (comptime can_chunk_narrow_write(T)) {
+                            self.write_narrow_scalars(T, src_ptr, total_elems, start_pos, WIRE_ENDIAN);
                         } else {
                             var i: IDX = 0;
                             while (i < total_elems) : (i += 1) {
@@ -4533,6 +4727,29 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             src: WriteOpSrc(USAGE, ELEM.Type()),
         ) anyerror!WriteOpResult(USAGE, ELEM, ENC) {
             return self.write_op_impl(.WRITE_OP, USAGE, ELEM, QUANT, count_or_void, LOC, offset_or_void, ENC, EXTRA, ADVANCE, GROW, src);
+        }
+
+        /// Reads full-width scalar values from reverse wire order. Input is gathered through
+        /// the normal split-slice copy path, byte-swapped in suggested SIMD chunks, and stored
+        /// directly into the destination; the final partial chunk uses the scalar codec.
+        fn read_reversed_scalars(self: *Self, comptime T: type, dest: [*]T, count: IDX, read_pos: IDX, comptime OP: Op) anyerror!void {
+            const INFO = ReverseScalarInfo(T);
+            const LANES: IDX = @intCast(INFO.LANES);
+            const T_SIZE: IDX = @intCast(@sizeOf(T));
+            const CHUNK_BYTES: IDX = LANES * T_SIZE;
+            var i: IDX = 0;
+            if (comptime INFO.LANES > 1) {
+                while (count - i >= LANES) : (i += LANES) {
+                    var raw: INFO.VecU = undefined;
+                    self.read_to_dest_at(read_pos + i * T_SIZE, CHUNK_BYTES, @ptrCast(&raw), .SAME_ORDER);
+                    const swapped: INFO.VecU = @byteSwap(raw);
+                    const dest_vec: *align(1) INFO.VecU = @ptrCast(dest + @as(usize, @intCast(i)));
+                    dest_vec.* = swapped;
+                }
+            }
+            while (i < count) : (i += 1) {
+                try self.read_to_type(T, &dest[@intCast(i)], read_pos + i * T_SIZE, OP, .REVERSE);
+            }
         }
 
         fn read_to_type(self: *Self, comptime T: type, dest: *T, read_pos: IDX, comptime OP: Op, comptime ORDER: Order) anyerror!void {

@@ -198,6 +198,22 @@ fn write_encoded(rw: anytype, comptime T: type, comptime ENCODE: OpEncoding, ptr
     _ = try rw.write_type(T, ENCODE, ptr);
 }
 
+fn write_encoded_n(rw: anytype, comptime T: type, comptime ENCODE: OpEncoding, count: usize, ptr: [*]const T) anyerror!void {
+    if (count == 0) return;
+    _ = try rw.write_n_types(T, ENCODE, count, ptr);
+}
+
+fn can_bulk_transcode(comptime T: type, comptime ENCODE: OpEncoding) bool {
+    if (comptime has_custom_whole_serial(T)) return false;
+    switch (@typeInfo(T)) {
+        .bool, .int, .float, .@"enum" => {},
+        else => return false,
+    }
+    // Fixed-width usize/isize values have a 64-bit wire representation on every host.
+    if (comptime (T == usize or T == isize) and !ENCODE.is_varint() and @sizeOf(T) != 8) return false;
+    return true;
+}
+
 fn opaque_value_ptr(value: anytype) *anyopaque {
     const raw: *const anyopaque = @ptrCast(@alignCast(value));
     return @constCast(raw);
@@ -437,9 +453,14 @@ fn read_error_value(comptime E: type, state: anytype, out: *E) anyerror!void {
     }
     const info = @typeInfo(E).error_set;
     const names = info.error_names orelse @compileError("cannot automatically deserialize `anyerror`; use a custom `SERIAL` handler with an explicit error set");
-    const len = try state.read_length_checked();
-    if (len > 1024) return error.SERIALIZER_INVALID_ERROR_NAME;
-    var buf: [1024]u8 = undefined;
+    const max_name_len = comptime blk: {
+        var max_len: usize = 0;
+        for (names) |ename| max_len = @max(max_len, ename.len);
+        break :blk max_len;
+    };
+    const len = try state.read_usize_varint();
+    if (len > max_name_len) return error.SERIALIZER_INVALID_ERROR_NAME;
+    var buf: [max_name_len]u8 = undefined;
     const RW_IDX = @TypeOf(state.rw.local_read_pos);
     const count = std.math.cast(RW_IDX, len) orelse return error.BYTE_READER_OUT_OF_DATA;
     try state.rw.read_n_bytes(count, &buf);
@@ -906,6 +927,7 @@ fn deserialize_object_protected(
     mode_init: SerialModeInit(mode, .DESERIALIZE),
     rw: *DEF.ByteReaderWriter(),
     comptime RootT: type,
+    comptime root_align_bytes: usize,
     dest_ptr: *anyopaque,
     options: DeserializeOptions,
     comptime DATA_ALLOC_SOURCE: AllocSource,
@@ -1003,7 +1025,7 @@ fn deserialize_object_protected(
         defer rw.restore_limits(limit_snap);
         rw.lower_limit = @intCast(payload_start);
         rw.upper_limit = @intCast(payload_end);
-        state.run_root_result(RootT, dest_ptr) catch |err| {
+        state.run_root_result(RootT, root_align_bytes, dest_ptr) catch |err| {
             state.rollback_allocations();
             rw.local_read_pos = @intCast(header_start);
             if (comptime has_write) rw.local_write_pos = initial_write_pos;
@@ -1084,18 +1106,19 @@ pub fn deserialize_root_object(
         @compileError("deserialize expects a pointer to the destination value (for example `&value`), got `" ++ @typeName(@TypeOf(dest_ptr)) ++ "`");
     }
     const RootT = info.pointer.child;
+    const root_align_bytes = comptime info.pointer.attrs.@"align" orelse @alignOf(RootT);
     const dest_ptr_opq: *anyopaque = @ptrCast(@alignCast(dest_ptr));
     if (comptime is_plain_mode(mode)) {
         const State = DeserialState(DES_DEF);
         var state = State.init(rw, data_alloc, passed_data_alloc, temp_alloc, passed_temp_alloc, options);
         defer state.deinit();
-        state.run_root_result(RootT, dest_ptr_opq) catch |err| {
+        state.run_root_result(RootT, root_align_bytes, dest_ptr_opq) catch |err| {
             state.rollback_allocations();
             return err;
         };
         return;
     }
-    try deserialize_object_protected(DES_DEF, mode, mode_init, rw, RootT, dest_ptr_opq, options, DATA_ALLOC_SOURCE, data_alloc, passed_data_alloc, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
+    try deserialize_object_protected(DES_DEF, mode, mode_init, rw, RootT, root_align_bytes, dest_ptr_opq, options, DATA_ALLOC_SOURCE, data_alloc, passed_data_alloc, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
 }
 
 pub fn Serializer(comptime DEF: SerializerDef) type {
@@ -1206,10 +1229,10 @@ pub fn Serializer(comptime DEF: SerializerDef) type {
         pub inline fn view_up_to_n_bytes(self: Self, count: anytype) anyerror!RW.ByteView {
             return self.rw().view_write_up_to_n_bytes(count);
         }
-        pub inline fn view_up_to_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncodingSkip, count: anytype) anyerror!RW.BytesElementsElemViewContig(T, ENCODE) {
+        pub inline fn view_up_to_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncodingSkip, count: anytype) anyerror!RW.ElemViewContigOrByteView(T, ENCODE) {
             return self.rw().view_write_up_to_n_types(T, ENCODE, count);
         }
-        pub inline fn view_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncodingSkip, count: anytype) anyerror!RW.BytesElementsElemViewContig(T, ENCODE) {
+        pub inline fn view_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncodingSkip, count: anytype) anyerror!RW.ElemViewContigOrByteView(T, ENCODE) {
             return self.rw().view_write_n_types(T, ENCODE, count);
         }
         //*********
@@ -1221,10 +1244,10 @@ pub fn Serializer(comptime DEF: SerializerDef) type {
         pub inline fn view_advance_up_to_n_bytes(self: Self, count: anytype) anyerror!RW.ByteView {
             return self.rw().view_advance_write_up_to_n_bytes(count);
         }
-        pub inline fn view_advance_up_to_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncodingSkip, count: anytype) anyerror!RW.BytesElementsElemViewContig(T, ENCODE) {
+        pub inline fn view_advance_up_to_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncodingSkip, count: anytype) anyerror!RW.ElemViewContigOrByteView(T, ENCODE) {
             return self.rw().view_advance_write_up_to_n_types(T, ENCODE, count);
         }
-        pub inline fn view_advance_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncodingSkip, count: anytype) anyerror!RW.BytesElementsElemViewContig(T, ENCODE) {
+        pub inline fn view_advance_n_types(self: Self, comptime T: type, comptime ENCODE: RW.DefOpEncodingSkip, count: anytype) anyerror!RW.ElemViewContigOrByteView(T, ENCODE) {
             return self.rw().view_advance_write_n_types(T, ENCODE, count);
         }
         //*********
@@ -1477,8 +1500,12 @@ pub fn SerialState(comptime DEF: SerializerDef) type {
                     return true;
                 },
                 .array => |arr| {
-                    if (frame.index >= arr.len) return true;
                     const p = const_ptr(T, frame);
+                    if (comptime can_bulk_transcode(arr.child, ENCODE)) {
+                        try write_encoded_n(state.rw, arr.child, ENCODE, arr.len, @ptrCast(p));
+                        return true;
+                    }
+                    if (frame.index >= arr.len) return true;
                     const idx = frame.index;
                     frame.index = idx + 1;
                     try state.push_value(arr.child, @ptrCast(@constCast(&p.*[idx])), ENCODE);
@@ -1486,6 +1513,11 @@ pub fn SerialState(comptime DEF: SerializerDef) type {
                 },
                 .vector => |vec| {
                     const p = const_ptr(T, frame);
+                    if (comptime can_bulk_transcode(vec.child, ENCODE)) {
+                        const lanes: [vec.len]vec.child = p.*;
+                        try write_encoded_n(state.rw, vec.child, ENCODE, vec.len, &lanes);
+                        return true;
+                    }
                     const v = p.*;
                     inline for (0..vec.len) |i| {
                         var lane = v[i];
@@ -1591,12 +1623,11 @@ pub fn SerialState(comptime DEF: SerializerDef) type {
                                 if (slice_val.len > state.options.max_slice_elements) return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
                                 var len_val = slice_val.len;
                                 _ = try state.rw.write_type(usize, .VARINT, &len_val);
-                                if (slice_val.len > 0) {
-                                    const elem_size = @sizeOf(ptr.child);
-                                    if (elem_size > 0) {
-                                        const total = std.math.mul(usize, slice_val.len, elem_size) catch return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
-                                        try state.add_extent_for(@intFromPtr(slice_val.ptr), total);
-                                    }
+                                const elem_size = @sizeOf(ptr.child);
+                                if (elem_size > 0) {
+                                    const extent_len = std.math.add(usize, slice_val.len, @intFromBool(ptr.sentinel_ptr != null)) catch return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
+                                    const total = std.math.mul(usize, extent_len, elem_size) catch return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
+                                    try state.add_extent_for(@intFromPtr(slice_val.ptr), total);
                                 }
                                 frame.aux = slice_val.len;
                                 frame.index = 0;
@@ -1604,6 +1635,11 @@ pub fn SerialState(comptime DEF: SerializerDef) type {
                             }
                             if ((frame.flags & 1) == 0) return false;
                             const len = frame.aux;
+                            if (comptime can_bulk_transcode(ptr.child, ENCODE)) {
+                                const slice_val = p.*;
+                                try write_encoded_n(state.rw, ptr.child, ENCODE, len, slice_val.ptr);
+                                return true;
+                            }
                             if (frame.index >= len) return true;
                             const idx = frame.index;
                             frame.index = idx + 1;
@@ -1624,8 +1660,9 @@ pub fn SerialState(comptime DEF: SerializerDef) type {
                                     if (mp[len] == sentinel) break;
                                 } else return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
                                 if (len > state.options.max_slice_elements) return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
-                                if (len > 0 and @sizeOf(ptr.child) > 0) {
-                                    const total = std.math.mul(usize, len, @sizeOf(ptr.child)) catch return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
+                                if (@sizeOf(ptr.child) > 0) {
+                                    const extent_len = std.math.add(usize, len, 1) catch return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
+                                    const total = std.math.mul(usize, extent_len, @sizeOf(ptr.child)) catch return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
                                     try state.add_extent_for(@intFromPtr(mp), total);
                                 }
                                 var len_val = len;
@@ -1635,6 +1672,11 @@ pub fn SerialState(comptime DEF: SerializerDef) type {
                                 frame.flags |= 1;
                             }
                             if ((frame.flags & 1) == 0) return false;
+                            if (comptime can_bulk_transcode(ptr.child, ENCODE)) {
+                                const mp = p.*;
+                                try write_encoded_n(state.rw, ptr.child, ENCODE, frame.aux, mp);
+                                return true;
+                            }
                             if (frame.index >= frame.aux) return true;
                             const idx = frame.index;
                             frame.index = idx + 1;
@@ -1900,9 +1942,23 @@ pub fn DeserialState(comptime DDEF: DeserializerDef) type {
 
         const STREAM_IN: RW.DefReadOpStreamIn = if (RW.DefReadOpStreamIn == void) {} else RW.DefReadOpStreamIn.stream_in_extra_data_if_needed;
 
-        inline fn read_length_checked(self: *Self) anyerror!usize {
+        inline fn read_encoded(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, dest: *T) anyerror!void {
+            _ = try self.rw.read(.COPY, .types(T), .EXACTLY, 1, .AT_READ_POS, {}, ENCODE, Deserial.STRICT_READ, .ADVANCE_READ_POS, STREAM_IN, RW.ReadOpDest(.COPY, T).to_dest_single(dest));
+        }
+
+        inline fn read_encoded_n(self: *Self, comptime T: type, comptime ENCODE: OpEncoding, count: usize, dest: [*]T) anyerror!void {
+            if (count == 0) return;
+            _ = try self.rw.read(.COPY, .types(T), .EXACTLY, count, .AT_READ_POS, {}, ENCODE, Deserial.STRICT_READ, .ADVANCE_READ_POS, STREAM_IN, RW.ReadOpDest(.COPY, T).to_dest(dest));
+        }
+
+        inline fn read_usize_varint(self: *Self) anyerror!usize {
             var len: usize = undefined;
-            _ = try self.rw.read(.COPY, .types(usize), .EXACTLY, 1, .AT_READ_POS, {}, .VARINT, Deserial.STRICT_READ, .ADVANCE_READ_POS, STREAM_IN, RW.ReadOpDest(.COPY, usize).to_dest_single((&len)));
+            try self.read_encoded(usize, .VARINT, &len);
+            return len;
+        }
+
+        inline fn read_length_checked(self: *Self) anyerror!usize {
+            const len = try self.read_usize_varint();
             if (len > self.options.max_slice_elements) return error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED;
             return len;
         }
@@ -2035,13 +2091,12 @@ pub fn DeserialState(comptime DDEF: DeserializerDef) type {
             }
         }
 
-        fn run_root_result(self: *Self, comptime RootT: type, root_ptr: *anyopaque) anyerror!void {
+        fn run_root_result(self: *Self, comptime RootT: type, comptime root_align_bytes: usize, root_ptr: *anyopaque) anyerror!void {
             if (self.options.max_pointer_nodes == 0) return error.SERIALIZER_POINTER_NODE_LIMIT_EXCEEDED;
-            const align_bytes = comptime @alignOf(RootT);
             try self.nodes.append(.{
                 .ptr = root_ptr,
                 .type_token = comptime type_token(RootT),
-                .alignment_bytes = align_bytes,
+                .alignment_bytes = root_align_bytes,
                 .byte_len = @sizeOf(RootT),
             });
             try self.run_value(RootT, root_ptr, .LITTLE_ENDIAN);
@@ -2074,48 +2129,48 @@ pub fn DeserialState(comptime DDEF: DeserializerDef) type {
                 .void => return true,
                 .bool => {
                     const p = ptr_mut(T, frame);
-                    _ = try state.rw.read_type(bool, ENCODE, p);
+                    try state.read_encoded(bool, ENCODE, p);
                     return true;
                 },
                 .int => {
                     const p = ptr_mut(T, frame);
                     if (comptime T == usize) {
                         if (comptime ENCODE.is_varint()) {
-                            _ = try state.rw.read_type(usize, ENCODE, p);
+                            try state.read_encoded(usize, ENCODE, p);
                         } else {
                             var raw: u64 = undefined;
-                            _ = try state.rw.read_type(u64, ENCODE, &raw);
+                            try state.read_encoded(u64, ENCODE, &raw);
                             if (raw > std.math.maxInt(usize)) return error.SERIALIZER_NON_CANONICAL_INTEGER;
                             p.* = @intCast(raw);
                         }
                     } else if (comptime T == isize) {
                         if (comptime ENCODE.is_varint()) {
-                            _ = try state.rw.read_type(isize, ENCODE, p);
+                            try state.read_encoded(isize, ENCODE, p);
                         } else {
                             var raw: i64 = undefined;
-                            _ = try state.rw.read_type(i64, ENCODE, &raw);
+                            try state.read_encoded(i64, ENCODE, &raw);
                             if (raw < std.math.minInt(isize) or raw > std.math.maxInt(isize)) return error.SERIALIZER_NON_CANONICAL_INTEGER;
                             p.* = @intCast(raw);
                         }
                     } else {
-                        _ = try state.rw.read_type(T, ENCODE, p);
+                        try state.read_encoded(T, ENCODE, p);
                     }
                     return true;
                 },
                 .float => {
                     const p = ptr_mut(T, frame);
-                    _ = try state.rw.read_type(T, ENCODE, p);
+                    try state.read_encoded(T, ENCODE, p);
                     return true;
                 },
                 .@"enum" => {
                     const p = ptr_mut(T, frame);
-                    _ = try state.rw.read_type(T, ENCODE, p);
+                    try state.read_encoded(T, ENCODE, p);
                     return true;
                 },
                 .optional => |opt| {
                     if (frame.index == 0) {
                         var b: u8 = undefined;
-                        _ = try state.rw.read_type(u8, .LITTLE_ENDIAN, &b);
+                        try state.read_encoded(u8, .LITTLE_ENDIAN, &b);
                         if (b == 0) {
                             const p = ptr_mut(T, frame);
                             p.* = null;
@@ -2135,7 +2190,7 @@ pub fn DeserialState(comptime DDEF: DeserializerDef) type {
                 .error_union => |eu| {
                     if (frame.index == 0) {
                         var tag: u8 = undefined;
-                        _ = try state.rw.read_type(u8, .LITTLE_ENDIAN, &tag);
+                        try state.read_encoded(u8, .LITTLE_ENDIAN, &tag);
                         const p = ptr_mut(T, frame);
                         if (tag == 0) {
                             p.* = @as(eu.payload, undefined);
@@ -2161,8 +2216,10 @@ pub fn DeserialState(comptime DDEF: DeserializerDef) type {
                     return true;
                 },
                 .array => |arr| {
-                    if (frame.index < arr.len) {
-                        const p = ptr_mut(T, frame);
+                    const p = ptr_mut(T, frame);
+                    if (comptime can_bulk_transcode(arr.child, ENCODE)) {
+                        try state.read_encoded_n(arr.child, ENCODE, arr.len, @ptrCast(p));
+                    } else if (frame.index < arr.len) {
                         const idx = frame.index;
                         frame.index = idx + 1;
                         try state.push_value(arr.child, @ptrCast(&p.*[idx]), ENCODE);
@@ -2170,7 +2227,6 @@ pub fn DeserialState(comptime DDEF: DeserializerDef) type {
                     }
                     if (arr.sentinel_ptr != null) {
                         const sentinel = comptime arr.sentinel().?;
-                        const p = ptr_mut(T, frame);
                         const full: *[arr.len + 1]arr.child = @ptrCast(@alignCast(p));
                         full[arr.len] = sentinel;
                     }
@@ -2178,7 +2234,13 @@ pub fn DeserialState(comptime DDEF: DeserializerDef) type {
                 },
                 .vector => |vec| {
                     const p = ptr_mut(T, frame);
-                    var v = p.*;
+                    if (comptime can_bulk_transcode(vec.child, ENCODE)) {
+                        var lanes: [vec.len]vec.child = undefined;
+                        try state.read_encoded_n(vec.child, ENCODE, vec.len, &lanes);
+                        p.* = lanes;
+                        return true;
+                    }
+                    var v: T = undefined;
                     inline for (0..vec.len) |i| {
                         var lane: vec.child = undefined;
                         try state.run_value(vec.child, @ptrCast(&lane), ENCODE);
@@ -2223,7 +2285,7 @@ pub fn DeserialState(comptime DDEF: DeserializerDef) type {
                     if (frame.index == 1) return true;
                     const tag_type = ui.tag_type.?;
                     var tag_val: tag_type = undefined;
-                    _ = try state.rw.read_type(tag_type, ENCODE, &tag_val);
+                    try state.read_encoded(tag_type, ENCODE, &tag_val);
                     const tag_int = @backingInt(tag_val);
                     const p = ptr_mut(T, frame);
                     inline for (ui.field_names, ui.field_types) |fname, ftype| {
@@ -2262,10 +2324,9 @@ pub fn DeserialState(comptime DDEF: DeserializerDef) type {
                             const alloc_align_bytes = comptime @max(requested_align_bytes, @alignOf(ptr.child));
                             const p = ptr_mut(T, frame);
                             var marker: u8 = undefined;
-                            _ = try state.rw.read_type(u8, .LITTLE_ENDIAN, &marker);
+                            try state.read_encoded(u8, .LITTLE_ENDIAN, &marker);
                             if (marker == SER_BYTE_SEEN) {
-                                var id: usize = undefined;
-                                _ = try state.rw.read(.COPY, .types(usize), .EXACTLY, 1, .AT_READ_POS, {}, .VARINT, Deserial.STRICT_READ, .ADVANCE_READ_POS, STREAM_IN, RW.ReadOpDest(.COPY, usize).to_dest_single(&id));
+                                const id = try state.read_usize_varint();
                                 if (id >= state.nodes.len) return error.SERIALIZER_INVALID_POINTER_ID;
                                 const node = &state.nodes.items()[id];
                                 if (node.type_token != comptime type_token(ptr.child)) return error.SERIALIZER_POINTER_TYPE_MISMATCH;
@@ -2311,6 +2372,13 @@ pub fn DeserialState(comptime DDEF: DeserializerDef) type {
                                 frame.flags |= 1;
                             }
                             if ((frame.flags & 1) == 0) return false;
+                            if (comptime can_bulk_transcode(ptr.child, ENCODE)) {
+                                if (frame.aux > 0) {
+                                    const raw = current_slice_ptr(T, frame);
+                                    try state.read_encoded_n(ptr.child, ENCODE, frame.aux, raw);
+                                }
+                                return true;
+                            }
                             if (frame.index >= frame.aux) {
                                 if (ptr.sentinel_ptr != null and frame.aux > 0) {
                                     const raw = current_slice_ptr(T, frame);
@@ -2344,6 +2412,14 @@ pub fn DeserialState(comptime DDEF: DeserializerDef) type {
                                 frame.flags |= 1;
                             }
                             if ((frame.flags & 1) == 0) return false;
+                            if (comptime can_bulk_transcode(ptr.child, ENCODE)) {
+                                if (frame.aux > 0) {
+                                    const mp = p.*;
+                                    const raw: [*]ptr.child = @ptrCast(@constCast(mp));
+                                    try state.read_encoded_n(ptr.child, ENCODE, frame.aux, raw);
+                                }
+                                return true;
+                            }
                             if (frame.index >= frame.aux) {
                                 const mp = p.*;
                                 const raw: [*]ptr.child = @ptrCast(@constCast(mp));

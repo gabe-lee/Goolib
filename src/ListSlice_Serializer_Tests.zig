@@ -828,6 +828,10 @@ const OpWrapperCustom = struct {
             if (res.bytes != 2) return error.Unexpected;
             const x: u16 = @intCast(self.x);
             _ = try ser.write_type(u16, .VARINT, &x);
+            _ = try ser.view_up_to_n_types(u16, .STATIC_LEN, 0);
+            _ = try ser.view_n_types(u16, .STATIC_LEN, 0);
+            _ = try ser.view_advance_up_to_n_types(u16, .STATIC_LEN, 0);
+            _ = try ser.view_advance_n_types(u16, .STATIC_LEN, 0);
         }
         pub fn deserialize(self: *OpWrapperCustom, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
             var buf: [2]u8 = undefined;
@@ -837,6 +841,10 @@ const OpWrapperCustom = struct {
             var v: u16 = undefined;
             _ = try de.read_type(u16, .VARINT, &v);
             if (v != self.x) return error.Unexpected;
+            _ = try de.view_up_to_n_types(u16, .STATIC_LEN, 0);
+            _ = try de.view_n_types(u16, .STATIC_LEN, 0);
+            _ = try de.view_advance_up_to_n_types(u16, .STATIC_LEN, 0);
+            _ = try de.view_advance_n_types(u16, .STATIC_LEN, 0);
         }
     };
 };
@@ -1737,4 +1745,147 @@ test "Serializer -> SERIAL.fields accepts OpEncoding values" {
     var union_reader = RW.init(&tu.list, {}, {}, .{});
     try union_reader.deserialize(&decoded_union, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u16, 0x1234), decoded_union.big);
+}
+
+test "Serializer -> automatic reads are strict without FORCE_STRICT_READS" {
+    const PlainRW = ByteReaderWriter(L.LIST_DEF, .{ .MODE = .READER_WRITER_FIXED });
+    const VarintValue = struct {
+        value: u32,
+        pub const SERIAL = struct {
+            pub const fields = struct {
+                pub const value = BRW.OpEncoding.VARINT;
+            };
+        };
+    };
+    const cases = .{
+        .{ bool, @as([]const u8, &[_]u8{2}), error.BYTE_READER_INVALID_BOOL_VALUE },
+        .{ u3, @as([]const u8, &[_]u8{0xFF}), error.BYTE_READER_NON_CANONICAL_PADDING_BITS },
+        .{ [2]bool, @as([]const u8, &[_]u8{ 1, 2 }), error.BYTE_READER_INVALID_BOOL_VALUE },
+        .{ [2]u3, @as([]const u8, &[_]u8{ 1, 0xFF }), error.BYTE_READER_NON_CANONICAL_PADDING_BITS },
+        .{ VarintValue, @as([]const u8, &[_]u8{ 0x80, 0x00 }), error.BYTE_READER_OVERLONG_VARINT },
+    };
+    inline for (cases) |case| {
+        var buf: [8]u8 = undefined;
+        var list = L.from_slice_set_empty(buf[0..]);
+        for (case[1]) |b| list.append_one_assume_cap(b);
+        var reader = PlainRW.init(&list, {}, {}, .{});
+        var out: case[0] = undefined;
+        try std.testing.expectError(case[2], reader.deserialize(&out, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
+    }
+
+    // Error names are length-delimited strings, not slices subject to the element budget.
+    var t = TestBuf(16){};
+    t.init();
+    const err_val: TestErr = error.Foo;
+    try t.rw.serialize(&err_val, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    var reader = PlainRW.init(&t.list, {}, {}, .{});
+    var decoded: TestErr = undefined;
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{ .max_slice_elements = 0 }, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try std.testing.expectEqual(TestErr.Foo, decoded);
+}
+
+test "Serializer -> over-aligned root aliases retain destination alignment" {
+    const OverAlignedRoot = struct {
+        value: u32,
+        self: ?*align(32) @This(),
+    };
+    var root: OverAlignedRoot align(32) = .{ .value = 77, .self = null };
+    root.self = &root;
+    var t = TestBuf(64){};
+    t.init();
+    try t.rw.serialize(&root, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+
+    var decoded: OverAlignedRoot align(32) = undefined;
+    var reader = RW.init(&t.list, {}, {}, .{});
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try std.testing.expectEqual(@as(u32, 77), decoded.value);
+    try std.testing.expectEqual(&decoded, decoded.self.?);
+}
+
+test "Serializer -> sentinel elements belong to recorded slice extents" {
+    const SliceHolder = struct {
+        data: [:0]const u8,
+        ptr: *const u8,
+    };
+    var slice_array: [2:0]u8 = .{ 1, 2 };
+    const slice_holder = SliceHolder{ .data = &slice_array, .ptr = &slice_array[2] };
+    var ts = TestBuf(64){};
+    ts.init();
+    try std.testing.expectError(error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED, ts.rw.serialize(&slice_holder, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {}));
+
+    const ManyHolder = struct {
+        data: [*:0]const u8,
+        ptr: *const u8,
+    };
+    var many_array: [2:0]u8 = .{ 3, 4 };
+    const many_holder = ManyHolder{ .data = &many_array, .ptr = &many_array[2] };
+    var tm = TestBuf(64){};
+    tm.init();
+    try std.testing.expectError(error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED, tm.rw.serialize(&many_holder, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {}));
+}
+
+test "Serializer -> bulk scalar aggregates preserve canonical bytes" {
+    const Bulk = struct {
+        bools: @Vector(3, bool),
+        narrow: @Vector(2, u3),
+        values: [2]u16,
+    };
+    const value = Bulk{
+        .bools = .{ true, false, true },
+        .narrow = .{ 5, 2 },
+        .values = .{ 0x1234, 0xABCD },
+    };
+    var t = TestBuf(32){};
+    t.init();
+    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 0, 1, 5, 2, 0x34, 0x12, 0xCD, 0xAB }, t.bytes());
+
+    var decoded: Bulk = undefined;
+    var reader = RW.init(&t.list, {}, {}, .{});
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try std.testing.expectEqual(value.bools, decoded.bools);
+    try std.testing.expectEqual(value.narrow, decoded.narrow);
+    try std.testing.expectEqualSlices(u16, &value.values, &decoded.values);
+}
+
+test "Serializer -> foreign-endian scalar arrays match scalar reference including tails" {
+    const ForeignArrays = struct {
+        ints: [21]u32,
+        floats: [21]f32,
+        pub const SERIAL = struct {
+            pub const fields = struct {
+                pub const ints = BRW.OpEncoding.FOREIGN_ENDIAN;
+                pub const floats = BRW.OpEncoding.FOREIGN_ENDIAN;
+            };
+        };
+    };
+    var value: ForeignArrays = undefined;
+    for (&value.ints, 0..) |*v, i| {
+        v.* = @as(u32, @intCast(i)) *% 0x9E3779B1 +% 0x12345678;
+    }
+    for (&value.floats, 0..) |*v, i| {
+        const bits: u32 = switch (i) {
+            0 => 0x80000000,
+            1 => 0x7FC12345,
+            else => @as(u32, @intCast(i)) *% 0x00020301 +% 0x3F800000,
+        };
+        v.* = @bitCast(bits);
+    }
+
+    var vectorized = TestBuf(512){};
+    vectorized.init();
+    try vectorized.rw.serialize(&value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    var scalar = TestBuf(512){};
+    scalar.init();
+    for (&value.ints) |*v| _ = try scalar.rw.write_type(u32, .FOREIGN_ENDIAN, v);
+    for (&value.floats) |*v| _ = try scalar.rw.write_type(f32, .FOREIGN_ENDIAN, v);
+    try std.testing.expectEqualSlices(u8, scalar.bytes(), vectorized.bytes());
+
+    var decoded: ForeignArrays = undefined;
+    var reader = RW.init(&vectorized.list, {}, {}, .{});
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try std.testing.expectEqualSlices(u32, &value.ints, &decoded.ints);
+    for (&value.floats, &decoded.floats) |expected, actual| {
+        try std.testing.expectEqual(@as(u32, @bitCast(expected)), @as(u32, @bitCast(actual)));
+    }
 }
