@@ -52,6 +52,15 @@ const Fixed_26_6 = if (CONFIG.INCLUDE_FREETYPE) Root.Text.FreeType.F26Dot6 else 
 const TextCommon = Root.Text.CommonTypes;
 const XYOrigin = Common.XYOrigin;
 
+pub const LayeredRowPackedGlyphAtlasModule = @import("./Text_GlyphAtlasAdapter_LayeredRowPacker.zig");
+pub const LayeredRowPackedGlyphAtlas = LayeredRowPackedGlyphAtlasModule.LayeredRowPackedGlyphAtlas;
+
+comptime {
+    if (build.is_test) {
+        _ = @import("./Text_GlyphAtlasAdapter_LayeredRowPacker.zig");
+    }
+}
+
 const dummy_alloc = AllocatorModule.Dummy.allocator_panic_free_noop;
 const assert_with_reason = Assert.assert_with_reason;
 const assert_with_reason_debug_only = Assert.assert_with_reason_debug_only;
@@ -435,10 +444,10 @@ pub fn GlyphAtlasSource(comptime TYPE_DEF: GlyphAtlasAdapterTypeDef) type {
             const Alloc = AllocatorModule.AllocatorAdapter(AllocSource);
             const PassedAlloc = Alloc.PassedAlloc;
             ct_assert_with_reason(Types.type_has_decl_with_type(T, "fast_glyph_key_id", fn (self: *const T, glyph_key: GlyphRasterKey) GlyphKeyFast), @src(), "type `{s}` is missing the `pub fn fast_glyph_key_id(self: *const {s}, glyph_key: GlyphRasterKey) {s}` function", .{ @typeName(T), @typeName(T), @typeName(GlyphKeyFast) });
-            ct_assert_with_reason(Types.type_has_decl_with_type(T, "set_userdata", fn (self: *const T, glyph_key: GlyphRasterKey, userdata: Userdata) anyerror!void), @src(), "type `{s}` is missing the `pub fn set_userdata(self: *const {s}, glyph_key: GlyphRasterKey, userdata: {s}) anyerror!void` function", .{ @typeName(T), @typeName(T), @typeName(Userdata) });
-            ct_assert_with_reason(Types.type_has_decl_with_type(T, "set_userdata_fast", fn (self: *const T, glyph_key_fast: GlyphKeyFast, userdata: Userdata) anyerror!void), @src(), "type `{s}` is missing the `pub fn set_userdata_fast(self: *const {s}, glyph_key_fast: {s}, userdata: {s}) anyerror!void` function", .{ @typeName(T), @typeName(T), @typeName(GlyphKeyFast), @typeName(Userdata) });
-            ct_assert_with_reason(Types.type_has_decl_with_type(T, "get_existing_glyph_location", fn (self: *const T, glyph_key: GlyphRasterKey) ?GlyphLocation(TYPE_DEF)), @src(), "type `{s}` is missing the `pub fn get_existing_glyph_location(self: *const {s}, glyph_key: GlyphRasterKey) ?GlyphLocation(GlyphAtlasAdapterTypeDef{})` function", .{ @typeName(T), @typeName(T) });
-            ct_assert_with_reason(Types.type_has_decl_with_type(T, "get_existing_glyph_location_fast", fn (self: *const T, glyph_key_fast: GlyphKeyFast) ?GlyphLocation(TYPE_DEF)), @src(), "type `{s}` is missing the `pub fn get_existing_glyph_location_fast(self: *const {s}, glyph_key_fast: {s}) ?GlyphLocation(GlyphAtlasAdapterTypeDef{})` function", .{ @typeName(T), @typeName(T), @typeName(GlyphKeyFast) });
+            ct_assert_with_reason(Types.type_has_decl_with_type(T, "set_userdata", fn (self: *T, glyph_key: GlyphRasterKey, userdata: Userdata) anyerror!void), @src(), "type `{s}` is missing the `pub fn set_userdata(self: *{s}, glyph_key: GlyphRasterKey, userdata: {s}) anyerror!void` function", .{ @typeName(T), @typeName(T), @typeName(Userdata) });
+            ct_assert_with_reason(Types.type_has_decl_with_type(T, "set_userdata_fast", fn (self: *T, glyph_key_fast: GlyphKeyFast, userdata: Userdata) anyerror!void), @src(), "type `{s}` is missing the `pub fn set_userdata_fast(self: *{s}, glyph_key_fast: {s}, userdata: {s}) anyerror!void` function", .{ @typeName(T), @typeName(T), @typeName(GlyphKeyFast), @typeName(Userdata) });
+            ct_assert_with_reason(Types.type_has_decl_with_type(T, "get_existing_glyph_location", fn (self: *T, glyph_key: GlyphRasterKey) ?GlyphLocation(TYPE_DEF)), @src(), "type `{s}` is missing the `pub fn get_existing_glyph_location(self: *{s}, glyph_key: GlyphRasterKey) ?GlyphLocation(GlyphAtlasAdapterTypeDef{})` function", .{ @typeName(T), @typeName(T) });
+            ct_assert_with_reason(Types.type_has_decl_with_type(T, "get_existing_glyph_location_fast", fn (self: *T, glyph_key_fast: GlyphKeyFast) ?GlyphLocation(TYPE_DEF)), @src(), "type `{s}` is missing the `pub fn get_existing_glyph_location_fast(self: *{s}, glyph_key_fast: {s}) ?GlyphLocation(GlyphAtlasAdapterTypeDef{})` function", .{ @typeName(T), @typeName(T), @typeName(GlyphKeyFast) });
             ct_assert_with_reason(Types.type_has_decl_with_type(T, "add_new_glyph", fn (self: *T, glyph_key: GlyphRasterKey, raster_size_rect: Rect2(TYPE_DEF.RASTER_SIZE_TYPE), raster_rect_y_dir: YDirection, userdata: TYPE_DEF.GLYPH_USERDATA, alloc: PassedAlloc) anyerror!GlyphLocation(TYPE_DEF)), @src(), "type `{s}` is missing the `pub fn add_new_glyph(self: *const {s}, glyph_key: GlyphRasterKey, raster_size_rect: Rect2({s}), raster_rect_y_dir: YDirection, userdata: {s}, alloc: PassedAlloc) anyerror!GlyphLocation(GlyphAtlasAdapterTypeDef{})` function", .{ @typeName(T), @typeName(T), @typeName(TYPE_DEF.RASTER_SIZE_TYPE), @typeName(TYPE_DEF.GLYPH_USERDATA) });
             ct_assert_with_reason(Types.type_has_decl_with_type(T, "add_new_glyph_fast", fn (self: *T, glyph_key_fast: GlyphKeyFast, raster_size_rect: Rect2(TYPE_DEF.RASTER_SIZE_TYPE), raster_rect_y_dir: YDirection, userdata: TYPE_DEF.GLYPH_USERDATA, alloc: PassedAlloc) anyerror!GlyphLocation(TYPE_DEF)), @src(), "type `{s}` is missing the `pub fn add_new_glyph_fast(self: *const {s}, glyph_key_fast: {s}, raster_size_rect: Rect2({s}), raster_rect_y_dir: YDirection, userdata: {s}, alloc: PassedAlloc) anyerror!GlyphLocation(GlyphAtlasAdapterTypeDef{})` function", .{ @typeName(T), @typeName(T), @typeName(GlyphKeyFast), @typeName(TYPE_DEF.RASTER_SIZE_TYPE), @typeName(TYPE_DEF.GLYPH_USERDATA) });
             ct_assert_with_reason(Types.type_has_decl_with_type(T, "delete_glyph", fn (self: *T, glyph_key: GlyphRasterKey, alloc: PassedAlloc) anyerror!void), @src(), "type `{s}` is missing the `pub fn delete_glyph(self: *{s}, glyph_key: GlyphRasterKey, alloc: PassedAlloc) anyerror!void` function", .{ @typeName(T), @typeName(T) });
@@ -471,7 +480,7 @@ pub fn GlyphAtlasAdapter(comptime TYPE_DEF: GlyphAtlasAdapterTypeDef, comptime A
         pub const Rect = Rect2(TYPE_DEF.ATLAS_SIZE_TYPE);
         pub const RasterRect = Rect2(TYPE_DEF.RASTER_SIZE_TYPE);
         pub const AABB = AABB2(TYPE_DEF.ATLAS_SIZE_TYPE);
-        pub const GlyphLoc = GlyphLocation(TYPE_DEF.ATLAS_SIZE_TYPE, TYPE_DEF.LAYER_TYPE, TYPE_DEF.GLYPH_USERDATA);
+        pub const GlyphLoc = GlyphLocation(TYPE_DEF);
         pub const Userdata = TYPE_DEF.GLYPH_USERDATA;
         pub const GlyphKeyFast = TYPE_DEF.GLYPH_KEY_FAST_TYPE;
         pub const AllocSource = TYPE_DEF.ATLAS_ALLOC_SOURCE;

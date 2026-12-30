@@ -1285,7 +1285,7 @@ pub fn LayeredRowPackedAtlas(
             userdata: Packer.Userdata,
         ) ?HydratedRect {
             const hash_parts = Map.hash_parts(key);
-            return self.claim_rect_hash_parts(hash_parts, size, threshold, waste, rotation, grow, alloc, userdata);
+            return self.claim_rect_hash_parts(key, hash_parts, size, threshold, waste, rotation, grow, alloc, userdata);
         }
 
         pub fn claim_rect_hash_parts(
