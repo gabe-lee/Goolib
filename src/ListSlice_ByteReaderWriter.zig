@@ -214,6 +214,9 @@ pub const Op = enum(u8) {
 pub const SerializerError = Serial.SerializerError;
 pub const SerializeOptions = Serial.SerializeOptions;
 pub const DeserializeOptions = Serial.DeserializeOptions;
+pub const VersioningMode = Serial.VersioningMode;
+pub const VersionDeserializeResult = Serial.VersionDeserializeResult;
+pub const DeserializeResult = Serial.DeserializeResult;
 pub const SerialMode = Serial.SerialMode;
 pub const SerialModeInit = Serial.SerialModeInit;
 pub const DataDir = Serial.DataDir;
@@ -1230,6 +1233,10 @@ pub const DeserializerDef = struct {
         return Serial.Deserializer(self);
     }
 
+    pub fn VersionMigration(comptime self: @This()) type {
+        return Serial.VersionMigration(self);
+    }
+
     pub fn with_temp_alloc_source(comptime self: @This(), comptime temp_alloc_source: AllocSource) DeserializerDef {
         return .{
             .LIST_DEF = self.LIST_DEF,
@@ -2029,18 +2036,26 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// `mode`/`mode_init` select plain, HMAC (`HMAC`/`HMAC_CUSTOM`), or AEAD
         /// (`AEAD`/`AEAD_CUSTOM`) root framing. Protected modes require a contiguous mutable
         /// configuration as checked at compile time; see `ListSlice_Serializer.zig`.
+        ///
+        /// `versioning` (`VersioningMode`) is out-of-band with `mode` and the root type. With
+        /// `.USE_VERSIONING` the root type must declare a complete `SERIAL` version chain
+        /// (`VERSION`, `PREV_VER`, `NEXT_VER`, `upgrade_from_prev`, `downgrade_to_prev`) and a
+        /// four-byte little-endian version prefix is written at the start of the payload. In
+        /// protected modes the prefix is included in the payload length and HMAC/AEAD coverage.
+        /// No negotiation or fallback exists.
         pub fn serialize(
             self: *Self,
             value: anytype,
             comptime mode: SerialMode,
             mode_init: SerialModeInit(mode, .SERIALIZE),
+            comptime versioning: VersioningMode,
             options: SerializeOptions,
             comptime TEMP_ALLOC_SOURCE: AllocSource,
             temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE),
             passed_temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE).PassedAlloc,
         ) anyerror!void {
             if (comptime !WRITE) @compileError("serialize requires a ByteReaderWriter mode with write support");
-            try Serial.serialize_root_object(SERIALIZER_DEF(TEMP_ALLOC_SOURCE), self, value, mode, mode_init, options, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
+            try Serial.serialize_root_object(SERIALIZER_DEF(TEMP_ALLOC_SOURCE), self, value, mode, mode_init, versioning, options, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
         }
 
         /// Deserializes directly into `dest` (a pointer to the destination value) so object and
@@ -2053,11 +2068,19 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
         /// verify/decrypt before invoking the root codec and advance the read position past the
         /// complete frame only on success. On codec error the read position is restored to the
         /// frame start and all context-tracked allocations are rolled back.
+        ///
+        /// `versioning` (`VersioningMode`) is out-of-band with `mode` and the root type. With
+        /// `.USE_VERSIONING` the payload's four-byte little-endian version prefix is read after
+        /// authentication/decryption: an exact match decodes directly into `dest`, otherwise the
+        /// matching declared type is decoded into scratch and migrated one adjacent edge at a
+        /// time. The returned `DeserializeResult(.USE_VERSIONING)` (source and target versions)
+        /// is valid only on success. With `.NO_VERSIONING`, deserialization returns `void`.
         pub fn deserialize(
             self: *Self,
             dest: anytype,
             comptime mode: SerialMode,
             mode_init: SerialModeInit(mode, .DESERIALIZE),
+            comptime versioning: VersioningMode,
             options: DeserializeOptions,
             comptime DATA_ALLOC_SOURCE: AllocSource,
             data_alloc: AllocAdapter(DATA_ALLOC_SOURCE),
@@ -2065,9 +2088,9 @@ pub fn ByteReaderWriter(comptime LIST_DEF: ListDef, comptime RW_DEF: ReaderWrite
             comptime TEMP_ALLOC_SOURCE: AllocSource,
             temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE),
             passed_temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE).PassedAlloc,
-        ) anyerror!void {
+        ) anyerror!Serial.DeserializeResult(versioning) {
             if (comptime !READ) @compileError("deserialize requires a ByteReaderWriter mode with read support");
-            try Serial.deserialize_root_object(SERIALIZER_DEF(TEMP_ALLOC_SOURCE), self, dest, mode, mode_init, options, DATA_ALLOC_SOURCE, data_alloc, passed_data_alloc, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
+            return try Serial.deserialize_root_object(SERIALIZER_DEF(TEMP_ALLOC_SOURCE), self, dest, mode, mode_init, versioning, options, DATA_ALLOC_SOURCE, data_alloc, passed_data_alloc, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
         }
 
         pub inline fn make_error(self: *Self, op: Op, err: anyerror, info: ErrInfoExtra, counts: ErrInfoBytesElems, comptime PAYLOAD: type) anyerror!PAYLOAD {

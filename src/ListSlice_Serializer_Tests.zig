@@ -84,7 +84,7 @@ test "Serializer -> primitives and canonical bytes" {
         f: f32 = -0.0,
         s: []const u8 = "hi",
     }{};
-    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     const expected = [_]u8{
         0x34, 0x12,
         0xFE, 0x01,
@@ -100,7 +100,7 @@ test "Serializer -> primitives and canonical bytes" {
     defer arena_state.deinit();
     var reader = RW.init(&t.list, {}, {}, .{});
     reader.local_write_pos = 0;
-    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(value.a, decoded.a);
     try std.testing.expectEqual(value.b, decoded.b);
     try std.testing.expectEqual(value.c, decoded.c);
@@ -129,13 +129,13 @@ test "Serializer -> auto aggregates and enums" {
     };
     var t = TestBuf(512){};
     t.init();
-    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     var decoded: S = undefined;
     var reader = RW.init(&t.list, {}, {}, .{});
     reader.local_write_pos = 0;
-    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u8, 7), @backingInt(decoded.e));
     try std.testing.expectEqual(@as(u16, 0xBEEF), decoded.u.A);
     try std.testing.expectEqualSlices(u16, &value.arr, &decoded.arr);
@@ -155,13 +155,13 @@ test "Serializer -> pointers, cycles, sharing, interior error" {
 
     var t = TestBuf(512){};
     t.init();
-    try t.rw.serialize(&root, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t.rw.serialize(&root, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     var decoded = Node{ .val = 0, .next = null };
     var reader = RW.init(&t.list, {}, {}, .{});
     reader.local_write_pos = 0;
-    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u32, 1), decoded.val);
     const c = decoded.next.?;
     try std.testing.expectEqual(@as(u32, 2), c.val);
@@ -173,13 +173,13 @@ test "Serializer -> pointers, cycles, sharing, interior error" {
     const shared = Shared{ .a = &num, .b = &num };
     var t2 = TestBuf(256){};
     t2.init();
-    try t2.rw.serialize(&shared, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t2.rw.serialize(&shared, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var arena2 = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena2.deinit();
     var dec_shared: Shared = undefined;
     var r2 = RW.init(&t2.list, {}, {}, .{});
     r2.local_write_pos = 0;
-    try r2.deserialize(&dec_shared, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena2.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try r2.deserialize(&dec_shared, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena2.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(dec_shared.a, dec_shared.b);
     try std.testing.expectEqual(@as(u32, 123), dec_shared.a.*);
 
@@ -189,34 +189,34 @@ test "Serializer -> pointers, cycles, sharing, interior error" {
     wa.ptr = &wa.arr[2];
     var t3 = TestBuf(256){};
     t3.init();
-    try std.testing.expectError(error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED, t3.rw.serialize(&wa, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED, t3.rw.serialize(&wa, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {}));
 }
 
 test "Serializer -> custom SERIAL whole type and fields" {
     const value = CustomWhole{ .x = 4, .y = 5, .hidden = 7 };
     var t = TestBuf(128){};
     t.init();
-    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqualSlices(u8, &[_]u8{ 9, 0 }, t.bytes());
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     var decoded: CustomWhole = undefined;
     var reader = RW.init(&t.list, {}, {}, .{});
     reader.local_write_pos = 0;
-    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u16, 9), decoded.x);
     try std.testing.expectEqual(@as(u32, 99), decoded.hidden);
 
     const field_value = CustomFieldParent{ .auto_a = 0xAB, .manual_b = 0x0102 };
     var tf = TestBuf(128){};
     tf.init();
-    try tf.rw.serialize(&field_value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try tf.rw.serialize(&field_value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     // auto_a first, then custom manual_b (+1 -> 0x0103) little endian.
     try std.testing.expectEqualSlices(u8, &[_]u8{ 0xAB, 0x03, 0x01 }, tf.bytes());
     var decoded_field: CustomFieldParent = undefined;
     var rf = RW.init(&tf.list, {}, {}, .{});
     rf.local_write_pos = 0;
-    try rf.deserialize(&decoded_field, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try rf.deserialize(&decoded_field, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u8, 0xAB), decoded_field.auto_a);
     try std.testing.expectEqual(@as(u16, 0x0102), decoded_field.manual_b);
 }
@@ -226,7 +226,7 @@ test "Serializer -> error handling and limits" {
     t.init();
     const S = struct { a: []const u8 };
     const val = S{ .a = "abc" };
-    try t.rw.serialize(&val, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t.rw.serialize(&val, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     // Single byte invalid bool test via manual data.
     var t2 = TestBuf(8){};
     t2.init();
@@ -234,13 +234,13 @@ test "Serializer -> error handling and limits" {
     list2.append_one_assume_cap(2);
     var r2 = RW.init(&list2, {}, {}, .{});
     var b: bool = false;
-    try std.testing.expectError(error.BYTE_READER_INVALID_BOOL_VALUE, r2.deserialize(&b, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.BYTE_READER_INVALID_BOOL_VALUE, r2.deserialize(&b, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
 
     // Max depth limit on nested optional chain.
     var t3 = TestBuf(128){};
     t3.init();
     var x: ?u8 = 1;
-    try std.testing.expectError(error.SERIALIZER_DEPTH_LIMIT_EXCEEDED, t3.rw.serialize(&x, .{ .PLAIN = {} }, {}, .{ .max_depth = 1 }, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_DEPTH_LIMIT_EXCEEDED, t3.rw.serialize(&x, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{ .max_depth = 1 }, NoTempSource, NoTempAdapter{}, {}));
 }
 
 const TestErr = error{ Foo, Bar };
@@ -272,13 +272,13 @@ test "Serializer -> non-byte ints, floats, bool, enum, optional, errors" {
         err2: TestErr!u16 = error.Bar,
     };
     const val = S{};
-    try t.rw.serialize(&val, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t.rw.serialize(&val, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var dec: S = undefined;
     var reader = RW.init(&t.list, {}, {}, .{});
     reader.local_write_pos = 0;
-    try reader.deserialize(&dec, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try reader.deserialize(&dec, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(val.u3v, dec.u3v);
     try std.testing.expectEqual(val.i5v, dec.i5v);
     try std.testing.expectEqual(@as(u16, @bitCast(val.f16v)), @as(u16, @bitCast(dec.f16v)));
@@ -295,11 +295,11 @@ test "Serializer -> non-byte ints, floats, bool, enum, optional, errors" {
     const nan_val: f32 = @bitCast(nan_bits);
     var tn = TestBuf(32){};
     tn.init();
-    try tn.rw.serialize(&nan_val, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try tn.rw.serialize(&nan_val, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var got_nan: f32 = 0;
     var rn = RW.init(&tn.list, {}, {}, .{});
     rn.local_write_pos = 0;
-    try rn.deserialize(&got_nan, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try rn.deserialize(&got_nan, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(nan_bits, @as(u32, @bitCast(got_nan)));
 
     // Non-canonical u3 high bits rejected.
@@ -309,7 +309,7 @@ test "Serializer -> non-byte ints, floats, bool, enum, optional, errors" {
     list_bad.append_one_assume_cap(0xFF);
     var rbad = RW.init(&list_bad, {}, {}, .{});
     var u3out: u3 = 0;
-    try std.testing.expectError(error.BYTE_READER_NON_CANONICAL_PADDING_BITS, rbad.deserialize(&u3out, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.BYTE_READER_NON_CANONICAL_PADDING_BITS, rbad.deserialize(&u3out, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
 
     // Invalid bool, optional, enum bytes.
     inline for (.{
@@ -324,7 +324,7 @@ test "Serializer -> non-byte ints, floats, bool, enum, optional, errors" {
         lb.append_one_assume_cap(case[1]);
         var rb = RW.init(&lb, {}, {}, .{});
         var out: case[0] = undefined;
-        const res = rb.deserialize(&out, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+        const res = rb.deserialize(&out, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
         try std.testing.expect(std.meta.isError(res));
     }
 }
@@ -333,10 +333,10 @@ test "Serializer -> packed, extern, tuple, sentinel arrays/slices/many pointers"
     var t = TestBuf(512){};
     t.init();
     const ps = PackedS{ .a = 5, .b = -3, .c = true };
-    try t.rw.serialize(&ps, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t.rw.serialize(&ps, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var r = RW.init(&t.list, {}, {}, .{});
     var dec_ps: PackedS = undefined;
-    try r.deserialize(&dec_ps, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try r.deserialize(&dec_ps, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(ps.a, dec_ps.a);
     try std.testing.expectEqual(ps.b, dec_ps.b);
     try std.testing.expectEqual(ps.c, dec_ps.c);
@@ -344,20 +344,20 @@ test "Serializer -> packed, extern, tuple, sentinel arrays/slices/many pointers"
     var t2 = TestBuf(512){};
     t2.init();
     const es = ExternS{ .a = 0x12, .b = 0x3456789A };
-    try t2.rw.serialize(&es, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t2.rw.serialize(&es, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var r2 = RW.init(&t2.list, {}, {}, .{});
     var dec_es: ExternS = undefined;
-    try r2.deserialize(&dec_es, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try r2.deserialize(&dec_es, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(es.a, dec_es.a);
     try std.testing.expectEqual(es.b, dec_es.b);
 
     const tup = .{ @as(u8, 1), @as(u16, 2), @as(i32, -3) };
     var t3 = TestBuf(512){};
     t3.init();
-    try t3.rw.serialize(&tup, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t3.rw.serialize(&tup, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var r3 = RW.init(&t3.list, {}, {}, .{});
     var dec_tup: @TypeOf(tup) = undefined;
-    try r3.deserialize(&dec_tup, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try r3.deserialize(&dec_tup, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(tup[0], dec_tup[0]);
     try std.testing.expectEqual(tup[1], dec_tup[1]);
     try std.testing.expectEqual(tup[2], dec_tup[2]);
@@ -382,10 +382,10 @@ test "Serializer -> packed, extern, tuple, sentinel arrays/slices/many pointers"
     };
     var t4 = TestBuf(512){};
     t4.init();
-    try t4.rw.serialize(&sent, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t4.rw.serialize(&sent, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var r4 = RW.init(&t4.list, {}, {}, .{});
     var dec: Sent = undefined;
-    try r4.deserialize(&dec, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try r4.deserialize(&dec, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqualSlices(u8, &sent.arr, &dec.arr);
     try std.testing.expectEqualStrings("abc", dec.slice);
     try std.testing.expectEqual(@as(u8, 0), dec.slice[dec.slice.len]);
@@ -401,20 +401,20 @@ test "Serializer -> error sets, unions, custom union field, error union invalid"
     var t = TestBuf(256){};
     t.init();
     const err_val: TestErr = error.Foo;
-    try t.rw.serialize(&err_val, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t.rw.serialize(&err_val, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqualSlices(u8, &[_]u8{ 3, 'F', 'o', 'o' }, t.bytes());
     var r = RW.init(&t.list, {}, {}, .{});
     var dec_err: TestErr = error.Bar;
-    try r.deserialize(&dec_err, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try r.deserialize(&dec_err, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(TestErr.Foo, dec_err);
 
     var t2 = TestBuf(256){};
     t2.init();
     const uval = TestUnion{ .tagged = .Beta };
-    try t2.rw.serialize(&uval, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t2.rw.serialize(&uval, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var r2 = RW.init(&t2.list, {}, {}, .{});
     var dec_u: TestUnion = undefined;
-    try r2.deserialize(&dec_u, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try r2.deserialize(&dec_u, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(TestEnum.Beta, dec_u.tagged);
 
     // Error union invalid tag byte.
@@ -424,7 +424,7 @@ test "Serializer -> error sets, unions, custom union field, error union invalid"
     l3.append_one_assume_cap(2);
     var r3 = RW.init(&l3, {}, {}, .{});
     var eu_out: TestErr!u8 = undefined;
-    try std.testing.expectError(error.SERIALIZER_INVALID_ERROR_UNION_TAG, r3.deserialize(&eu_out, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_INVALID_ERROR_UNION_TAG, r3.deserialize(&eu_out, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
 
     // Unknown error name.
     var t4 = TestBuf(16){};
@@ -434,7 +434,7 @@ test "Serializer -> error sets, unions, custom union field, error union invalid"
     for ("Baz") |b| l4.append_one_assume_cap(b);
     var r4 = RW.init(&l4, {}, {}, .{});
     var e4: TestErr = error.Bar;
-    try std.testing.expectError(error.SERIALIZER_INVALID_ERROR_NAME, r4.deserialize(&e4, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_INVALID_ERROR_NAME, r4.deserialize(&e4, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
 }
 
 test "Serializer -> pointer validation, alignment, rollback, limits, deep stack" {
@@ -448,12 +448,12 @@ test "Serializer -> pointer validation, alignment, rollback, limits, deep stack"
     var ap: AP = &aligned_val;
     var ta = TestBuf(128){};
     ta.init();
-    try ta.rw.serialize(&ap, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try ta.rw.serialize(&ap, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var dec_ap: AP = undefined;
     var ra = RW.init(&ta.list, {}, {}, .{});
-    try ra.deserialize(&dec_ap, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try ra.deserialize(&dec_ap, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u32, 77), dec_ap.*);
     try std.testing.expectEqual(@as(usize, 0), @intFromPtr(dec_ap) % 32);
 
@@ -465,7 +465,7 @@ test "Serializer -> pointer validation, alignment, rollback, limits, deep stack"
         for (wire) |b| lb.append_one_assume_cap(b);
         var rb = RW.init(&lb, {}, {}, .{});
         var p_out: *u32 = undefined;
-        try std.testing.expectError(if (wire.len == 2) error.SERIALIZER_INVALID_POINTER_ID else error.SERIALIZER_INVALID_POINTER_MARKER, rb.deserialize(&p_out, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
+        try std.testing.expectError(if (wire.len == 2) error.SERIALIZER_INVALID_POINTER_ID else error.SERIALIZER_INVALID_POINTER_MARKER, rb.deserialize(&p_out, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
     }
 
     // Type mismatch on a crafted SEEN id referring to a different pointer type. The serializer
@@ -477,7 +477,7 @@ test "Serializer -> pointer validation, alignment, rollback, limits, deep stack"
     for (alias_wire) |b| tbad.list.append_one_assume_cap(b);
     var rbad = RW.init(&tbad.list, {}, {}, .{});
     var dec_am: AliasMismatch = undefined;
-    try std.testing.expectError(error.SERIALIZER_POINTER_TYPE_MISMATCH, rbad.deserialize(&dec_am, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_POINTER_TYPE_MISMATCH, rbad.deserialize(&dec_am, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
 
     // Rollback on max allocation bytes exceeded leaves no leaks.
     const Data = struct { a: *u32, b: []u32 };
@@ -486,10 +486,10 @@ test "Serializer -> pointer validation, alignment, rollback, limits, deep stack"
     var data = Data{ .a = &n1, .b = arr_vals[0..] };
     var tr = TestBuf(256){};
     tr.init();
-    try tr.rw.serialize(&data, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try tr.rw.serialize(&data, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var rr = RW.init(&tr.list, {}, {}, .{});
     var dec_data: Data = undefined;
-    try std.testing.expectError(error.SERIALIZER_ALLOCATION_LIMIT_EXCEEDED, rr.deserialize(&dec_data, .{ .PLAIN = {} }, {}, .{ .max_alloc_bytes = 4 }, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_ALLOCATION_LIMIT_EXCEEDED, rr.deserialize(&dec_data, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{ .max_alloc_bytes = 4 }, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
 
     // Deep linked list with depth and scratch limits.
     var nodes: [100]Node = undefined;
@@ -498,17 +498,17 @@ test "Serializer -> pointer validation, alignment, rollback, limits, deep stack"
     }
     var td_fail = TestBuf(4096){};
     td_fail.init();
-    try std.testing.expectError(error.SERIALIZER_DEPTH_LIMIT_EXCEEDED, td_fail.rw.serialize(&nodes[0], .{ .PLAIN = {} }, {}, .{ .max_depth = 20 }, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_DEPTH_LIMIT_EXCEEDED, td_fail.rw.serialize(&nodes[0], .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{ .max_depth = 20 }, NoTempSource, NoTempAdapter{}, {}));
     var td = TestBuf(4096){};
     td.init();
     var scratch_buf = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer scratch_buf.deinit();
     const TempSource = AllocSource.passed_allocator_interface();
     const TempAdapter = AllocAdapter(TempSource);
-    try BRW.Serial.serialize_root_object(RW.SERIALIZER_DEF(TempSource), &td.rw, &nodes[0], .{ .PLAIN = {} }, {}, .{ .max_depth = 500 }, TempSource, TempAdapter.new({}), scratch_buf.allocator());
+    try BRW.Serial.serialize_root_object(RW.SERIALIZER_DEF(TempSource), &td.rw, &nodes[0], .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{ .max_depth = 500 }, TempSource, TempAdapter.new({}), scratch_buf.allocator());
     var rd = RW.init(&td.list, {}, {}, .{});
     var dec_nodes: Node = undefined;
-    try BRW.Serial.deserialize_root_object(RW.SERIALIZER_DEF(TempSource), &rd, &dec_nodes, .{ .PLAIN = {} }, {}, .{ .max_depth = 500 }, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), TempSource, TempAdapter.new({}), scratch_buf.allocator());
+    try BRW.Serial.deserialize_root_object(RW.SERIALIZER_DEF(TempSource), &rd, &dec_nodes, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{ .max_depth = 500 }, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), TempSource, TempAdapter.new({}), scratch_buf.allocator());
     var cur: ?*Node = &dec_nodes;
     var expected_v: u32 = 0;
     while (cur) |cn| : (expected_v += 1) {
@@ -524,7 +524,7 @@ test "Serializer -> pointer validation, alignment, rollback, limits, deep stack"
     }
     var ts = TestBuf(4096){};
     ts.init();
-    try std.testing.expectError(error.SERIALIZER_SCRATCH_ALLOCATOR_REQUIRED, ts.rw.serialize(&small_nodes[0], .{ .PLAIN = {} }, {}, .{ .max_depth = 500, .max_pointer_nodes = 200 }, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_SCRATCH_ALLOCATOR_REQUIRED, ts.rw.serialize(&small_nodes[0], .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{ .max_depth = 500, .max_pointer_nodes = 200 }, NoTempSource, NoTempAdapter{}, {}));
 }
 
 test "Serializer -> READS_REMOVE mode and growth mode determinism" {
@@ -538,7 +538,7 @@ test "Serializer -> READS_REMOVE mode and growth mode determinism" {
     var buf: [256]u8 = undefined;
     var list = L.from_slice_set_empty(buf[0..]);
     var wr = RW.init(&list, {}, {}, .{});
-    try wr.serialize(&val, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try wr.serialize(&val, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     const written = list.get_len();
     try std.testing.expectEqualSlices(u8, list.zig_slice(0, written), list.zig_slice(0, written));
 
@@ -546,7 +546,7 @@ test "Serializer -> READS_REMOVE mode and growth mode determinism" {
     var buf2: [256]u8 = undefined;
     var list2 = L.from_slice_set_empty(buf2[0..]);
     var wr2 = RW.init(&list2, {}, {}, .{});
-    try wr2.serialize(&val, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try wr2.serialize(&val, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqualSlices(u8, list.zig_slice(0, written), list2.zig_slice(0, list2.get_len()));
 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -557,7 +557,7 @@ test "Serializer -> READS_REMOVE mode and growth mode determinism" {
     for (list.zig_slice(0, written)) |b| rlist.append_one_assume_cap(b);
     var remove_r = RWRemove.init(&rlist, {}, {}, .{});
     var dec: V = undefined;
-    try remove_r.deserialize(&dec, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try remove_r.deserialize(&dec, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(val.a, dec.a);
     try std.testing.expectEqualStrings("remove", dec.s);
     try std.testing.expectEqual(@as(usize, 0), rlist.get_len());
@@ -567,12 +567,12 @@ test "Serializer -> READS_REMOVE mode and growth mode determinism" {
     var glist = LAlloc.allocate_new(4, alloc);
     defer glist.free(alloc);
     var gw = RWGrow.init(&glist, alloc, {}, .{});
-    try gw.serialize(&val, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try gw.serialize(&val, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var arena2 = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena2.deinit();
     var dec_g: V = undefined;
     var gr = RWAllocRead.init(&glist, {}, {}, .{});
-    try gr.deserialize(&dec_g, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena2.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try gr.deserialize(&dec_g, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena2.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(val.a, dec_g.a);
     try std.testing.expectEqualStrings("remove", dec_g.s);
 }
@@ -582,7 +582,7 @@ test "Serializer -> zst, empty, max slice, allocator sources, never allocates" {
     const zval = Z{};
     var tz = TestBuf(32){};
     tz.init();
-    try tz.rw.serialize(&zval, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try tz.rw.serialize(&zval, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(usize, 0), tz.list.get_len());
 
     const with_zero_slice = struct { items: []Z, n: u8 };
@@ -593,42 +593,42 @@ test "Serializer -> zst, empty, max slice, allocator sources, never allocates" {
     var ts = TestBuf(256){};
     ts.init();
     const long: []const u8 = "abcdefghij";
-    try ts.rw.serialize(&long, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try ts.rw.serialize(&long, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var rs = RW.init(&ts.list, {}, {}, .{});
     var dec_s: []const u8 = undefined;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    try std.testing.expectError(error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED, rs.deserialize(&dec_s, .{ .PLAIN = {} }, {}, .{ .max_slice_elements = 3 }, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED, rs.deserialize(&dec_s, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{ .max_slice_elements = 3 }, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
 
     // Never allocates works for no-allocation values and fails for pointer allocation.
     const NeverAdapter = AllocAdapter(AllocSource.never_allocates());
     var tn = TestBuf(64){};
     tn.init();
     const prim = @as(u32, 0xCAFEBABE);
-    try tn.rw.serialize(&prim, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try tn.rw.serialize(&prim, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var rn = RW.init(&tn.list, {}, {}, .{});
     var dec_prim: u32 = 0;
-    try rn.deserialize(&dec_prim, .{ .PLAIN = {} }, {}, .{}, AllocSource.never_allocates(), NeverAdapter.new({}), {}, NoTempSource, NoTempAdapter{}, {});
+    try rn.deserialize(&dec_prim, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.never_allocates(), NeverAdapter.new({}), {}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(prim, dec_prim);
 
     var ptr_val: u32 = 3;
     var pp: *u32 = &ptr_val;
     var tp = TestBuf(64){};
     tp.init();
-    try tp.rw.serialize(&pp, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try tp.rw.serialize(&pp, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var rp = RW.init(&tp.list, {}, {}, .{});
     var dec_pp: *u32 = undefined;
-    try std.testing.expectError(error.OutOfMemory, rp.deserialize(&dec_pp, .{ .PLAIN = {} }, {}, .{}, AllocSource.never_allocates(), NeverAdapter.new({}), {}, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.OutOfMemory, rp.deserialize(&dec_pp, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.never_allocates(), NeverAdapter.new({}), {}, NoTempSource, NoTempAdapter{}, {}));
 
     // Cached allocator interface source.
     const CachedAdapter = AllocAdapter(AllocSource.cached_allocator_interface());
     const ca = CachedAdapter.new(std.testing.allocator);
     var tc = TestBuf(128){};
     tc.init();
-    try tc.rw.serialize(&pp, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try tc.rw.serialize(&pp, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var rc = RW.init(&tc.list, {}, {}, .{});
     var dec_cp: *u32 = undefined;
-    try rc.deserialize(&dec_cp, .{ .PLAIN = {} }, {}, .{}, AllocSource.cached_allocator_interface(), ca, {}, NoTempSource, NoTempAdapter{}, {});
+    try rc.deserialize(&dec_cp, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.cached_allocator_interface(), ca, {}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u32, 3), dec_cp.*);
     ca.free_raw_native(@as([*]u8, @ptrCast(dec_cp))[0..@sizeOf(u32)], PowerOf2.align_of_type(u32), {});
 }
@@ -738,23 +738,23 @@ test "Serializer -> defs, custom union/group/self-cycle, recursive slices, wrapp
     var t = TestBuf(128){};
     t.init();
     const cu = CustomUnionParent{ .u = .{ .special = 0x1234 } };
-    try t.rw.serialize(&cu, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t.rw.serialize(&cu, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     // tag byte (enum variant index 1) then custom payload (~0x1234 little endian)
     try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 0xCB, 0xED }, t.bytes());
     var r = RW.init(&t.list, {}, {}, .{});
     var dec_cu: CustomUnionParent = undefined;
-    try r.deserialize(&dec_cu, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try r.deserialize(&dec_cu, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u16, 0x1234), dec_cu.u.special);
 
     // Grouped fields after automatic fields, ordered by SERIAL.fields declaration order.
     var tg = TestBuf(128){};
     tg.init();
     const gf = GroupedFields{ .a = 1, .b = 2 };
-    try tg.rw.serialize(&gf, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try tg.rw.serialize(&gf, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 0, 2, 0 }, tg.bytes());
     var rg = RW.init(&tg.list, {}, {}, .{});
     var dec_gf: GroupedFields = undefined;
-    try rg.deserialize(&dec_gf, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try rg.deserialize(&dec_gf, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u16, 1), dec_gf.a);
     try std.testing.expectEqual(@as(u16, 2), dec_gf.b);
 
@@ -763,11 +763,11 @@ test "Serializer -> defs, custom union/group/self-cycle, recursive slices, wrapp
     rc.next = &rc;
     var trc = TestBuf(64){};
     trc.init();
-    try trc.rw.serialize(&rc, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try trc.rw.serialize(&rc, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 0, 0 }, trc.bytes());
     var rrc = RW.init(&trc.list, {}, {}, .{});
     var dec_rc: RecursiveCustom = .{ .next = null };
-    try rrc.deserialize(&dec_rc, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try rrc.deserialize(&dec_rc, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(&dec_rc, dec_rc.next.?);
 
     // Recursive slice.
@@ -779,10 +779,10 @@ test "Serializer -> defs, custom union/group/self-cycle, recursive slices, wrapp
     var root = RecTree{ .v = 3, .children = root_children[0..] };
     var tt = TestBuf(256){};
     tt.init();
-    try tt.rw.serialize(&root, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try tt.rw.serialize(&root, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var rt = RW.init(&tt.list, {}, {}, .{});
     var dec_tree: RecTree = undefined;
-    try rt.deserialize(&dec_tree, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try rt.deserialize(&dec_tree, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u8, 3), dec_tree.v);
     try std.testing.expectEqual(@as(usize, 1), dec_tree.children.len);
     try std.testing.expectEqual(@as(u8, 2), dec_tree.children[0].v);
@@ -794,10 +794,10 @@ test "Serializer -> defs, custom union/group/self-cycle, recursive slices, wrapp
     var am = AlignMismatch{ .a = @ptrCast(&anum), .b = @ptrCast(&anum) };
     var ta = TestBuf(128){};
     ta.init();
-    try ta.rw.serialize(&am, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try ta.rw.serialize(&am, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var ra = RW.init(&ta.list, {}, {}, .{});
     var dec_am: AlignMismatch = undefined;
-    try std.testing.expectError(error.SERIALIZER_POINTER_ALIGNMENT_MISMATCH, ra.deserialize(&dec_am, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_POINTER_ALIGNMENT_MISMATCH, ra.deserialize(&dec_am, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
 
     // Overlong length varint.
     var tl = TestBuf(8){};
@@ -807,15 +807,15 @@ test "Serializer -> defs, custom union/group/self-cycle, recursive slices, wrapp
     ll.append_one_assume_cap(0x00);
     var rl = RW.init(&ll, {}, {}, .{});
     var slice_out: []const u8 = undefined;
-    try std.testing.expectError(error.BYTE_READER_OVERLONG_VARINT, rl.deserialize(&slice_out, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.BYTE_READER_OVERLONG_VARINT, rl.deserialize(&slice_out, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
 
     const wc = WrapperCustom{ .x = 0x2211 };
     var tw = TestBuf(64){};
     tw.init();
-    try tw.rw.serialize(&wc, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try tw.rw.serialize(&wc, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var rwdec = RW.init(&tw.list, {}, {}, .{});
     var dec_wc: WrapperCustom = .{ .x = 0 };
-    try rwdec.deserialize(&dec_wc, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try rwdec.deserialize(&dec_wc, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u16, 0x2211), dec_wc.x);
 }
 
@@ -887,17 +887,17 @@ test "Serializer -> op wrappers and remaining allocator sources" {
     var t = TestBuf(64){};
     t.init();
     const oc = OpWrapperCustom{ .x = 0x1234 };
-    try t.rw.serialize(&oc, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t.rw.serialize(&oc, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var r = RW.init(&t.list, {}, {}, .{});
     var dec_oc: OpWrapperCustom = undefined;
-    try r.deserialize(&dec_oc, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try r.deserialize(&dec_oc, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u16, 0x1234), dec_oc.x);
 
     const V = struct { a: u32, s: []const u8 };
     const val = V{ .a = 77, .s = "abc" };
     var tv = TestBuf(128){};
     tv.init();
-    try tv.rw.serialize(&val, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try tv.rw.serialize(&val, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
 
     // comptime allocator interface pointer
     {
@@ -905,7 +905,7 @@ test "Serializer -> op wrappers and remaining allocator sources" {
         const Adapter = AllocAdapter(Source);
         var rv = RW.init(&tv.list, {}, {}, .{});
         var dec: V = undefined;
-        try rv.deserialize(&dec, .{ .PLAIN = {} }, {}, .{}, Source, Adapter.new({}), {}, NoTempSource, NoTempAdapter{}, {});
+        try rv.deserialize(&dec, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, Source, Adapter.new({}), {}, NoTempSource, NoTempAdapter{}, {});
         try std.testing.expectEqual(val.a, dec.a);
         try std.testing.expectEqualStrings("abc", dec.s);
         std.heap.page_allocator.free(@constCast(dec.s));
@@ -916,7 +916,7 @@ test "Serializer -> op wrappers and remaining allocator sources" {
         const Adapter = AllocAdapter(Source);
         var rv = RW.init(&tv.list, {}, {}, .{});
         var dec: V = undefined;
-        try rv.deserialize(&dec, .{ .PLAIN = {} }, {}, .{}, Source, Adapter.new({}), {}, NoTempSource, NoTempAdapter{}, {});
+        try rv.deserialize(&dec, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, Source, Adapter.new({}), {}, NoTempSource, NoTempAdapter{}, {});
         try std.testing.expectEqual(val.a, dec.a);
         try std.testing.expectEqualStrings("abc", dec.s);
         std.heap.page_allocator.free(@constCast(dec.s));
@@ -927,7 +927,7 @@ test "Serializer -> op wrappers and remaining allocator sources" {
         const Adapter = AllocAdapter(Source);
         var rv = RW.init(&tv.list, {}, {}, .{});
         var dec: V = undefined;
-        try rv.deserialize(&dec, .{ .PLAIN = {} }, {}, .{}, Source, Adapter.new(&test_native_instance_alloc), {}, NoTempSource, NoTempAdapter{}, {});
+        try rv.deserialize(&dec, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, Source, Adapter.new(&test_native_instance_alloc), {}, NoTempSource, NoTempAdapter{}, {});
         try std.testing.expectEqual(val.a, dec.a);
         try std.testing.expectEqualStrings("abc", dec.s);
         std.heap.page_allocator.free(@constCast(dec.s));
@@ -938,7 +938,7 @@ test "Serializer -> op wrappers and remaining allocator sources" {
         const Adapter = AllocAdapter(Source);
         var rv = RW.init(&tv.list, {}, {}, .{});
         var dec: V = undefined;
-        try rv.deserialize(&dec, .{ .PLAIN = {} }, {}, .{}, Source, Adapter.new({}), &test_native_instance_alloc, NoTempSource, NoTempAdapter{}, {});
+        try rv.deserialize(&dec, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, Source, Adapter.new({}), &test_native_instance_alloc, NoTempSource, NoTempAdapter{}, {});
         try std.testing.expectEqual(val.a, dec.a);
         try std.testing.expectEqualStrings("abc", dec.s);
         std.heap.page_allocator.free(@constCast(dec.s));
@@ -949,7 +949,7 @@ test "Serializer -> op wrappers and remaining allocator sources" {
         const Adapter = AllocAdapter(Source);
         var rv = RW.init(&tv.list, {}, {}, .{});
         var dec: V = undefined;
-        try rv.deserialize(&dec, .{ .PLAIN = {} }, {}, .{}, Source, Adapter.new({}), {}, NoTempSource, NoTempAdapter{}, {});
+        try rv.deserialize(&dec, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, Source, Adapter.new({}), {}, NoTempSource, NoTempAdapter{}, {});
         try std.testing.expectEqual(val.a, dec.a);
         try std.testing.expectEqualStrings("abc", dec.s);
         std.heap.page_allocator.free(@constCast(dec.s));
@@ -962,18 +962,18 @@ test "Serializer -> slice backing interior and pointer to array" {
     var hold = Hold{ .data = arr[0..], .p = &arr[1] };
     var t = TestBuf(128){};
     t.init();
-    try std.testing.expectError(error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED, t.rw.serialize(&hold, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED, t.rw.serialize(&hold, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {}));
 
     var arr2 = [_]u32{ 5, 6 };
     var ptr: *[2]u32 = &arr2;
     var t2 = TestBuf(128){};
     t2.init();
-    try t2.rw.serialize(&ptr, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t2.rw.serialize(&ptr, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var dec_ptr: *[2]u32 = undefined;
     var r2 = RW.init(&t2.list, {}, {}, .{});
-    try r2.deserialize(&dec_ptr, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try r2.deserialize(&dec_ptr, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqualSlices(u32, &arr2, dec_ptr);
 }
 
@@ -998,7 +998,7 @@ test "Serializer -> protected HMAC roundtrip and tamper detection" {
         .init_val = 0x0102030405060708,
         .secret_key = "secret-key",
     };
-    try wr.serialize(&val, mode, mode_init, .{}, NoTempSource, NoTempAdapter{}, {});
+    try wr.serialize(&val, mode, mode_init, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(usize, 16 + 10 + 32), list.get_len());
 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1008,7 +1008,7 @@ test "Serializer -> protected HMAC roundtrip and tamper detection" {
     const dmode_init = BRW.SerialModeInit(mode, .DESERIALIZE){
         .secret_key = "secret-key",
     };
-    try rd.deserialize(&dec, mode, dmode_init, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try rd.deserialize(&dec, mode, dmode_init, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(val.a, dec.a);
     try std.testing.expectEqualStrings("hello", dec.s);
     try std.testing.expectEqual(@as(usize, list.get_len()), @as(usize, rd.local_read_pos));
@@ -1019,7 +1019,7 @@ test "Serializer -> protected HMAC roundtrip and tamper detection" {
     var list_bad = ProtectedL.from_slice_set_empty(tbuf[0..]);
     list_bad.set_len(16 + 10 + 32);
     var rd_bad = ProtectedRW.init(&list_bad, {}, {}, .{});
-    try std.testing.expectError(error.SERIALIZER_HASH_MISMATCH, rd_bad.deserialize(&dec, mode, dmode_init, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_HASH_MISMATCH, rd_bad.deserialize(&dec, mode, dmode_init, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
 }
 
 test "Serializer -> protected AEAD roundtrip and tamper detection" {
@@ -1036,7 +1036,7 @@ test "Serializer -> protected AEAD roundtrip and tamper detection" {
         .init_vector = &nonce,
         .secret_key = &key,
     };
-    try wr.serialize(&val, mode, mode_init, .{}, NoTempSource, NoTempAdapter{}, {});
+    try wr.serialize(&val, mode, mode_init, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(usize, 12 + 8 + 14 + 16), list.get_len());
 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -1044,7 +1044,7 @@ test "Serializer -> protected AEAD roundtrip and tamper detection" {
     var dec: V = undefined;
     var rd = ProtectedRW.init(&list, {}, {}, .{});
     const dmode_init = BRW.SerialModeInit(mode, .DESERIALIZE){ .secret_key = &key };
-    try rd.deserialize(&dec, mode, dmode_init, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try rd.deserialize(&dec, mode, dmode_init, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(val.a, dec.a);
     try std.testing.expectEqualStrings("aead-data", dec.s);
 
@@ -1053,7 +1053,7 @@ test "Serializer -> protected AEAD roundtrip and tamper detection" {
     var list_bad = ProtectedL.from_slice_set_empty(tbuf[0..]);
     list_bad.set_len(12 + 8 + 14 + 16);
     var rd_bad = ProtectedRW.init(&list_bad, {}, {}, .{});
-    try std.testing.expectError(error.SERIALIZER_AUTHENTICATION_FAILED, rd_bad.deserialize(&dec, mode, dmode_init, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_AUTHENTICATION_FAILED, rd_bad.deserialize(&dec, mode, dmode_init, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
 }
 
 test "Serializer -> protected HMAC exact layout and digest" {
@@ -1066,7 +1066,7 @@ test "Serializer -> protected HMAC exact layout and digest" {
     const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA_256 };
     const init_val: u64 = 0x0102030405060708;
     const key = "known-key";
-    try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = init_val, .secret_key = key }, .{}, NoTempSource, NoTempAdapter{}, {});
+    try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = init_val, .secret_key = key }, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
 
     var expected: [16 + 4 + 32]u8 = undefined;
     std.mem.writeInt(u64, expected[0..8], init_val, .little);
@@ -1094,12 +1094,12 @@ test "Serializer -> HMAC read-only deserialization and custom modes" {
     var list = ProtectedL.from_slice_set_empty(buf[0..]);
     var wr = ProtectedRW.init(&list, {}, {}, .{});
     const mode = BRW.SerialMode{ .HMAC_CUSTOM = std.crypto.auth.hmac.sha2.HmacSha256 };
-    try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 99, .secret_key = "k" }, .{}, NoTempSource, NoTempAdapter{}, {});
+    try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 99, .secret_key = "k" }, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var dec: V = undefined;
     var rd = ReadOnlyRW.init(&list, {}, {}, .{ .lower_limit = 0, .upper_limit = @intCast(list.get_len()) });
-    try rd.deserialize(&dec, mode, BRW.SerialModeInit(mode, .DESERIALIZE){ .secret_key = "k" }, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try rd.deserialize(&dec, mode, BRW.SerialModeInit(mode, .DESERIALIZE){ .secret_key = "k" }, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(val.a, dec.a);
     try std.testing.expectEqual(val.b, dec.b);
     try std.testing.expectEqual(@as(usize, list.get_len()), @as(usize, rd.local_read_pos));
@@ -1145,7 +1145,7 @@ test "Serializer -> growable protected modes zero gaps deterministically" {
     var wr = GrowRW.init(&list, alloc, {}, .{});
     const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA_256 };
     const val = GapCustom{};
-    try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 1, .secret_key = "key" }, .{}, NoTempSource, NoTempAdapter{}, {});
+    try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 1, .secret_key = "key" }, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     // Header 16 + payload 5 + mac 32.
     try std.testing.expectEqual(@as(usize, 53), @as(usize, list.get_len()));
     try std.testing.expectEqual(@as(u8, 0xAA), list.get(16));
@@ -1158,7 +1158,7 @@ test "Serializer -> growable protected modes zero gaps deterministically" {
     defer arena.deinit();
     var rd = GrowRW.init(&list, alloc, {}, .{});
     var dec = GapCustom{};
-    try rd.deserialize(&dec, mode, BRW.SerialModeInit(mode, .DESERIALIZE){ .secret_key = "key" }, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try rd.deserialize(&dec, mode, BRW.SerialModeInit(mode, .DESERIALIZE){ .secret_key = "key" }, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u8, 0xAA), dec.a);
     try std.testing.expectEqual(@as(u8, 0xBB), dec.b);
 
@@ -1169,11 +1169,11 @@ test "Serializer -> growable protected modes zero gaps deterministically" {
     var aw = GrowRW.init(&alist, alloc, {}, .{});
     const nonce: [24]u8 = @splat(1);
     const key: [32]u8 = @splat(0x11);
-    try aw.serialize(&val, amode, BRW.SerialModeInit(amode, .SERIALIZE){ .init_vector = &nonce, .secret_key = &key }, .{}, NoTempSource, NoTempAdapter{}, {});
+    try aw.serialize(&val, amode, BRW.SerialModeInit(amode, .SERIALIZE){ .init_vector = &nonce, .secret_key = &key }, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(usize, 24 + 8 + 5 + 16), @as(usize, alist.get_len()));
     var ard = GrowRW.init(&alist, alloc, {}, .{});
     var adec = GapCustom{};
-    try ard.deserialize(&adec, amode, BRW.SerialModeInit(amode, .DESERIALIZE){ .secret_key = &key }, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try ard.deserialize(&adec, amode, BRW.SerialModeInit(amode, .DESERIALIZE){ .secret_key = &key }, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u8, 0xAA), adec.a);
     try std.testing.expectEqual(@as(u8, 0xBB), adec.b);
 }
@@ -1216,7 +1216,7 @@ test "Serializer -> payload limits active only around codec and restored" {
     // Header 16 -> payload_start 18. One-byte payload. Upper passed to codec leaves
     // footer room: 100 - footer(32) = 68.
     const val = LimitProbe{ .expect_lower = 18, .expect_upper = 68 };
-    try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 5, .secret_key = "key" }, .{}, NoTempSource, NoTempAdapter{}, {});
+    try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 5, .secret_key = "key" }, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u32, 2), @as(u32, @intCast(wr.lower_limit)));
     try std.testing.expectEqual(@as(u32, 100), @as(u32, @intCast(wr.upper_limit)));
     try std.testing.expectEqual(@as(usize, 18 + 1 + 32), @as(usize, wr.local_write_pos));
@@ -1227,7 +1227,7 @@ test "Serializer -> payload limits active only around codec and restored" {
     rd.local_read_pos = 2;
     const dec = LimitProbe{};
     var dec_val = dec;
-    try rd.deserialize(&dec_val, mode, BRW.SerialModeInit(mode, .DESERIALIZE){ .secret_key = "key" }, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try rd.deserialize(&dec_val, mode, BRW.SerialModeInit(mode, .DESERIALIZE){ .secret_key = "key" }, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u32, 18), dec_val.observed_lower);
     try std.testing.expectEqual(@as(u32, 19), dec_val.observed_upper);
     try std.testing.expectEqual(@as(u32, 2), @as(u32, @intCast(rd.lower_limit)));
@@ -1260,7 +1260,7 @@ test "Serializer -> protected codec cannot escape payload limits and limits rest
     wr.local_write_pos = 2;
     const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA_256 };
     const val = HeaderAttack{};
-    try std.testing.expectError(error.BYTE_WRITER_SEEK_WRITE_BEFORE_LOWER_LIMIT, wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 1, .secret_key = "key" }, .{}, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.BYTE_WRITER_SEEK_WRITE_BEFORE_LOWER_LIMIT, wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 1, .secret_key = "key" }, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {}));
     try std.testing.expectEqual(@as(u32, 2), @as(u32, @intCast(wr.lower_limit)));
     try std.testing.expectEqual(@as(u32, 100), @as(u32, @intCast(wr.upper_limit)));
     try std.testing.expectEqual(@as(usize, 2), @as(usize, wr.local_write_pos));
@@ -1279,7 +1279,7 @@ test "Serializer -> protected serialization clips zeroing to initial bounds and 
     wr.local_write_pos = 8;
     const val = @as(u8, 0x5A);
     const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA_256 };
-    try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 3, .secret_key = "key" }, .{}, NoTempSource, NoTempAdapter{}, {});
+    try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 3, .secret_key = "key" }, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     // 8-byte prefix + 16 header + 1 payload + 32 footer = 57.
     try std.testing.expectEqual(@as(usize, 57), @as(usize, list.get_len()));
     try std.testing.expectEqual(@as(usize, 8 + 16 + 1 + 32), @as(usize, wr.local_write_pos));
@@ -1299,24 +1299,24 @@ test "Serializer -> protected max_serial_length, truncation and tampered length"
     var list = ProtectedL.from_slice_set_empty(buf[0..]);
     var wr = ProtectedRW.init(&list, {}, {}, .{});
     const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA_256 };
-    try std.testing.expectError(error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED, wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 1, .secret_key = "key" }, .{ .max_serial_length = 47 }, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED, wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 1, .secret_key = "key" }, .NO_VERSIONING, .{ .max_serial_length = 47 }, NoTempSource, NoTempAdapter{}, {}));
     try std.testing.expectEqual(@as(usize, 0), @as(usize, list.get_len()));
-    try std.testing.expectError(error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED, wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 1, .secret_key = "key" }, .{ .max_serial_length = 51 }, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED, wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 1, .secret_key = "key" }, .NO_VERSIONING, .{ .max_serial_length = 51 }, NoTempSource, NoTempAdapter{}, {}));
     list.set_len(0);
     wr = ProtectedRW.init(&list, {}, {}, .{});
-    try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 1, .secret_key = "key" }, .{ .max_serial_length = 52 }, NoTempSource, NoTempAdapter{}, {});
+    try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 1, .secret_key = "key" }, .NO_VERSIONING, .{ .max_serial_length = 52 }, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(usize, 52), @as(usize, list.get_len()));
 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var dec: V = undefined;
     var rd = ProtectedRW.init(&list, {}, {}, .{});
-    try std.testing.expectError(error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED, rd.deserialize(&dec, mode, BRW.SerialModeInit(mode, .DESERIALIZE){ .secret_key = "key" }, .{ .max_serial_length = 51 }, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED, rd.deserialize(&dec, mode, BRW.SerialModeInit(mode, .DESERIALIZE){ .secret_key = "key" }, .NO_VERSIONING, .{ .max_serial_length = 51 }, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
 
     // Truncated frame.
     list.set_len(30);
     var rtrunc = ProtectedRW.init(&list, {}, {}, .{});
-    try std.testing.expectError(error.SERIALIZER_TRUNCATED_FRAME, rtrunc.deserialize(&dec, mode, BRW.SerialModeInit(mode, .DESERIALIZE){ .secret_key = "key" }, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_TRUNCATED_FRAME, rtrunc.deserialize(&dec, mode, BRW.SerialModeInit(mode, .DESERIALIZE){ .secret_key = "key" }, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
 
     // Tampered plaintext length: huge length rejected before fill.
     list.set_len(52);
@@ -1324,7 +1324,7 @@ test "Serializer -> protected max_serial_length, truncation and tampered length"
     var lbad = ProtectedL.from_slice_set_empty(buf[0..]);
     lbad.set_len(52);
     var rbad = ProtectedRW.init(&lbad, {}, {}, .{ .lower_limit = 0, .upper_limit = 52 });
-    try std.testing.expectError(error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED, rbad.deserialize(&dec, mode, BRW.SerialModeInit(mode, .DESERIALIZE){ .secret_key = "key" }, .{ .max_serial_length = 52 }, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED, rbad.deserialize(&dec, mode, BRW.SerialModeInit(mode, .DESERIALIZE){ .secret_key = "key" }, .NO_VERSIONING, .{ .max_serial_length = 52 }, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
 }
 
 test "Serializer -> HMAC deserialization streams from source and AEAD custom roundtrip" {
@@ -1335,7 +1335,7 @@ test "Serializer -> HMAC deserialization streams from source and AEAD custom rou
     var frame_list = ProtectedL.from_slice_set_empty(frame_buf[0..]);
     var fw = ProtectedRW.init(&frame_list, {}, {}, .{});
     const hmode = BRW.SerialMode{ .HMAC = .HMAC_SHA_512 };
-    try fw.serialize(&val, hmode, BRW.SerialModeInit(hmode, .SERIALIZE){ .init_val = 42, .secret_key = "stream-key" }, .{}, NoTempSource, NoTempAdapter{}, {});
+    try fw.serialize(&val, hmode, BRW.SerialModeInit(hmode, .SERIALIZE){ .init_val = 42, .secret_key = "stream-key" }, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     const frame_len: usize = @intCast(frame_list.get_len());
     var frame_copy: [128]u8 = undefined;
     @memcpy(frame_copy[0..frame_len], frame_list.zig_slice(0, frame_list.get_len()));
@@ -1356,7 +1356,7 @@ test "Serializer -> HMAC deserialization streams from source and AEAD custom rou
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var dec: V = undefined;
-    try rd.deserialize(&dec, hmode, BRW.SerialModeInit(hmode, .DESERIALIZE){ .secret_key = "stream-key" }, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try rd.deserialize(&dec, hmode, BRW.SerialModeInit(hmode, .DESERIALIZE){ .secret_key = "stream-key" }, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(val.a, dec.a);
     try std.testing.expectEqual(val.b, dec.b);
     try std.testing.expectEqual(frame_len, @as(usize, rd.local_read_pos));
@@ -1371,10 +1371,10 @@ test "Serializer -> HMAC deserialization streams from source and AEAD custom rou
     var aw = ProtectedRW.init(&alist, {}, {}, .{});
     const nonce: [24]u8 = @splat(7);
     const key: [32]u8 = @splat(9);
-    try aw.serialize(&val, amode, BRW.SerialModeInit(amode, .SERIALIZE){ .init_vector = &nonce, .secret_key = &key }, .{}, NoTempSource, NoTempAdapter{}, {});
+    try aw.serialize(&val, amode, BRW.SerialModeInit(amode, .SERIALIZE){ .init_vector = &nonce, .secret_key = &key }, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var adec_v: V = undefined;
     var ard = ProtectedRW.init(&alist, {}, {}, .{});
-    try ard.deserialize(&adec_v, amode, BRW.SerialModeInit(amode, .DESERIALIZE){ .secret_key = &key }, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try ard.deserialize(&adec_v, amode, BRW.SerialModeInit(amode, .DESERIALIZE){ .secret_key = &key }, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(val.a, adec_v.a);
     try std.testing.expectEqual(val.b, adec_v.b);
 }
@@ -1402,7 +1402,7 @@ test "Serializer -> deserialization auth failure occurs before codec and preserv
     var wr = ProtectedRW.init(&list, {}, {}, .{});
     const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA_256 };
     const val = AuthProbe{};
-    try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 4, .secret_key = "key" }, .{}, NoTempSource, NoTempAdapter{}, {});
+    try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 4, .secret_key = "key" }, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     const len: usize = @intCast(list.get_len());
     // Corrupt MAC byte.
     buf[len - 1] ^= 0x80;
@@ -1410,7 +1410,7 @@ test "Serializer -> deserialization auth failure occurs before codec and preserv
     defer arena.deinit();
     var dec = AuthProbe{};
     var rd = ProtectedRW.init(&list, {}, {}, .{ .lower_limit = 0, .upper_limit = @intCast(len) });
-    try std.testing.expectError(error.SERIALIZER_HASH_MISMATCH, rd.deserialize(&dec, mode, BRW.SerialModeInit(mode, .DESERIALIZE){ .secret_key = "key" }, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_HASH_MISMATCH, rd.deserialize(&dec, mode, BRW.SerialModeInit(mode, .DESERIALIZE){ .secret_key = "key" }, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
     try std.testing.expectEqual(false, dec.touched);
     try std.testing.expectEqual(@as(usize, 0), @as(usize, rd.local_read_pos));
     try std.testing.expectEqual(@as(usize, 0), @as(usize, rd.lower_limit));
@@ -1432,7 +1432,7 @@ test "Serializer -> protected serialization supports lower-only writer limits" {
     var wr = LowerOnlyRW.init(&list, {}, {}, .{ .lower_limit = 2 });
     wr.local_write_pos = 2;
     const mode = BRW.SerialMode{ .HMAC = .HMAC_SHA_256 };
-    try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 1, .secret_key = "key" }, .{}, NoTempSource, NoTempAdapter{}, {});
+    try wr.serialize(&val, mode, BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 1, .secret_key = "key" }, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u32, 2), @as(u32, @intCast(wr.lower_limit)));
     // Prefix untouched; frame is 16 header + 2 payload + 32 mac = 50 bytes.
     try std.testing.expectEqual(@as(usize, 2 + 50), @as(usize, list.get_len()));
@@ -1453,10 +1453,10 @@ test "Serializer -> large non-byte integers roundtrip and reject high bits" {
     };
     var t = TestBuf(256){};
     t.init();
-    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var decoded: V = undefined;
     var reader = RW.init(&t.list, {}, {}, .{});
-    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(value.u129v, decoded.u129v);
     try std.testing.expectEqual(value.i130v, decoded.i130v);
     try std.testing.expectEqual(value.u256v, decoded.u256v);
@@ -1464,12 +1464,12 @@ test "Serializer -> large non-byte integers roundtrip and reject high bits" {
     var bad = TestBuf(32){};
     bad.init();
     const zero: u129 = 0;
-    try bad.rw.serialize(&zero, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try bad.rw.serialize(&zero, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u32, 17), bad.list.get_len());
     bad.buf[16] = 0x02;
     var bad_reader = RW.init(&bad.list, {}, {}, .{});
     var out: u129 = undefined;
-    try std.testing.expectError(error.BYTE_READER_NON_CANONICAL_PADDING_BITS, bad_reader.deserialize(&out, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.BYTE_READER_NON_CANONICAL_PADDING_BITS, bad_reader.deserialize(&out, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
 }
 
 test "Serializer -> equal-address nested objects and many-pointer interiors are rejected safely" {
@@ -1481,7 +1481,7 @@ test "Serializer -> equal-address nested objects and many-pointer interiors are 
     value.ptr = &value.value;
     var t = TestBuf(128){};
     t.init();
-    try std.testing.expectError(error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED, t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED, t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {}));
 
     const ManyHolder = struct {
         data: [*:0]const u8,
@@ -1491,7 +1491,7 @@ test "Serializer -> equal-address nested objects and many-pointer interiors are 
     const holder = ManyHolder{ .data = &array, .ptr = &array[1] };
     var tm = TestBuf(128){};
     tm.init();
-    try std.testing.expectError(error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED, tm.rw.serialize(&holder, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED, tm.rw.serialize(&holder, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {}));
 }
 
 const OrderedCustomFields = struct {
@@ -1536,12 +1536,12 @@ test "Serializer -> automatic fields precede custom fields in SERIAL.fields orde
     const value = OrderedCustomFields{ .first = 0x0102, .second = 0xAA, .third = 0x7530, .fourth = 0xBB };
     var t = TestBuf(32){};
     t.init();
-    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     // Automatic second/fourth, then custom third/first in SERIAL.fields declaration order.
     try std.testing.expectEqualSlices(u8, &[_]u8{ 0xAA, 0xBB, 0xDA, 0x75, 0x03, 0x01 }, t.bytes());
     var decoded: OrderedCustomFields = undefined;
     var reader = RW.init(&t.list, {}, {}, .{});
-    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(value.first, decoded.first);
     try std.testing.expectEqual(value.second, decoded.second);
     try std.testing.expectEqual(value.third, decoded.third);
@@ -1599,7 +1599,7 @@ test "Serializer -> custom codec limit changes are scoped to each invocation" {
     var list = L.from_slice_set_empty(buf[0..]);
     var writer = LimitedRW.init(&list, {}, {}, .{ .lower_limit = 2, .upper_limit = 16 });
     writer.local_write_pos = 2;
-    try writer.serialize(&value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try writer.serialize(&value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u8, 0x5A), buf[2]);
     try std.testing.expectEqual(@as(u32, 2), writer.lower_limit);
     try std.testing.expectEqual(@as(u32, 16), writer.upper_limit);
@@ -1607,7 +1607,7 @@ test "Serializer -> custom codec limit changes are scoped to each invocation" {
     var decoded: Parent = undefined;
     var reader = LimitedRW.init(&list, {}, {}, .{ .lower_limit = 2, .upper_limit = 16 });
     reader.local_read_pos = 2;
-    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(value.check.value, decoded.check.value);
     try std.testing.expectEqual(@as(u32, 2), reader.lower_limit);
     try std.testing.expectEqual(@as(u32, 16), reader.upper_limit);
@@ -1635,14 +1635,14 @@ test "Serializer -> align conveniences forward to the ByteReaderWriter" {
     t.init();
     @memset(&t.buf, 0);
     const value = AlignCustom{ .a = 0x0102, .b = 0x0304 };
-    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     // u16 at 0..2, two align pad bytes to reach position 4, u16 at 4..6.
     try std.testing.expectEqualSlices(u8, &[_]u8{ 0x02, 0x01, 0x00, 0x00, 0x04, 0x03 }, t.bytes());
 
     var reader = RW.init(&t.list, {}, {}, .{});
     reader.local_write_pos = 0;
     var decoded: AlignCustom = undefined;
-    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(value.a, decoded.a);
     try std.testing.expectEqual(value.b, decoded.b);
 }
@@ -1707,7 +1707,7 @@ test "Serializer -> SERIAL.fields accepts OpEncoding values" {
     };
     var t = TestBuf(128){};
     t.init();
-    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     const expected = [_]u8{
         0x34, 0x12,
         0x12, 0x34,
@@ -1726,7 +1726,7 @@ test "Serializer -> SERIAL.fields accepts OpEncoding values" {
     defer arena_state.deinit();
     var decoded: OpEncodingFields = undefined;
     var reader = RW.init(&t.list, {}, {}, .{});
-    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(value.auto_le, decoded.auto_le);
     try std.testing.expectEqual(value.manual, decoded.manual);
     try std.testing.expectEqual(value.be, decoded.be);
@@ -1739,11 +1739,11 @@ test "Serializer -> SERIAL.fields accepts OpEncoding values" {
     const union_value = OpEncodingUnion{ .big = 0x1234 };
     var tu = TestBuf(16){};
     tu.init();
-    try tu.rw.serialize(&union_value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try tu.rw.serialize(&union_value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 0x12, 0x34 }, tu.bytes());
     var decoded_union: OpEncodingUnion = undefined;
     var union_reader = RW.init(&tu.list, {}, {}, .{});
-    try union_reader.deserialize(&decoded_union, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
+    try union_reader.deserialize(&decoded_union, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena_state.allocator(), NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u16, 0x1234), decoded_union.big);
 }
 
@@ -1770,17 +1770,17 @@ test "Serializer -> automatic reads are strict without FORCE_STRICT_READS" {
         for (case[1]) |b| list.append_one_assume_cap(b);
         var reader = PlainRW.init(&list, {}, {}, .{});
         var out: case[0] = undefined;
-        try std.testing.expectError(case[2], reader.deserialize(&out, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
+        try std.testing.expectError(case[2], reader.deserialize(&out, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {}));
     }
 
     // Error names are length-delimited strings, not slices subject to the element budget.
     var t = TestBuf(16){};
     t.init();
     const err_val: TestErr = error.Foo;
-    try t.rw.serialize(&err_val, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t.rw.serialize(&err_val, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var reader = PlainRW.init(&t.list, {}, {}, .{});
     var decoded: TestErr = undefined;
-    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{ .max_slice_elements = 0 }, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{ .max_slice_elements = 0 }, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(TestErr.Foo, decoded);
 }
 
@@ -1793,11 +1793,11 @@ test "Serializer -> over-aligned root aliases retain destination alignment" {
     root.self = &root;
     var t = TestBuf(64){};
     t.init();
-    try t.rw.serialize(&root, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t.rw.serialize(&root, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
 
     var decoded: OverAlignedRoot align(32) = undefined;
     var reader = RW.init(&t.list, {}, {}, .{});
-    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(@as(u32, 77), decoded.value);
     try std.testing.expectEqual(&decoded, decoded.self.?);
 }
@@ -1811,7 +1811,7 @@ test "Serializer -> sentinel elements belong to recorded slice extents" {
     const slice_holder = SliceHolder{ .data = &slice_array, .ptr = &slice_array[2] };
     var ts = TestBuf(64){};
     ts.init();
-    try std.testing.expectError(error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED, ts.rw.serialize(&slice_holder, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED, ts.rw.serialize(&slice_holder, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {}));
 
     const ManyHolder = struct {
         data: [*:0]const u8,
@@ -1821,7 +1821,7 @@ test "Serializer -> sentinel elements belong to recorded slice extents" {
     const many_holder = ManyHolder{ .data = &many_array, .ptr = &many_array[2] };
     var tm = TestBuf(64){};
     tm.init();
-    try std.testing.expectError(error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED, tm.rw.serialize(&many_holder, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {}));
+    try std.testing.expectError(error.SERIALIZER_INTERIOR_POINTER_NOT_SUPPORTED, tm.rw.serialize(&many_holder, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {}));
 }
 
 test "Serializer -> bulk scalar aggregates preserve canonical bytes" {
@@ -1837,12 +1837,12 @@ test "Serializer -> bulk scalar aggregates preserve canonical bytes" {
     };
     var t = TestBuf(32){};
     t.init();
-    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try t.rw.serialize(&value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 0, 1, 5, 2, 0x34, 0x12, 0xCD, 0xAB }, t.bytes());
 
     var decoded: Bulk = undefined;
     var reader = RW.init(&t.list, {}, {}, .{});
-    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqual(value.bools, decoded.bools);
     try std.testing.expectEqual(value.narrow, decoded.narrow);
     try std.testing.expectEqualSlices(u16, &value.values, &decoded.values);
@@ -1874,7 +1874,7 @@ test "Serializer -> foreign-endian scalar arrays match scalar reference includin
 
     var vectorized = TestBuf(512){};
     vectorized.init();
-    try vectorized.rw.serialize(&value, .{ .PLAIN = {} }, {}, .{}, NoTempSource, NoTempAdapter{}, {});
+    try vectorized.rw.serialize(&value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
     var scalar = TestBuf(512){};
     scalar.init();
     for (&value.ints) |*v| _ = try scalar.rw.write_type(u32, .FOREIGN_ENDIAN, v);
@@ -1883,9 +1883,1210 @@ test "Serializer -> foreign-endian scalar arrays match scalar reference includin
 
     var decoded: ForeignArrays = undefined;
     var reader = RW.init(&vectorized.list, {}, {}, .{});
-    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
+    try reader.deserialize(&decoded, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), std.testing.allocator, NoTempSource, NoTempAdapter{}, {});
     try std.testing.expectEqualSlices(u32, &value.ints, &decoded.ints);
     for (&value.floats, &decoded.floats) |expected, actual| {
         try std.testing.expectEqual(@as(u32, @bitCast(expected)), @as(u32, @bitCast(actual)));
     }
+}
+
+const TestAllocSource = AllocSource.passed_allocator_interface();
+
+var upgrade_v2_calls: usize = 0;
+var upgrade_v3_calls: usize = 0;
+var downgrade_v2_calls: usize = 0;
+var downgrade_v3_calls: usize = 0;
+var last_upgrade_v2_name_addr: usize = 0;
+
+fn resetVersionCounters() void {
+    upgrade_v2_calls = 0;
+    upgrade_v3_calls = 0;
+    downgrade_v2_calls = 0;
+    downgrade_v3_calls = 0;
+    last_upgrade_v2_name_addr = 0;
+}
+
+fn freeConstBytes(alloc: std.mem.Allocator, bytes: []const u8) void {
+    if (bytes.len > 0) alloc.free(@constCast(bytes));
+}
+
+fn freeV1Fields(alloc: std.mem.Allocator, value: *const V1) void {
+    freeConstBytes(alloc, value.name);
+    freeConstBytes(alloc, value.obsolete);
+}
+
+fn freeV2Fields(alloc: std.mem.Allocator, value: *const V2) void {
+    freeConstBytes(alloc, value.name);
+    freeConstBytes(alloc, value.added);
+}
+
+fn freeV3Fields(alloc: std.mem.Allocator, value: *const V3) void {
+    freeConstBytes(alloc, value.name);
+    freeConstBytes(alloc, value.added);
+}
+
+const V1 = struct {
+    id: u32,
+    name: []const u8,
+    obsolete: []const u8,
+
+    pub const SERIAL = struct {
+        pub const VERSION: u32 = 2;
+        pub const PREV_VER: type = void;
+        pub const NEXT_VER: type = V2;
+
+        pub fn upgrade_from_prev(prev: *const void, self: *V1, comptime DDEF: BRW.DeserializerDef, migration: *DDEF.VersionMigration()) anyerror!void {
+            _ = prev;
+            _ = self;
+            _ = migration;
+            return error.NO_PREVIOUS_VERSION;
+        }
+
+        pub fn downgrade_to_prev(self: *const V1, prev: *void, comptime DDEF: BRW.DeserializerDef, migration: *DDEF.VersionMigration()) anyerror!void {
+            _ = self;
+            _ = prev;
+            _ = migration;
+            return error.NO_PREVIOUS_VERSION;
+        }
+    };
+};
+
+const V2 = struct {
+    id: u64,
+    name: []const u8,
+    added: []const u8,
+
+    pub const SERIAL = struct {
+        pub const VERSION: u32 = 7;
+        pub const PREV_VER: type = V1;
+        pub const NEXT_VER: type = V3;
+
+        pub fn upgrade_from_prev(prev: *const V1, self: *V2, comptime DDEF: BRW.DeserializerDef, migration: *DDEF.VersionMigration()) anyerror!void {
+            upgrade_v2_calls += 1;
+            self.id = prev.id;
+            self.name = migration.transfer(prev.name);
+            last_upgrade_v2_name_addr = @intFromPtr(self.name.ptr);
+            const added = try migration.alloc_types(u8, 2);
+            @memcpy(added, "v2");
+            self.added = added;
+            if (prev.id == 111) return error.UPGRADE_V2_FAILED;
+        }
+
+        pub fn downgrade_to_prev(self: *const V2, prev: *V1, comptime DDEF: BRW.DeserializerDef, migration: *DDEF.VersionMigration()) anyerror!void {
+            downgrade_v2_calls += 1;
+            if (self.id > std.math.maxInt(u32)) return error.VERSIONED_ID_OVERFLOW;
+            prev.id = @intCast(self.id);
+            prev.name = migration.transfer(self.name);
+            const obsolete = try migration.alloc_types(u8, 3);
+            @memcpy(obsolete, "old");
+            prev.obsolete = obsolete;
+            if (self.id == 333) return error.DOWNGRADE_V2_FAILED;
+        }
+    };
+};
+
+const V3 = struct {
+    id: u64,
+    name: []const u8,
+    added: []const u8,
+    active: bool,
+
+    pub const SERIAL = struct {
+        pub const VERSION: u32 = 20;
+        pub const PREV_VER: type = V2;
+        pub const NEXT_VER: type = void;
+
+        pub fn upgrade_from_prev(prev: *const V2, self: *V3, comptime DDEF: BRW.DeserializerDef, migration: *DDEF.VersionMigration()) anyerror!void {
+            upgrade_v3_calls += 1;
+            self.id = prev.id;
+            self.name = migration.transfer(prev.name);
+            self.added = migration.transfer(prev.added);
+            self.active = true;
+            if (prev.id == 222) return error.UPGRADE_V3_FAILED;
+        }
+
+        pub fn downgrade_to_prev(self: *const V3, prev: *V2, comptime DDEF: BRW.DeserializerDef, migration: *DDEF.VersionMigration()) anyerror!void {
+            downgrade_v3_calls += 1;
+            prev.id = self.id;
+            prev.name = migration.transfer(self.name);
+            prev.added = migration.transfer(self.added);
+            if (self.id == 444) return error.DOWNGRADE_V3_FAILED;
+        }
+    };
+};
+
+test "Serializer -> automatic SERIAL selection and optional empty fields" {
+    const Bare = struct { a: u16, b: u8 };
+    const EmptySerial = struct {
+        a: u16,
+        b: u8,
+        pub const SERIAL = struct {};
+    };
+    const EmptyFields = struct {
+        a: u16,
+        b: u8,
+        pub const SERIAL = struct {
+            pub const fields = struct {};
+        };
+    };
+
+    const bare_value = Bare{ .a = 0x1234, .b = 0x56 };
+    const empty_serial_value = EmptySerial{ .a = 0x1234, .b = 0x56 };
+    const empty_fields_value = EmptyFields{ .a = 0x1234, .b = 0x56 };
+
+    var tb = TestBuf(32){};
+    tb.init();
+    try tb.rw.serialize(&bare_value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+    var ts = TestBuf(32){};
+    ts.init();
+    try ts.rw.serialize(&empty_serial_value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+    var tf = TestBuf(32){};
+    tf.init();
+    try tf.rw.serialize(&empty_fields_value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+    try std.testing.expectEqualSlices(u8, tb.bytes(), ts.bytes());
+    try std.testing.expectEqualSlices(u8, tb.bytes(), tf.bytes());
+
+    const BareV1 = struct { id: u32, name: []const u8, obsolete: []const u8 };
+    const v1_value = V1{ .id = 42, .name = "name", .obsolete = "obsolete" };
+    const bare_v1 = BareV1{ .id = 42, .name = "name", .obsolete = "obsolete" };
+    var tv1 = TestBuf(64){};
+    tv1.init();
+    try tv1.rw.serialize(&v1_value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+    var tbare = TestBuf(64){};
+    tbare.init();
+    try tbare.rw.serialize(&bare_v1, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+    try std.testing.expectEqualSlices(u8, tbare.bytes(), tv1.bytes());
+}
+
+test "Serializer -> version prefix and direct match" {
+    resetVersionCounters();
+    const value = V2{ .id = 9, .name = "bob", .added = "extra" };
+    var versioned = TestBuf(128){};
+    versioned.init();
+    try versioned.rw.serialize(&value, .{ .PLAIN = {} }, {}, .USE_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+    const prefix = std.mem.readInt(u32, versioned.buf[0..4], .little);
+    try std.testing.expectEqual(@as(u32, 7), prefix);
+
+    var unversioned = TestBuf(128){};
+    unversioned.init();
+    try unversioned.rw.serialize(&value, .{ .PLAIN = {} }, {}, .NO_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+    try std.testing.expectEqualSlices(u8, unversioned.bytes(), versioned.bytes()[4..]);
+
+    var decoded: V2 = undefined;
+    var reader = RW.init(&versioned.list, {}, {}, .{});
+    const result = try reader.deserialize(
+        &decoded,
+        .{ .PLAIN = {} },
+        {},
+        .USE_VERSIONING,
+        .{},
+        TestAllocSource,
+        deserAdapter(),
+        std.testing.allocator,
+        NoTempSource,
+        NoTempAdapter{},
+        {},
+    );
+    try std.testing.expectEqual(@as(u32, 7), result.source_version);
+    try std.testing.expectEqual(@as(u32, 7), result.target_version);
+    try std.testing.expectEqual(false, result.migrated());
+    try std.testing.expectEqual(value.id, decoded.id);
+    try std.testing.expectEqualStrings("bob", decoded.name);
+    try std.testing.expectEqualStrings("extra", decoded.added);
+    try std.testing.expectEqual(@as(usize, 0), upgrade_v2_calls);
+    try std.testing.expectEqual(@as(usize, 0), upgrade_v3_calls);
+    try std.testing.expectEqual(@as(usize, 0), downgrade_v2_calls);
+    try std.testing.expectEqual(@as(usize, 0), downgrade_v3_calls);
+    freeV2Fields(std.testing.allocator, &decoded);
+
+    // Allocation-free direct match succeeds without scratch; a mismatch needs scratch.
+    resetVersionCounters();
+    const bare_v1 = V1{ .id = 5, .name = &.{}, .obsolete = &.{} };
+    var direct_buf = TestBuf(64){};
+    direct_buf.init();
+    try direct_buf.rw.serialize(&bare_v1, .{ .PLAIN = {} }, {}, .USE_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+    var direct_decoded: V1 = undefined;
+    var direct_reader = RW.init(&direct_buf.list, {}, {}, .{});
+    const direct_result = try direct_reader.deserialize(
+        &direct_decoded,
+        .{ .PLAIN = {} },
+        {},
+        .USE_VERSIONING,
+        .{},
+        TestAllocSource,
+        deserAdapter(),
+        std.testing.allocator,
+        NoTempSource,
+        NoTempAdapter{},
+        {},
+    );
+    try std.testing.expectEqual(@as(u32, 2), direct_result.source_version);
+    try std.testing.expectEqual(@as(u32, 2), direct_result.target_version);
+    try std.testing.expectEqual(false, direct_result.migrated());
+    try std.testing.expectEqual(@as(u32, 5), direct_decoded.id);
+    try std.testing.expectEqual(@as(usize, 0), upgrade_v2_calls);
+    try std.testing.expectEqual(@as(usize, 0), upgrade_v3_calls);
+    try std.testing.expectEqual(@as(usize, 0), downgrade_v2_calls);
+    try std.testing.expectEqual(@as(usize, 0), downgrade_v3_calls);
+
+    var mismatch_reader = RW.init(&direct_buf.list, {}, {}, .{});
+    var mismatch_dest: V2 = undefined;
+    try std.testing.expectError(error.SERIALIZER_SCRATCH_ALLOCATOR_REQUIRED, mismatch_reader.deserialize(
+        &mismatch_dest,
+        .{ .PLAIN = {} },
+        {},
+        .USE_VERSIONING,
+        .{},
+        TestAllocSource,
+        deserAdapter(),
+        std.testing.allocator,
+        NoTempSource,
+        NoTempAdapter{},
+        {},
+    ));
+}
+
+test "Serializer -> version upgrades and downgrades" {
+    // V1 -> V2.
+    resetVersionCounters();
+    {
+        const source = V1{ .id = 10, .name = "alice", .obsolete = "old" };
+        var buf = TestBuf(128){};
+        buf.init();
+        try buf.rw.serialize(&source, .{ .PLAIN = {} }, {}, .USE_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+        var dest: V2 = undefined;
+        var reader = RW.init(&buf.list, {}, {}, .{});
+        const result = try reader.deserialize(
+            &dest,
+            .{ .PLAIN = {} },
+            {},
+            .USE_VERSIONING,
+            .{},
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+        );
+        try std.testing.expectEqual(@as(u32, 2), result.source_version);
+        try std.testing.expectEqual(@as(u32, 7), result.target_version);
+        try std.testing.expectEqual(true, result.migrated());
+        try std.testing.expectEqual(@as(u64, 10), dest.id);
+        try std.testing.expectEqualStrings("alice", dest.name);
+        try std.testing.expectEqualStrings("v2", dest.added);
+        try std.testing.expectEqual(@intFromPtr(dest.name.ptr), last_upgrade_v2_name_addr);
+        try std.testing.expectEqual(@as(usize, 1), upgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 0), upgrade_v3_calls);
+        try std.testing.expectEqual(@as(usize, 0), downgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 0), downgrade_v3_calls);
+        freeV2Fields(std.testing.allocator, &dest);
+    }
+
+    // V1 -> V3.
+    resetVersionCounters();
+    {
+        const source = V1{ .id = 11, .name = "alicia", .obsolete = "gone" };
+        var buf = TestBuf(128){};
+        buf.init();
+        try buf.rw.serialize(&source, .{ .PLAIN = {} }, {}, .USE_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+        var dest: V3 = undefined;
+        var reader = RW.init(&buf.list, {}, {}, .{});
+        const result = try reader.deserialize(
+            &dest,
+            .{ .PLAIN = {} },
+            {},
+            .USE_VERSIONING,
+            .{},
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+        );
+        try std.testing.expectEqual(@as(u32, 2), result.source_version);
+        try std.testing.expectEqual(@as(u32, 20), result.target_version);
+        try std.testing.expectEqual(@as(u64, 11), dest.id);
+        try std.testing.expectEqualStrings("alicia", dest.name);
+        try std.testing.expectEqualStrings("v2", dest.added);
+        try std.testing.expectEqual(true, dest.active);
+        try std.testing.expectEqual(@intFromPtr(dest.name.ptr), last_upgrade_v2_name_addr);
+        try std.testing.expectEqual(@as(usize, 1), upgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 1), upgrade_v3_calls);
+        try std.testing.expectEqual(@as(usize, 0), downgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 0), downgrade_v3_calls);
+        freeV3Fields(std.testing.allocator, &dest);
+    }
+
+    // V2 -> V3.
+    resetVersionCounters();
+    {
+        const source = V2{ .id = 12, .name = "bob", .added = "extra" };
+        var buf = TestBuf(128){};
+        buf.init();
+        try buf.rw.serialize(&source, .{ .PLAIN = {} }, {}, .USE_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+        var dest: V3 = undefined;
+        var reader = RW.init(&buf.list, {}, {}, .{});
+        const result = try reader.deserialize(
+            &dest,
+            .{ .PLAIN = {} },
+            {},
+            .USE_VERSIONING,
+            .{},
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+        );
+        try std.testing.expectEqual(@as(u32, 7), result.source_version);
+        try std.testing.expectEqual(@as(u32, 20), result.target_version);
+        try std.testing.expectEqual(@as(u64, 12), dest.id);
+        try std.testing.expectEqualStrings("bob", dest.name);
+        try std.testing.expectEqualStrings("extra", dest.added);
+        try std.testing.expectEqual(true, dest.active);
+        try std.testing.expectEqual(@as(usize, 0), upgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 1), upgrade_v3_calls);
+        try std.testing.expectEqual(@as(usize, 0), downgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 0), downgrade_v3_calls);
+        freeV3Fields(std.testing.allocator, &dest);
+    }
+
+    // V3 -> V2.
+    resetVersionCounters();
+    {
+        const source = V3{ .id = 13, .name = "carol", .added = "more", .active = true };
+        var buf = TestBuf(128){};
+        buf.init();
+        try buf.rw.serialize(&source, .{ .PLAIN = {} }, {}, .USE_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+        var dest: V2 = undefined;
+        var reader = RW.init(&buf.list, {}, {}, .{});
+        const result = try reader.deserialize(
+            &dest,
+            .{ .PLAIN = {} },
+            {},
+            .USE_VERSIONING,
+            .{},
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+        );
+        try std.testing.expectEqual(@as(u32, 20), result.source_version);
+        try std.testing.expectEqual(@as(u32, 7), result.target_version);
+        try std.testing.expectEqual(@as(u64, 13), dest.id);
+        try std.testing.expectEqualStrings("carol", dest.name);
+        try std.testing.expectEqualStrings("more", dest.added);
+        try std.testing.expectEqual(@as(usize, 0), upgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 0), upgrade_v3_calls);
+        try std.testing.expectEqual(@as(usize, 0), downgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 1), downgrade_v3_calls);
+        freeV2Fields(std.testing.allocator, &dest);
+    }
+
+    // V3 -> V1.
+    resetVersionCounters();
+    {
+        const source = V3{ .id = 14, .name = "dave", .added = "drop", .active = true };
+        var buf = TestBuf(128){};
+        buf.init();
+        try buf.rw.serialize(&source, .{ .PLAIN = {} }, {}, .USE_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+        var dest: V1 = undefined;
+        var reader = RW.init(&buf.list, {}, {}, .{});
+        const result = try reader.deserialize(
+            &dest,
+            .{ .PLAIN = {} },
+            {},
+            .USE_VERSIONING,
+            .{},
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+        );
+        try std.testing.expectEqual(@as(u32, 20), result.source_version);
+        try std.testing.expectEqual(@as(u32, 2), result.target_version);
+        try std.testing.expectEqual(@as(u32, 14), dest.id);
+        try std.testing.expectEqualStrings("dave", dest.name);
+        try std.testing.expectEqualStrings("old", dest.obsolete);
+        try std.testing.expectEqual(@as(usize, 0), upgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 0), upgrade_v3_calls);
+        try std.testing.expectEqual(@as(usize, 1), downgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 1), downgrade_v3_calls);
+        freeV1Fields(std.testing.allocator, &dest);
+    }
+}
+
+test "Serializer -> unsupported version values fail without fallback" {
+    resetVersionCounters();
+    const bad_versions = [_]u32{ 1, 8, 21 };
+    for (bad_versions) |bad| {
+        const source = V2{ .id = 55, .name = "bob", .added = "extra" };
+        var buf = TestBuf(128){};
+        buf.init();
+        try buf.rw.serialize(&source, .{ .PLAIN = {} }, {}, .USE_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+        std.mem.writeInt(u32, buf.buf[0..4], bad, .little);
+        var dest: V3 = undefined;
+        var reader = RW.init(&buf.list, {}, {}, .{});
+        try std.testing.expectError(error.SERIALIZER_UNSUPPORTED_VERSION, reader.deserialize(
+            &dest,
+            .{ .PLAIN = {} },
+            {},
+            .USE_VERSIONING,
+            .{},
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+        ));
+        try std.testing.expectEqual(@as(usize, 0), upgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 0), upgrade_v3_calls);
+        try std.testing.expectEqual(@as(usize, 0), downgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 0), downgrade_v3_calls);
+    }
+}
+
+test "Serializer -> migration failures roll back and propagate exact errors" {
+    // V1 id 111 -> V3: first upgrade fails.
+    resetVersionCounters();
+    {
+        const source = V1{ .id = 111, .name = "fail", .obsolete = "gone" };
+        var buf = TestBuf(128){};
+        buf.init();
+        try buf.rw.serialize(&source, .{ .PLAIN = {} }, {}, .USE_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+        var dest: V3 = undefined;
+        var reader = RW.init(&buf.list, {}, {}, .{});
+        try std.testing.expectError(error.UPGRADE_V2_FAILED, reader.deserialize(
+            &dest,
+            .{ .PLAIN = {} },
+            {},
+            .USE_VERSIONING,
+            .{},
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+        ));
+        try std.testing.expectEqual(@as(usize, 1), upgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 0), upgrade_v3_calls);
+    }
+
+    // V1 id 222 -> V3: final upgrade fails after transfers/allocation.
+    resetVersionCounters();
+    {
+        const source = V1{ .id = 222, .name = "fail2", .obsolete = "gone2" };
+        var buf = TestBuf(128){};
+        buf.init();
+        try buf.rw.serialize(&source, .{ .PLAIN = {} }, {}, .USE_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+        var dest: V3 = undefined;
+        var reader = RW.init(&buf.list, {}, {}, .{});
+        try std.testing.expectError(error.UPGRADE_V3_FAILED, reader.deserialize(
+            &dest,
+            .{ .PLAIN = {} },
+            {},
+            .USE_VERSIONING,
+            .{},
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+        ));
+        try std.testing.expectEqual(@as(usize, 1), upgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 1), upgrade_v3_calls);
+    }
+
+    // V3 id 333 -> V1: final downgrade fails after an earlier successful step.
+    resetVersionCounters();
+    {
+        const source = V3{ .id = 333, .name = "fail3", .added = "drop3", .active = true };
+        var buf = TestBuf(128){};
+        buf.init();
+        try buf.rw.serialize(&source, .{ .PLAIN = {} }, {}, .USE_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+        var dest: V1 = undefined;
+        var reader = RW.init(&buf.list, {}, {}, .{});
+        try std.testing.expectError(error.DOWNGRADE_V2_FAILED, reader.deserialize(
+            &dest,
+            .{ .PLAIN = {} },
+            {},
+            .USE_VERSIONING,
+            .{},
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+        ));
+        try std.testing.expectEqual(@as(usize, 1), downgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 1), downgrade_v3_calls);
+    }
+
+    // V3 id 444 -> V1: first downgrade fails.
+    resetVersionCounters();
+    {
+        const source = V3{ .id = 444, .name = "fail4", .added = "drop4", .active = true };
+        var buf = TestBuf(128){};
+        buf.init();
+        try buf.rw.serialize(&source, .{ .PLAIN = {} }, {}, .USE_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+        var dest: V1 = undefined;
+        var reader = RW.init(&buf.list, {}, {}, .{});
+        try std.testing.expectError(error.DOWNGRADE_V3_FAILED, reader.deserialize(
+            &dest,
+            .{ .PLAIN = {} },
+            {},
+            .USE_VERSIONING,
+            .{},
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+        ));
+        try std.testing.expectEqual(@as(usize, 0), downgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 1), downgrade_v3_calls);
+    }
+
+    // V3 id > maxInt(u32) -> V1: lossy downgrade error propagates.
+    resetVersionCounters();
+    {
+        const source = V3{ .id = @as(u64, std.math.maxInt(u32)) + 1, .name = "over", .added = "flow", .active = true };
+        var buf = TestBuf(128){};
+        buf.init();
+        try buf.rw.serialize(&source, .{ .PLAIN = {} }, {}, .USE_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+        var dest: V1 = undefined;
+        var reader = RW.init(&buf.list, {}, {}, .{});
+        try std.testing.expectError(error.VERSIONED_ID_OVERFLOW, reader.deserialize(
+            &dest,
+            .{ .PLAIN = {} },
+            {},
+            .USE_VERSIONING,
+            .{},
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+        ));
+        try std.testing.expectEqual(@as(usize, 1), downgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 1), downgrade_v3_calls);
+    }
+}
+
+const VersionHmacMode = BRW.SerialMode{ .HMAC = .HMAC_SHA_256 };
+const VersionHmacKey = "version-key";
+
+fn hmacSerializeVersioned(buf: []u8, value: anytype, comptime versioning: BRW.VersioningMode, options: BRW.SerializeOptions) !usize {
+    @memset(buf, 0);
+    var list = ProtectedL.from_slice_set_empty(buf);
+    var wr = ProtectedRW.init(&list, {}, {}, .{});
+    const mode = VersionHmacMode;
+    try wr.serialize(
+        value,
+        mode,
+        BRW.SerialModeInit(mode, .SERIALIZE){ .init_val = 0x0102030405060708, .secret_key = VersionHmacKey },
+        versioning,
+        options,
+        NoTempSource,
+        NoTempAdapter{},
+        {},
+    );
+    return @intCast(list.get_len());
+}
+
+fn hmacDeserializeVersioned(
+    dest: anytype,
+    buf: []u8,
+    frame_len: usize,
+    comptime versioning: BRW.VersioningMode,
+    options: BRW.DeserializeOptions,
+    data_alloc: std.mem.Allocator,
+    temp_alloc: std.mem.Allocator,
+    read_pos_out: *usize,
+) !BRW.Serial.DeserializeResult(versioning) {
+    var list = ProtectedL.from_slice_set_empty(buf);
+    list.set_len(@intCast(frame_len));
+    var rd = ProtectedRW.init(&list, {}, {}, .{ .lower_limit = 0, .upper_limit = @intCast(frame_len) });
+    const mode = VersionHmacMode;
+    const res = rd.deserialize(
+        dest,
+        mode,
+        BRW.SerialModeInit(mode, .DESERIALIZE){ .secret_key = VersionHmacKey },
+        versioning,
+        options,
+        TestAllocSource,
+        deserAdapter(),
+        data_alloc,
+        TestAllocSource,
+        deserAdapter(),
+        temp_alloc,
+    ) catch |err| {
+        read_pos_out.* = @intCast(rd.local_read_pos);
+        return err;
+    };
+    read_pos_out.* = @intCast(rd.local_read_pos);
+    return res;
+}
+
+const VersionAeadMode = BRW.SerialMode{ .AEAD = .AES_256_GCM };
+const version_aead_nonce = [_]u8{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
+const version_aead_key: [32]u8 = @splat(0x42);
+
+fn aeadSerializeVersioned(buf: []u8, value: anytype, comptime versioning: BRW.VersioningMode, options: BRW.SerializeOptions) !usize {
+    @memset(buf, 0);
+    var list = ProtectedL.from_slice_set_empty(buf);
+    var wr = ProtectedRW.init(&list, {}, {}, .{});
+    const mode = VersionAeadMode;
+    try wr.serialize(
+        value,
+        mode,
+        BRW.SerialModeInit(mode, .SERIALIZE){ .init_vector = &version_aead_nonce, .secret_key = &version_aead_key },
+        versioning,
+        options,
+        NoTempSource,
+        NoTempAdapter{},
+        {},
+    );
+    return @intCast(list.get_len());
+}
+
+fn aeadDeserializeVersioned(
+    dest: anytype,
+    buf: []u8,
+    frame_len: usize,
+    comptime versioning: BRW.VersioningMode,
+    options: BRW.DeserializeOptions,
+    data_alloc: std.mem.Allocator,
+    temp_alloc: std.mem.Allocator,
+    read_pos_out: *usize,
+) !BRW.Serial.DeserializeResult(versioning) {
+    var list = ProtectedL.from_slice_set_empty(buf);
+    list.set_len(@intCast(frame_len));
+    var rd = ProtectedRW.init(&list, {}, {}, .{ .lower_limit = 0, .upper_limit = @intCast(frame_len) });
+    const mode = VersionAeadMode;
+    const res = rd.deserialize(
+        dest,
+        mode,
+        BRW.SerialModeInit(mode, .DESERIALIZE){ .secret_key = &version_aead_key },
+        versioning,
+        options,
+        TestAllocSource,
+        deserAdapter(),
+        data_alloc,
+        TestAllocSource,
+        deserAdapter(),
+        temp_alloc,
+    ) catch |err| {
+        read_pos_out.* = @intCast(rd.local_read_pos);
+        return err;
+    };
+    read_pos_out.* = @intCast(rd.local_read_pos);
+    return res;
+}
+
+test "Serializer -> versioned HMAC framing, roundtrips, tamper and serial length limit" {
+    // Direct match.
+    resetVersionCounters();
+    const direct_value = V2{ .id = 21, .name = "hmac", .added = "direct" };
+    var unversioned_buf: [256]u8 = undefined;
+    const unversioned_len = try hmacSerializeVersioned(&unversioned_buf, &direct_value, .NO_VERSIONING, .{});
+    var direct_buf: [256]u8 = undefined;
+    const direct_len = try hmacSerializeVersioned(&direct_buf, &direct_value, .USE_VERSIONING, .{});
+    try std.testing.expectEqual(unversioned_len + 4, direct_len);
+    const hmac_prefix = std.mem.readInt(u32, direct_buf[16..20], .little);
+    try std.testing.expectEqual(@as(u32, 7), hmac_prefix);
+
+    var direct_decoded: V2 = undefined;
+    var direct_read_pos: usize = 0;
+    const direct_result = try hmacDeserializeVersioned(
+        &direct_decoded,
+        &direct_buf,
+        direct_len,
+        .USE_VERSIONING,
+        .{},
+        std.testing.allocator,
+        std.testing.allocator,
+        &direct_read_pos,
+    );
+    try std.testing.expectEqual(@as(u32, 7), direct_result.source_version);
+    try std.testing.expectEqual(@as(u32, 7), direct_result.target_version);
+    try std.testing.expectEqual(false, direct_result.migrated());
+    try std.testing.expectEqual(@as(u64, 21), direct_decoded.id);
+    try std.testing.expectEqualStrings("hmac", direct_decoded.name);
+    try std.testing.expectEqualStrings("direct", direct_decoded.added);
+    try std.testing.expectEqual(direct_len, direct_read_pos);
+    try std.testing.expectEqual(@as(usize, 0), upgrade_v2_calls);
+    try std.testing.expectEqual(@as(usize, 0), upgrade_v3_calls);
+    try std.testing.expectEqual(@as(usize, 0), downgrade_v2_calls);
+    try std.testing.expectEqual(@as(usize, 0), downgrade_v3_calls);
+    freeV2Fields(std.testing.allocator, &direct_decoded);
+
+    // Migrated match V1 -> V3.
+    resetVersionCounters();
+    const migrated_value = V1{ .id = 22, .name = "protected", .obsolete = "bye" };
+    var migrated_buf: [256]u8 = undefined;
+    const migrated_len = try hmacSerializeVersioned(&migrated_buf, &migrated_value, .USE_VERSIONING, .{});
+    var migrated_decoded: V3 = undefined;
+    var migrated_read_pos: usize = 0;
+    const migrated_result = try hmacDeserializeVersioned(
+        &migrated_decoded,
+        &migrated_buf,
+        migrated_len,
+        .USE_VERSIONING,
+        .{},
+        std.testing.allocator,
+        std.testing.allocator,
+        &migrated_read_pos,
+    );
+    try std.testing.expectEqual(@as(u32, 2), migrated_result.source_version);
+    try std.testing.expectEqual(@as(u32, 20), migrated_result.target_version);
+    try std.testing.expectEqual(true, migrated_result.migrated());
+    try std.testing.expectEqual(@as(u64, 22), migrated_decoded.id);
+    try std.testing.expectEqualStrings("protected", migrated_decoded.name);
+    try std.testing.expectEqualStrings("v2", migrated_decoded.added);
+    try std.testing.expectEqual(true, migrated_decoded.active);
+    try std.testing.expectEqual(migrated_len, migrated_read_pos);
+    try std.testing.expectEqual(@as(usize, 1), upgrade_v2_calls);
+    try std.testing.expectEqual(@as(usize, 1), upgrade_v3_calls);
+    try std.testing.expectEqual(@as(usize, 0), downgrade_v2_calls);
+    try std.testing.expectEqual(@as(usize, 0), downgrade_v3_calls);
+    freeV3Fields(std.testing.allocator, &migrated_decoded);
+
+    // Tamper the version prefix: authentication fails before version inspection/migration.
+    resetVersionCounters();
+    var tampered_buf = direct_buf;
+    tampered_buf[16] ^= 0x01;
+    var tampered_decoded: V3 = undefined;
+    var tampered_read_pos: usize = 0;
+    try std.testing.expectError(error.SERIALIZER_HASH_MISMATCH, hmacDeserializeVersioned(
+        &tampered_decoded,
+        &tampered_buf,
+        direct_len,
+        .USE_VERSIONING,
+        .{},
+        std.testing.allocator,
+        std.testing.allocator,
+        &tampered_read_pos,
+    ));
+    try std.testing.expectEqual(@as(usize, 0), tampered_read_pos);
+    try std.testing.expectEqual(@as(usize, 0), upgrade_v2_calls);
+    try std.testing.expectEqual(@as(usize, 0), upgrade_v3_calls);
+    try std.testing.expectEqual(@as(usize, 0), downgrade_v2_calls);
+    try std.testing.expectEqual(@as(usize, 0), downgrade_v3_calls);
+
+    // max_serial_length accounts for the four prefix bytes.
+    var limit_buf: [256]u8 = undefined;
+    try std.testing.expectError(error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED, hmacSerializeVersioned(
+        &limit_buf,
+        &direct_value,
+        .USE_VERSIONING,
+        .{ .max_serial_length = unversioned_len + 3 },
+    ));
+    const limit_len = try hmacSerializeVersioned(
+        &limit_buf,
+        &direct_value,
+        .USE_VERSIONING,
+        .{ .max_serial_length = unversioned_len + 4 },
+    );
+    try std.testing.expectEqual(unversioned_len + 4, limit_len);
+    var limit_decoded: V2 = undefined;
+    var limit_read_pos: usize = 0;
+    try std.testing.expectError(error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED, hmacDeserializeVersioned(
+        &limit_decoded,
+        &limit_buf,
+        limit_len,
+        .USE_VERSIONING,
+        .{ .max_serial_length = limit_len - 1 },
+        std.testing.allocator,
+        std.testing.allocator,
+        &limit_read_pos,
+    ));
+    const limit_result = try hmacDeserializeVersioned(
+        &limit_decoded,
+        &limit_buf,
+        limit_len,
+        .USE_VERSIONING,
+        .{ .max_serial_length = limit_len },
+        std.testing.allocator,
+        std.testing.allocator,
+        &limit_read_pos,
+    );
+    try std.testing.expectEqual(@as(u32, 7), limit_result.source_version);
+    try std.testing.expectEqual(@as(u32, 7), limit_result.target_version);
+    try std.testing.expectEqual(limit_len, limit_read_pos);
+    freeV2Fields(std.testing.allocator, &limit_decoded);
+}
+
+test "Serializer -> versioned AEAD framing, roundtrips and tamper detection" {
+    // Direct match.
+    resetVersionCounters();
+    const direct_value = V2{ .id = 31, .name = "aead", .added = "secret" };
+    var unversioned_buf: [256]u8 = undefined;
+    const unversioned_len = try aeadSerializeVersioned(&unversioned_buf, &direct_value, .NO_VERSIONING, .{});
+    var direct_buf: [256]u8 = undefined;
+    const direct_len = try aeadSerializeVersioned(&direct_buf, &direct_value, .USE_VERSIONING, .{});
+    try std.testing.expectEqual(unversioned_len + 4, direct_len);
+
+    var direct_decoded: V2 = undefined;
+    var direct_read_pos: usize = 0;
+    const direct_result = try aeadDeserializeVersioned(
+        &direct_decoded,
+        &direct_buf,
+        direct_len,
+        .USE_VERSIONING,
+        .{},
+        std.testing.allocator,
+        std.testing.allocator,
+        &direct_read_pos,
+    );
+    try std.testing.expectEqual(@as(u32, 7), direct_result.source_version);
+    try std.testing.expectEqual(@as(u32, 7), direct_result.target_version);
+    try std.testing.expectEqual(false, direct_result.migrated());
+    try std.testing.expectEqual(@as(u64, 31), direct_decoded.id);
+    try std.testing.expectEqualStrings("aead", direct_decoded.name);
+    try std.testing.expectEqualStrings("secret", direct_decoded.added);
+    try std.testing.expectEqual(direct_len, direct_read_pos);
+    try std.testing.expectEqual(@as(usize, 0), upgrade_v2_calls);
+    try std.testing.expectEqual(@as(usize, 0), upgrade_v3_calls);
+    freeV2Fields(std.testing.allocator, &direct_decoded);
+
+    // Migrated match V3 -> V1.
+    resetVersionCounters();
+    const migrated_value = V3{ .id = 32, .name = "aead-down", .added = "drop", .active = true };
+    var migrated_buf: [256]u8 = undefined;
+    const migrated_len = try aeadSerializeVersioned(&migrated_buf, &migrated_value, .USE_VERSIONING, .{});
+    var migrated_decoded: V1 = undefined;
+    var migrated_read_pos: usize = 0;
+    const migrated_result = try aeadDeserializeVersioned(
+        &migrated_decoded,
+        &migrated_buf,
+        migrated_len,
+        .USE_VERSIONING,
+        .{},
+        std.testing.allocator,
+        std.testing.allocator,
+        &migrated_read_pos,
+    );
+    try std.testing.expectEqual(@as(u32, 20), migrated_result.source_version);
+    try std.testing.expectEqual(@as(u32, 2), migrated_result.target_version);
+    try std.testing.expectEqual(true, migrated_result.migrated());
+    try std.testing.expectEqual(@as(u32, 32), migrated_decoded.id);
+    try std.testing.expectEqualStrings("aead-down", migrated_decoded.name);
+    try std.testing.expectEqualStrings("old", migrated_decoded.obsolete);
+    try std.testing.expectEqual(migrated_len, migrated_read_pos);
+    try std.testing.expectEqual(@as(usize, 1), downgrade_v2_calls);
+    try std.testing.expectEqual(@as(usize, 1), downgrade_v3_calls);
+    freeV1Fields(std.testing.allocator, &migrated_decoded);
+
+    // Tamper the encrypted version byte: authentication fails before version inspection.
+    resetVersionCounters();
+    var tampered_buf = direct_buf;
+    tampered_buf[12 + 8] ^= 0x01;
+    var tampered_decoded: V3 = undefined;
+    var tampered_read_pos: usize = 0;
+    try std.testing.expectError(error.SERIALIZER_AUTHENTICATION_FAILED, aeadDeserializeVersioned(
+        &tampered_decoded,
+        &tampered_buf,
+        direct_len,
+        .USE_VERSIONING,
+        .{},
+        std.testing.allocator,
+        std.testing.allocator,
+        &tampered_read_pos,
+    ));
+    try std.testing.expectEqual(@as(usize, 0), tampered_read_pos);
+    try std.testing.expectEqual(@as(usize, 0), upgrade_v2_calls);
+    try std.testing.expectEqual(@as(usize, 0), upgrade_v3_calls);
+    try std.testing.expectEqual(@as(usize, 0), downgrade_v2_calls);
+    try std.testing.expectEqual(@as(usize, 0), downgrade_v3_calls);
+}
+
+test "Serializer -> protected migration failures restore frame-start cursor" {
+    // V1 id 111 -> V3: first upgrade fails.
+    resetVersionCounters();
+    {
+        const source = V1{ .id = 111, .name = "fail", .obsolete = "gone" };
+        var buf: [256]u8 = undefined;
+        const frame_len = try hmacSerializeVersioned(&buf, &source, .USE_VERSIONING, .{});
+        var dest: V3 = undefined;
+        var read_pos: usize = 0;
+        try std.testing.expectError(error.UPGRADE_V2_FAILED, hmacDeserializeVersioned(
+            &dest,
+            &buf,
+            frame_len,
+            .USE_VERSIONING,
+            .{},
+            std.testing.allocator,
+            std.testing.allocator,
+            &read_pos,
+        ));
+        try std.testing.expectEqual(@as(usize, 0), read_pos);
+        try std.testing.expectEqual(@as(usize, 1), upgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 0), upgrade_v3_calls);
+    }
+
+    // V1 id 222 -> V3: final upgrade fails.
+    resetVersionCounters();
+    {
+        const source = V1{ .id = 222, .name = "fail2", .obsolete = "gone2" };
+        var buf: [256]u8 = undefined;
+        const frame_len = try hmacSerializeVersioned(&buf, &source, .USE_VERSIONING, .{});
+        var dest: V3 = undefined;
+        var read_pos: usize = 0;
+        try std.testing.expectError(error.UPGRADE_V3_FAILED, hmacDeserializeVersioned(
+            &dest,
+            &buf,
+            frame_len,
+            .USE_VERSIONING,
+            .{},
+            std.testing.allocator,
+            std.testing.allocator,
+            &read_pos,
+        ));
+        try std.testing.expectEqual(@as(usize, 0), read_pos);
+        try std.testing.expectEqual(@as(usize, 1), upgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 1), upgrade_v3_calls);
+    }
+
+    // V3 id 333 -> V1: final downgrade fails.
+    resetVersionCounters();
+    {
+        const source = V3{ .id = 333, .name = "fail3", .added = "drop3", .active = true };
+        var buf: [256]u8 = undefined;
+        const frame_len = try hmacSerializeVersioned(&buf, &source, .USE_VERSIONING, .{});
+        var dest: V1 = undefined;
+        var read_pos: usize = 0;
+        try std.testing.expectError(error.DOWNGRADE_V2_FAILED, hmacDeserializeVersioned(
+            &dest,
+            &buf,
+            frame_len,
+            .USE_VERSIONING,
+            .{},
+            std.testing.allocator,
+            std.testing.allocator,
+            &read_pos,
+        ));
+        try std.testing.expectEqual(@as(usize, 0), read_pos);
+        try std.testing.expectEqual(@as(usize, 1), downgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 1), downgrade_v3_calls);
+    }
+
+    // V3 id 444 -> V1: first downgrade fails.
+    resetVersionCounters();
+    {
+        const source = V3{ .id = 444, .name = "fail4", .added = "drop4", .active = true };
+        var buf: [256]u8 = undefined;
+        const frame_len = try hmacSerializeVersioned(&buf, &source, .USE_VERSIONING, .{});
+        var dest: V1 = undefined;
+        var read_pos: usize = 0;
+        try std.testing.expectError(error.DOWNGRADE_V3_FAILED, hmacDeserializeVersioned(
+            &dest,
+            &buf,
+            frame_len,
+            .USE_VERSIONING,
+            .{},
+            std.testing.allocator,
+            std.testing.allocator,
+            &read_pos,
+        ));
+        try std.testing.expectEqual(@as(usize, 0), read_pos);
+        try std.testing.expectEqual(@as(usize, 0), downgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 1), downgrade_v3_calls);
+    }
+
+    // V3 id > maxInt(u32) -> V1: lossy downgrade error.
+    resetVersionCounters();
+    {
+        const source = V3{ .id = @as(u64, std.math.maxInt(u32)) + 1, .name = "over", .added = "flow", .active = true };
+        var buf: [256]u8 = undefined;
+        const frame_len = try hmacSerializeVersioned(&buf, &source, .USE_VERSIONING, .{});
+        var dest: V1 = undefined;
+        var read_pos: usize = 0;
+        try std.testing.expectError(error.VERSIONED_ID_OVERFLOW, hmacDeserializeVersioned(
+            &dest,
+            &buf,
+            frame_len,
+            .USE_VERSIONING,
+            .{},
+            std.testing.allocator,
+            std.testing.allocator,
+            &read_pos,
+        ));
+        try std.testing.expectEqual(@as(usize, 0), read_pos);
+        try std.testing.expectEqual(@as(usize, 1), downgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 1), downgrade_v3_calls);
+    }
+}
+
+var custom_version_serialize_calls: usize = 0;
+var custom_version_deserialize_calls: usize = 0;
+
+const CustomVersioned = struct {
+    value: u32,
+
+    pub const SERIAL = struct {
+        pub const VERSION: u32 = 5;
+        pub const PREV_VER: type = void;
+        pub const NEXT_VER: type = void;
+
+        pub fn upgrade_from_prev(prev: *const void, self: *CustomVersioned, comptime DDEF: BRW.DeserializerDef, migration: *DDEF.VersionMigration()) anyerror!void {
+            _ = prev;
+            _ = self;
+            _ = migration;
+            return error.NO_PREVIOUS_VERSION;
+        }
+
+        pub fn downgrade_to_prev(self: *const CustomVersioned, prev: *void, comptime DDEF: BRW.DeserializerDef, migration: *DDEF.VersionMigration()) anyerror!void {
+            _ = self;
+            _ = prev;
+            _ = migration;
+            return error.NO_PREVIOUS_VERSION;
+        }
+
+        pub fn serialize(self: *const CustomVersioned, comptime RWLS_DEF: BRW.SerializerDef, ser: RWLS_DEF.Serializer()) anyerror!void {
+            custom_version_serialize_calls += 1;
+            const marker: u8 = 0xAB;
+            _ = try ser.write_type(u8, .LITTLE_ENDIAN, &marker);
+            _ = try ser.write_type(u32, .LITTLE_ENDIAN, &self.value);
+        }
+
+        pub fn deserialize(self: *CustomVersioned, comptime RWLS_DEF: BRW.DeserializerDef, de: RWLS_DEF.Deserializer()) anyerror!void {
+            custom_version_deserialize_calls += 1;
+            var marker: u8 = undefined;
+            _ = try de.read_type(u8, .LITTLE_ENDIAN, &marker);
+            if (marker != 0xAB) return error.CUSTOM_MARKER_MISMATCH;
+            _ = try de.read_type(u32, .LITTLE_ENDIAN, &self.value);
+        }
+    };
+};
+
+test "Serializer -> versioned root with whole-type custom codec keeps prefix outside handler" {
+    custom_version_serialize_calls = 0;
+    custom_version_deserialize_calls = 0;
+    const value = CustomVersioned{ .value = 0x11223344 };
+
+    var plain_buf = TestBuf(32){};
+    plain_buf.init();
+    try plain_buf.rw.serialize(&value, .{ .PLAIN = {} }, {}, .USE_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+    try std.testing.expectEqual(@as(usize, 9), plain_buf.bytes().len);
+    try std.testing.expectEqual(@as(u32, 5), std.mem.readInt(u32, plain_buf.buf[0..4], .little));
+    try std.testing.expectEqual(@as(u8, 0xAB), plain_buf.bytes()[4]);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0x44, 0x33, 0x22, 0x11 }, plain_buf.bytes()[5..9]);
+    try std.testing.expectEqual(@as(usize, 1), custom_version_serialize_calls);
+
+    var plain_decoded: CustomVersioned = undefined;
+    var plain_reader = RW.init(&plain_buf.list, {}, {}, .{});
+    const plain_result = try plain_reader.deserialize(
+        &plain_decoded,
+        .{ .PLAIN = {} },
+        {},
+        .USE_VERSIONING,
+        .{},
+        TestAllocSource,
+        deserAdapter(),
+        std.testing.allocator,
+        NoTempSource,
+        NoTempAdapter{},
+        {},
+    );
+    try std.testing.expectEqual(@as(u32, 5), plain_result.source_version);
+    try std.testing.expectEqual(@as(u32, 5), plain_result.target_version);
+    try std.testing.expectEqual(value.value, plain_decoded.value);
+    try std.testing.expectEqual(@as(usize, 1), custom_version_deserialize_calls);
+
+    var protected_buf: [128]u8 = undefined;
+    const protected_len = try hmacSerializeVersioned(&protected_buf, &value, .USE_VERSIONING, .{});
+    // HMAC header is 16 bytes, then the version prefix, then the custom handler payload.
+    try std.testing.expectEqual(@as(u32, 5), std.mem.readInt(u32, protected_buf[16..20], .little));
+    try std.testing.expectEqual(@as(u8, 0xAB), protected_buf[20]);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0x44, 0x33, 0x22, 0x11 }, protected_buf[21..25]);
+    try std.testing.expectEqual(@as(usize, 16 + 9 + 32), protected_len);
+
+    var protected_decoded: CustomVersioned = undefined;
+    var protected_read_pos: usize = 0;
+    const protected_result = try hmacDeserializeVersioned(
+        &protected_decoded,
+        &protected_buf,
+        protected_len,
+        .USE_VERSIONING,
+        .{},
+        std.testing.allocator,
+        std.testing.allocator,
+        &protected_read_pos,
+    );
+    try std.testing.expectEqual(@as(u32, 5), protected_result.source_version);
+    try std.testing.expectEqual(@as(u32, 5), protected_result.target_version);
+    try std.testing.expectEqual(value.value, protected_decoded.value);
+    try std.testing.expectEqual(protected_len, protected_read_pos);
+}
+
+test "Serializer -> historical decode limits and migration allocation limit roll back" {
+    const source = V1{ .id = 77, .name = "depth", .obsolete = "obs" };
+    var buf = TestBuf(128){};
+    buf.init();
+    try buf.rw.serialize(&source, .{ .PLAIN = {} }, {}, .USE_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+
+    const cases = .{
+        .{ BRW.DeserializeOptions{ .max_depth = 1 }, error.SERIALIZER_DEPTH_LIMIT_EXCEEDED },
+        .{ BRW.DeserializeOptions{ .max_pointer_nodes = 0 }, error.SERIALIZER_POINTER_NODE_LIMIT_EXCEEDED },
+        .{ BRW.DeserializeOptions{ .max_slice_elements = 0 }, error.SERIALIZER_SLICE_ELEMENT_LIMIT_EXCEEDED },
+        .{ BRW.DeserializeOptions{ .max_alloc_bytes = 0 }, error.SERIALIZER_ALLOCATION_LIMIT_EXCEEDED },
+    };
+    inline for (cases) |case| {
+        resetVersionCounters();
+        var dest: V2 = undefined;
+        var reader = RW.init(&buf.list, {}, {}, .{});
+        try std.testing.expectError(case[1], reader.deserialize(
+            &dest,
+            .{ .PLAIN = {} },
+            {},
+            .USE_VERSIONING,
+            case[0],
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+            TestAllocSource,
+            deserAdapter(),
+            std.testing.allocator,
+        ));
+        try std.testing.expectEqual(@as(usize, 0), upgrade_v2_calls);
+        try std.testing.expectEqual(@as(usize, 0), upgrade_v3_calls);
+    }
+
+    // Migration destination allocation exceeds max_alloc_bytes.
+    resetVersionCounters();
+    const alloc_source = V1{ .id = 88, .name = "abc", .obsolete = "xy" };
+    var alloc_buf = TestBuf(128){};
+    alloc_buf.init();
+    try alloc_buf.rw.serialize(&alloc_source, .{ .PLAIN = {} }, {}, .USE_VERSIONING, .{}, NoTempSource, NoTempAdapter{}, {});
+    var dest: V2 = undefined;
+    var reader = RW.init(&alloc_buf.list, {}, {}, .{});
+    try std.testing.expectError(error.SERIALIZER_ALLOCATION_LIMIT_EXCEEDED, reader.deserialize(
+        &dest,
+        .{ .PLAIN = {} },
+        {},
+        .USE_VERSIONING,
+        .{ .max_alloc_bytes = 5 },
+        TestAllocSource,
+        deserAdapter(),
+        std.testing.allocator,
+        TestAllocSource,
+        deserAdapter(),
+        std.testing.allocator,
+    ));
+    try std.testing.expectEqual(@as(usize, 1), upgrade_v2_calls);
+    try std.testing.expectEqual(@as(usize, 0), upgrade_v3_calls);
 }

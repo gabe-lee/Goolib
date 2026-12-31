@@ -35,6 +35,28 @@
 //! outside of ByteReaderWriter operations is zeroing (and truncating the final length of) the
 //! frame's payload area during protected serialization, plus reading/writing the raw payload
 //! byte ranges handed to the HMAC/AEAD primitives.
+//!
+//! `SERIAL` is optional: a type without `SERIAL`, with an empty `SERIAL`, or with a
+//! version-only `SERIAL` uses the automatic codec. `SERIAL.fields` is optional and an explicitly
+//! empty `fields` namespace needs no special boilerplate.
+//!
+//! Root schema versioning is opt-in and out-of-band via the `VersioningMode` argument on the
+//! root APIs; it is not negotiated or auto-detected and nested fields are never versioned.
+//! A versioned PLAIN payload is `le32(version) || existing_payload`. In protected modes the four
+//! prefix bytes are part of the payload length: HMAC authenticates (but does not encrypt) them,
+//! and AEAD encrypts and authenticates them. Protected deserialization authenticates/decrypts
+//! the whole payload before reading the version. Peers must agree on versioning, compatible
+//! version chains, and identical migration semantics; there is no negotiation, validation of
+//! peer procedures, or fallback to unversioned decoding.
+//!
+//! Version migration uses the explicitly tracked migration context: newly allocated destination
+//! data is recorded against the destination generation and retained old allocations must be
+//! moved with `migration.transfer(...)`; untransferred old allocations are freed after each
+//! successful step. Automatic rollback covers tracked data allocations and temporary root shells
+//! only; it does not run arbitrary type destructors, release external resources, or undo external
+//! side effects. Temporary root shells cannot be transferred, so migration code must rebuild or
+//! remap any pointers that refer to a historical root object. On error `dest` is partially
+//! initialized and invalid. The reported source version is available only after complete success.
 //! #### License: Zlib
 
 const std = @import("std");
@@ -79,6 +101,7 @@ pub const SerializerError = error{
     SERIALIZER_FRAME_OUT_OF_BOUNDS,
     SERIALIZER_INVALID_FRAME_LENGTH,
     SERIALIZER_TRUNCATED_FRAME,
+    SERIALIZER_UNSUPPORTED_VERSION,
 };
 
 pub const SerializeOptions = struct {
@@ -100,6 +123,24 @@ pub const DeserializeOptions = struct {
     /// This option is used by HMAC and AEAD modes and is ignored in PLAIN mode.
     max_serial_length: usize = std.math.maxInt(usize),
 };
+
+pub const VersioningMode = enum {
+    NO_VERSIONING,
+    USE_VERSIONING,
+};
+
+pub const VersionDeserializeResult = struct {
+    source_version: u32,
+    target_version: u32,
+
+    pub fn migrated(self: @This()) bool {
+        return self.source_version != self.target_version;
+    }
+};
+
+pub fn DeserializeResult(comptime versioning: VersioningMode) type {
+    return if (versioning == .USE_VERSIONING) VersionDeserializeResult else void;
+}
 
 /// Built-in HMAC implementations. Their types match `std.crypto.auth.hmac.Hmac(...)`
 /// directly: `mac_length`, `init(key)`, `update(bytes)`, and `final(out)`.
@@ -234,14 +275,20 @@ fn has_type_decl(comptime T: type, comptime name: []const u8) bool {
 }
 
 const SerialKind = enum {
-    NONE,
+    AUTO,
     WHOLE,
     FIELDS,
 };
 
 const SerialInfo = struct {
-    kind: SerialKind = .NONE,
+    kind: SerialKind = .AUTO,
     field_names: []const [:0]const u8 = &.{},
+};
+
+const VersionInfo = struct {
+    version: u32,
+    prev: type,
+    next: type,
 };
 
 fn find_struct_field_index(comptime T: type, comptime name: []const u8) ?usize {
@@ -277,6 +324,7 @@ fn get_serial_info(comptime T: type) SerialInfo {
         @compileError("`SERIAL` declaration on type `" ++ @typeName(T) ++ "` must be a type namespace (a struct of declarations)");
     }
     comptime validate_serial_namespace(S, T);
+    _ = comptime validate_version_declarations(T);
 
     const has_ser = @hasDecl(S, "serialize");
     const has_deser = @hasDecl(S, "deserialize");
@@ -287,11 +335,11 @@ fn get_serial_info(comptime T: type) SerialInfo {
     if (has_ser and has_fields) {
         @compileError("`SERIAL` on type `" ++ @typeName(T) ++ "` cannot define both whole-type `serialize`/`deserialize` and `fields`; choose one");
     }
-    if (!has_ser and !has_fields) {
-        @compileError("`SERIAL` on type `" ++ @typeName(T) ++ "` must define either `serialize`/`deserialize` or `fields`");
-    }
     if (has_ser) {
         return .{ .kind = .WHOLE };
+    }
+    if (!has_fields) {
+        return .{ .kind = .AUTO };
     }
 
     const F = @field(S, "fields");
@@ -338,6 +386,159 @@ fn get_serial_info(comptime T: type) SerialInfo {
         }
     }
     return .{ .kind = .FIELDS, .field_names = names };
+}
+
+const version_decl_names = [_][]const u8{
+    "VERSION",
+    "PREV_VER",
+    "NEXT_VER",
+    "upgrade_from_prev",
+    "downgrade_to_prev",
+};
+
+fn validate_version_declarations(comptime T: type) bool {
+    if (comptime !has_type_decl(T, "SERIAL")) return false;
+    const S = @field(T, "SERIAL");
+    if (comptime @TypeOf(S) != type) {
+        @compileError("`SERIAL` declaration on type `" ++ @typeName(T) ++ "` must be a type namespace (a struct of declarations)");
+    }
+    comptime var present: usize = 0;
+    inline for (version_decl_names) |name| {
+        if (@hasDecl(S, name)) present += 1;
+    }
+    if (present == 0) return false;
+    if (present != version_decl_names.len) {
+        comptime var missing: []const u8 = "";
+        inline for (version_decl_names) |name| {
+            if (!@hasDecl(S, name)) {
+                if (missing.len != 0) missing = missing ++ ", ";
+                missing = missing ++ "`" ++ name ++ "`";
+            }
+        }
+        @compileError("`SERIAL` on type `" ++ @typeName(T) ++ "` has incomplete version declarations; missing " ++ missing ++ " (all of `VERSION`, `PREV_VER`, `NEXT_VER`, `upgrade_from_prev`, `downgrade_to_prev` are required)");
+    }
+    if (comptime @TypeOf(S.VERSION) != u32) {
+        @compileError("`" ++ @typeName(T) ++ ".SERIAL.VERSION` must have type `u32`, got `" ++ @typeName(@TypeOf(S.VERSION)) ++ "`");
+    }
+    if (comptime @TypeOf(S.PREV_VER) != type) {
+        @compileError("`" ++ @typeName(T) ++ ".SERIAL.PREV_VER` must be a type, got `" ++ @typeName(@TypeOf(S.PREV_VER)) ++ "`");
+    }
+    if (comptime @TypeOf(S.NEXT_VER) != type) {
+        @compileError("`" ++ @typeName(T) ++ ".SERIAL.NEXT_VER` must be a type, got `" ++ @typeName(@TypeOf(S.NEXT_VER)) ++ "`");
+    }
+    if (comptime @typeInfo(@TypeOf(S.upgrade_from_prev)) != .@"fn") {
+        @compileError("`" ++ @typeName(T) ++ ".SERIAL.upgrade_from_prev` must be a function");
+    }
+    if (comptime @typeInfo(@TypeOf(S.downgrade_to_prev)) != .@"fn") {
+        @compileError("`" ++ @typeName(T) ++ ".SERIAL.downgrade_to_prev` must be a function");
+    }
+    return true;
+}
+
+fn version_info(comptime T: type) VersionInfo {
+    if (comptime !validate_version_declarations(T)) {
+        @compileError("versioning requires all five declarations (`VERSION`, `PREV_VER`, `NEXT_VER`, `upgrade_from_prev`, `downgrade_to_prev`) in `" ++ @typeName(T) ++ ".SERIAL`");
+    }
+    const S = @field(T, "SERIAL");
+    return .{
+        .version = S.VERSION,
+        .prev = S.PREV_VER,
+        .next = S.NEXT_VER,
+    };
+}
+
+fn validate_version_chain(comptime RootT: type) void {
+    comptime {
+        @setEvalBranchQuota(100_000);
+        const MAX_CHAIN = 1024;
+        var seen_types: [MAX_CHAIN]type = undefined;
+        var seen_versions: [MAX_CHAIN]u32 = undefined;
+        var seen_len: usize = 0;
+
+        if (!validate_version_declarations(RootT)) {
+            @compileError("versioned root type `" ++ @typeName(RootT) ++ "` must declare all five version declarations in its `SERIAL` namespace");
+        }
+        const root_info = version_info(RootT);
+        seen_types[seen_len] = RootT;
+        seen_versions[seen_len] = root_info.version;
+        seen_len += 1;
+
+        // Walk toward older versions.
+        var cur_t = RootT;
+        var cur_info = root_info;
+        while (true) {
+            const prev_t = cur_info.prev;
+            if (prev_t == void) break;
+            var type_seen: usize = 0;
+            while (type_seen < seen_len) : (type_seen += 1) {
+                if (seen_types[type_seen] == prev_t) {
+                    @compileError("version chain on `" ++ @typeName(RootT) ++ "` repeats type `" ++ @typeName(prev_t) ++ "` (cycle or duplicate link)");
+                }
+            }
+            if (!validate_version_declarations(prev_t)) {
+                @compileError("linked version type `" ++ @typeName(prev_t) ++ "` in chain on `" ++ @typeName(RootT) ++ "` must declare all five version declarations in its `SERIAL` namespace");
+            }
+            const prev_info = version_info(prev_t);
+            var version_seen: usize = 0;
+            while (version_seen < seen_len) : (version_seen += 1) {
+                if (seen_versions[version_seen] == prev_info.version) {
+                    @compileError("version chain on `" ++ @typeName(RootT) ++ "` repeats version " ++ std.fmt.comptimePrint("{d}", .{prev_info.version}) ++ " (type `" ++ @typeName(prev_t) ++ "` conflicts with `" ++ @typeName(seen_types[version_seen]) ++ "`)");
+                }
+            }
+            if (prev_info.version >= cur_info.version) {
+                @compileError("version chain on `" ++ @typeName(RootT) ++ "` is not increasing from `" ++ @typeName(prev_t) ++ "` version " ++ std.fmt.comptimePrint("{d}", .{prev_info.version}) ++ " to `" ++ @typeName(cur_t) ++ "` version " ++ std.fmt.comptimePrint("{d}", .{cur_info.version}));
+            }
+            if (prev_info.next != cur_t) {
+                @compileError("non-reciprocal version link on `" ++ @typeName(RootT) ++ "`: `" ++ @typeName(prev_t) ++ ".SERIAL.NEXT_VER` must be `" ++ @typeName(cur_t) ++ "`, got `" ++ @typeName(prev_info.next) ++ "`");
+            }
+            if (seen_len >= MAX_CHAIN) {
+                @compileError("version chain on `" ++ @typeName(RootT) ++ "` exceeds " ++ std.fmt.comptimePrint("{d}", .{MAX_CHAIN}) ++ " linked types");
+            }
+            seen_types[seen_len] = prev_t;
+            seen_versions[seen_len] = prev_info.version;
+            seen_len += 1;
+            cur_t = prev_t;
+            cur_info = prev_info;
+        }
+
+        // Walk toward newer versions.
+        cur_t = RootT;
+        cur_info = root_info;
+        while (true) {
+            const next_t = cur_info.next;
+            if (next_t == void) break;
+            var type_seen: usize = 0;
+            while (type_seen < seen_len) : (type_seen += 1) {
+                if (seen_types[type_seen] == next_t) {
+                    @compileError("version chain on `" ++ @typeName(RootT) ++ "` repeats type `" ++ @typeName(next_t) ++ "` (cycle or duplicate link)");
+                }
+            }
+            if (!validate_version_declarations(next_t)) {
+                @compileError("linked version type `" ++ @typeName(next_t) ++ "` in chain on `" ++ @typeName(RootT) ++ "` must declare all five version declarations in its `SERIAL` namespace");
+            }
+            const next_info = version_info(next_t);
+            var version_seen: usize = 0;
+            while (version_seen < seen_len) : (version_seen += 1) {
+                if (seen_versions[version_seen] == next_info.version) {
+                    @compileError("version chain on `" ++ @typeName(RootT) ++ "` repeats version " ++ std.fmt.comptimePrint("{d}", .{next_info.version}) ++ " (type `" ++ @typeName(next_t) ++ "` conflicts with `" ++ @typeName(seen_types[version_seen]) ++ "`)");
+                }
+            }
+            if (next_info.version <= cur_info.version) {
+                @compileError("version chain on `" ++ @typeName(RootT) ++ "` is not increasing from `" ++ @typeName(cur_t) ++ "` version " ++ std.fmt.comptimePrint("{d}", .{cur_info.version}) ++ " to `" ++ @typeName(next_t) ++ "` version " ++ std.fmt.comptimePrint("{d}", .{next_info.version}));
+            }
+            if (next_info.prev != cur_t) {
+                @compileError("non-reciprocal version link on `" ++ @typeName(RootT) ++ "`: `" ++ @typeName(next_t) ++ ".SERIAL.PREV_VER` must be `" ++ @typeName(cur_t) ++ "`, got `" ++ @typeName(next_info.prev) ++ "`");
+            }
+            if (seen_len >= MAX_CHAIN) {
+                @compileError("version chain on `" ++ @typeName(RootT) ++ "` exceeds " ++ std.fmt.comptimePrint("{d}", .{MAX_CHAIN}) ++ " linked types");
+            }
+            seen_types[seen_len] = next_t;
+            seen_versions[seen_len] = next_info.version;
+            seen_len += 1;
+            cur_t = next_t;
+            cur_info = next_info;
+        }
+    }
 }
 
 fn has_custom_whole_serial(comptime T: type) bool {
@@ -586,7 +787,13 @@ const AllocRecord = struct {
     ptr: [*]u8,
     len: usize,
     alignment_bytes: usize,
+    owner_version: u32,
 };
+
+fn write_version_prefix(rw: anytype, comptime RootT: type) anyerror!void {
+    var version: u32 = comptime version_info(RootT).version;
+    try write_encoded(rw, u32, .LITTLE_ENDIAN, &version);
+}
 
 fn is_plain_mode(comptime mode: SerialMode) bool {
     return switch (mode) {
@@ -791,6 +998,7 @@ fn serialize_object_protected(
     comptime DEF: SerializerDef,
     comptime mode: SerialMode,
     mode_init: SerialModeInit(mode, .SERIALIZE),
+    comptime versioning: VersioningMode,
     rw: *DEF.ByteReaderWriter(),
     comptime RootT: type,
     root_ptr: *anyopaque,
@@ -866,7 +1074,12 @@ fn serialize_object_protected(
             const upper_pos = try add_checked_usize(error.SERIALIZER_FRAME_OUT_OF_BOUNDS, payload_start, max_payload_len);
             rw.upper_limit = @intCast(@min(initial_upper, upper_pos));
         }
-        state.run_root(RootT, root_ptr) catch |err| {
+        const root_result = if (comptime versioning == .USE_VERSIONING) blk: {
+            comptime validate_version_chain(RootT);
+            write_version_prefix(rw, RootT) catch |err| break :blk @as(anyerror!void, err);
+            break :blk state.run_root(RootT, root_ptr);
+        } else state.run_root(RootT, root_ptr);
+        root_result catch |err| {
             if (err == error.BYTE_WRITER_WRITE_BEYOND_UPPER_LIMIT or err == error.BYTE_WRITER_SEEK_WRITE_BEYOND_UPPER_LIMIT) {
                 if (max_payload_by_serial < max_payload_by_upper) return error.SERIALIZER_SERIAL_LENGTH_LIMIT_EXCEEDED;
             }
@@ -925,6 +1138,7 @@ fn deserialize_object_protected(
     comptime DEF: DeserializerDef,
     comptime mode: SerialMode,
     mode_init: SerialModeInit(mode, .DESERIALIZE),
+    comptime versioning: VersioningMode,
     rw: *DEF.ByteReaderWriter(),
     comptime RootT: type,
     comptime root_align_bytes: usize,
@@ -936,7 +1150,7 @@ fn deserialize_object_protected(
     comptime TEMP_ALLOC_SOURCE: AllocSource,
     temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE),
     passed_temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE).PassedAlloc,
-) anyerror!void {
+) anyerror!DeserializeResult(versioning) {
     const State = DeserialState(DEF);
     const is_aead = comptime is_aead_mode(mode);
     const AeadTy = if (comptime is_aead) aead_type_for(mode) else void;
@@ -1021,24 +1235,35 @@ fn deserialize_object_protected(
     defer state.deinit();
 
     rw.local_read_pos = @intCast(payload_start);
-    {
+    const result = blk: {
         defer rw.restore_limits(limit_snap);
         rw.lower_limit = @intCast(payload_start);
         rw.upper_limit = @intCast(payload_end);
-        state.run_root_result(RootT, root_align_bytes, dest_ptr) catch |err| {
+        break :blk deserialize_with_state(DEF, versioning, &state, RootT, root_align_bytes, dest_ptr) catch |err| {
             state.rollback_allocations();
             rw.local_read_pos = @intCast(header_start);
             if (comptime has_write) rw.local_write_pos = initial_write_pos;
             if (comptime has_tracker) rw.write_extent = initial_extent;
             return err;
         };
-    }
+    };
     rw.local_read_pos = @intCast(frame_end);
     if (comptime has_write) rw.local_write_pos = initial_write_pos;
     if (comptime has_tracker) rw.write_extent = initial_extent;
+    return result;
 }
 
 /// Serializes a root value with the requested protection mode.
+///
+/// `versioning` (`VersioningMode`) is out-of-band with `mode` and the root type. With
+/// `.USE_VERSIONING` the root type must declare a complete `SERIAL` version chain, and a
+/// four-byte little-endian version prefix
+/// (`le32(version)`) is written at the start of the payload before the existing root encoding, so
+/// the versioned PLAIN payload is `le32(version) || existing_payload`. In protected modes those
+/// four bytes are part of the payload length, HMAC authentication (but not encryption), and AEAD
+/// encryption/authentication. Peers must agree out-of-band on versioning, compatible version
+/// chains, and identical migration semantics; there is no negotiation, fingerprinting, or
+/// fallback. Nested fields never receive version prefixes.
 ///
 /// In protected modes the payload limits are installed only immediately before invoking the root
 /// codec and are restored exactly via `defer` afterward (including error paths). Each custom
@@ -1052,6 +1277,7 @@ pub fn serialize_root_object(
     src_ptr: anytype,
     comptime mode: SerialMode,
     mode_init: SerialModeInit(mode, .SERIALIZE),
+    comptime versioning: VersioningMode,
     options: SerializeOptions,
     comptime TEMP_ALLOC_SOURCE: AllocSource,
     temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE),
@@ -1069,13 +1295,32 @@ pub fn serialize_root_object(
         const State = SerialState(SER_DEF);
         var state = State.init(rw, temp_alloc, passed_temp_alloc, options);
         defer state.deinit();
+        if (comptime versioning == .USE_VERSIONING) {
+            comptime validate_version_chain(RootT);
+            try write_version_prefix(rw, RootT);
+        }
         try state.run_root(RootT, root_ptr);
         return;
     }
-    try serialize_object_protected(SER_DEF, mode, mode_init, rw, RootT, root_ptr, options, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
+    try serialize_object_protected(SER_DEF, mode, mode_init, versioning, rw, RootT, root_ptr, options, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
 }
 
 /// Deserializes a root value with the requested protection mode.
+///
+/// `versioning` (`VersioningMode`) is out-of-band with `mode` and the root type. With
+/// `.USE_VERSIONING` the payload starts with a four-byte little-endian version prefix that is
+/// authenticated/decrypted with the rest of the payload before it is inspected. An exact version match decodes directly into `dest`; any
+/// other declared version decodes into a temporary matching type and migrates one adjacent edge
+/// at a time until it reaches the requested root type. The returned result reports the stream and
+/// target versions only after complete success; with `.NO_VERSIONING`, deserialization returns
+/// `void`.
+///
+/// Migration data allocations are tracked for rollback and ownership; old allocations must be
+/// retained with `migration.transfer(...)` or they are freed after each successful step. Rollback
+/// covers tracked data allocations and temporary root shells only, not arbitrary destructors,
+/// external resources, or external side effects. Temporary root shells cannot be transferred, so
+/// migrations must rebuild/remap pointers that refer to a historical root object. On error `dest`
+/// is partially initialized and must not be used.
 ///
 /// In protected modes the complete frame is bounded-filled and its footer/tag copied before any
 /// payload limits are installed. HMAC verification / AEAD decryption happens over the entire
@@ -1091,6 +1336,7 @@ pub fn deserialize_root_object(
     dest_ptr: anytype,
     comptime mode: SerialMode,
     mode_init: SerialModeInit(mode, .DESERIALIZE),
+    comptime versioning: VersioningMode,
     options: DeserializeOptions,
     comptime DATA_ALLOC_SOURCE: AllocSource,
     data_alloc: AllocAdapter(DATA_ALLOC_SOURCE),
@@ -1098,7 +1344,7 @@ pub fn deserialize_root_object(
     comptime TEMP_ALLOC_SOURCE: AllocSource,
     temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE),
     passed_temp_alloc: AllocAdapter(TEMP_ALLOC_SOURCE).PassedAlloc,
-) anyerror!void {
+) anyerror!DeserializeResult(versioning) {
     comptime check_mode_config(DEF, mode, .DESERIALIZE);
     const DES_DEF = DEF.with_alloc_source(DATA_ALLOC_SOURCE).with_temp_alloc_source(TEMP_ALLOC_SOURCE);
     const info = @typeInfo(@TypeOf(dest_ptr));
@@ -1112,13 +1358,12 @@ pub fn deserialize_root_object(
         const State = DeserialState(DES_DEF);
         var state = State.init(rw, data_alloc, passed_data_alloc, temp_alloc, passed_temp_alloc, options);
         defer state.deinit();
-        state.run_root_result(RootT, root_align_bytes, dest_ptr_opq) catch |err| {
+        return deserialize_with_state(DES_DEF, versioning, &state, RootT, root_align_bytes, dest_ptr_opq) catch |err| {
             state.rollback_allocations();
             return err;
         };
-        return;
     }
-    try deserialize_object_protected(DES_DEF, mode, mode_init, rw, RootT, root_align_bytes, dest_ptr_opq, options, DATA_ALLOC_SOURCE, data_alloc, passed_data_alloc, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
+    return try deserialize_object_protected(DES_DEF, mode, mode_init, versioning, rw, RootT, root_align_bytes, dest_ptr_opq, options, DATA_ALLOC_SOURCE, data_alloc, passed_data_alloc, TEMP_ALLOC_SOURCE, temp_alloc, passed_temp_alloc);
 }
 
 pub fn Serializer(comptime DEF: SerializerDef) type {
@@ -1915,6 +2160,7 @@ pub fn DeserialState(comptime DDEF: DeserializerDef) type {
         next_node_id: usize = 1,
         custom_depth: usize = 0,
         allocated_bytes: usize = 0,
+        active_owner_version: u32 = 0,
 
         fn init(rw: *RW, adapter: Adapter, passed_alloc: Adapter.PassedAlloc, temp_alloc: TempAlloc, passed_temp_alloc: TempAlloc.PassedAlloc, options: DeserializeOptions) Self {
             return .{
@@ -1974,7 +2220,12 @@ pub fn DeserialState(comptime DDEF: DeserializerDef) type {
             const align_obj = comptime std.mem.Alignment.fromByteUnits(align_bytes);
             const pow2 = comptime PowerOf2.from_std_align(align_obj);
             const raw = self.alloc_adapter.alloc_raw_native(byte_len, pow2, self.passed_alloc) orelse return error.OutOfMemory;
-            self.allocs.append(.{ .ptr = raw, .len = byte_len, .alignment_bytes = align_bytes }) catch |e| {
+            self.allocs.append(.{
+                .ptr = raw,
+                .len = byte_len,
+                .alignment_bytes = align_bytes,
+                .owner_version = self.active_owner_version,
+            }) catch |e| {
                 self.alloc_adapter.free_raw_native(raw[0..byte_len], pow2, self.passed_alloc);
                 return e;
             };
@@ -1991,19 +2242,24 @@ pub fn DeserialState(comptime DDEF: DeserializerDef) type {
             return ptr[0..count];
         }
 
+        fn free_record_at(self: *Self, index: usize) void {
+            const rec = self.allocs.items_const()[index];
+            const pow2 = PowerOf2.from_std_align(std.mem.Alignment.fromByteUnits(rec.alignment_bytes));
+            self.alloc_adapter.free_raw_native(rec.ptr[0..rec.len], pow2, self.passed_alloc);
+            if (self.allocated_bytes >= rec.len) self.allocated_bytes -= rec.len;
+            var j = index;
+            while (j + 1 < self.allocs.len) : (j += 1) {
+                self.allocs.all_ptr()[j] = self.allocs.all_ptr()[j + 1];
+            }
+            self.allocs.len -= 1;
+        }
+
         fn free_tracked(self: *Self, ptr_addr: usize, len: usize) void {
             _ = len;
-            const list = self.allocs.items();
+            const list = self.allocs.items_const();
             for (list, 0..) |rec, i| {
                 if (@intFromPtr(rec.ptr) == ptr_addr) {
-                    const pow2 = PowerOf2.from_std_align(std.mem.Alignment.fromByteUnits(rec.alignment_bytes));
-                    self.alloc_adapter.free_raw_native(rec.ptr[0..rec.len], pow2, self.passed_alloc);
-                    if (self.allocated_bytes >= rec.len) self.allocated_bytes -= rec.len;
-                    var j = i;
-                    while (j + 1 < self.allocs.len) : (j += 1) {
-                        self.allocs.all_ptr()[j] = self.allocs.all_ptr()[j + 1];
-                    }
-                    self.allocs.len -= 1;
+                    self.free_record_at(i);
                     return;
                 }
             }
@@ -2013,12 +2269,55 @@ pub fn DeserialState(comptime DDEF: DeserializerDef) type {
             var i = self.allocs.len;
             while (i > 0) {
                 i -= 1;
-                const rec = self.allocs.items_const()[i];
-                const pow2 = PowerOf2.from_std_align(std.mem.Alignment.fromByteUnits(rec.alignment_bytes));
-                self.alloc_adapter.free_raw_native(rec.ptr[0..rec.len], pow2, self.passed_alloc);
+                self.free_record_at(i);
             }
             self.allocs.len = 0;
             self.allocated_bytes = 0;
+        }
+
+        fn free_generation(self: *Self, owner_version: u32) void {
+            var i = self.allocs.len;
+            while (i > 0) {
+                i -= 1;
+                if (self.allocs.items_const()[i].owner_version == owner_version) {
+                    self.free_record_at(i);
+                }
+            }
+        }
+
+        fn transfer_tracked(self: *Self, from_version: u32, to_version: u32, ptr_addr: usize) void {
+            const list = self.allocs.items();
+            for (list) |*rec| {
+                if (@intFromPtr(rec.ptr) == ptr_addr) {
+                    if (rec.owner_version == to_version) return;
+                    assert_with_reason(
+                        rec.owner_version == from_version,
+                        @src(),
+                        "version migration transfer of allocation at 0x{x} owned by version {d}, expected {d} or {d}",
+                        .{ ptr_addr, rec.owner_version, from_version, to_version },
+                    );
+                    rec.owner_version = to_version;
+                    return;
+                }
+            }
+            assert_with_reason(false, @src(), "version migration transfer of untracked allocation at 0x{x}", .{ptr_addr});
+        }
+
+        fn alloc_temp_root(self: *Self, comptime T: type) anyerror!*T {
+            if (comptime DDEF.TEMP_ALLOC_SOURCE.CAN_NEVER_ALLOCATE()) return error.SERIALIZER_SCRATCH_ALLOCATOR_REQUIRED;
+            const byte_len = comptime @max(@sizeOf(T), 1);
+            const align_bytes = comptime @max(@alignOf(T), 1);
+            const pow2 = comptime PowerOf2.from_std_align(std.mem.Alignment.fromByteUnits(align_bytes));
+            const raw = self.temp_alloc.alloc_raw_native(byte_len, pow2, self.passed_temp_alloc) orelse return error.OutOfMemory;
+            return @ptrCast(@alignCast(raw));
+        }
+
+        fn free_temp_root(self: *Self, comptime T: type, ptr: *T) void {
+            const byte_len = comptime @max(@sizeOf(T), 1);
+            const align_bytes = comptime @max(@alignOf(T), 1);
+            const pow2 = comptime PowerOf2.from_std_align(std.mem.Alignment.fromByteUnits(align_bytes));
+            const raw: [*]u8 = @ptrCast(ptr);
+            self.temp_alloc.free_raw_native(raw[0..byte_len], pow2, self.passed_temp_alloc);
         }
 
         fn lookup_node(self: *Self, id: usize) ?*DeserNode {
@@ -2442,4 +2741,363 @@ pub fn DeserialState(comptime DDEF: DeserializerDef) type {
             }
         }
     };
+}
+
+/// Explicit ownership-tracking migration context passed to version migration callbacks.
+///
+/// `alloc_*`/`create` methods allocate tracked data that belongs to the destination generation.
+/// `transfer` moves a tracked old allocation to the destination generation without copying it.
+/// `*_temp*` methods allocate temporary scratch memory that is freed when the context is
+/// deinitialized (or earlier via `free_temp_*`).
+pub fn VersionMigration(comptime DDEF: DeserializerDef) type {
+    const State = DeserialState(DDEF);
+    const TempAllocs = grow_array(AllocRecord, 16, DDEF.TEMP_ALLOC_SOURCE);
+    return struct {
+        const Self = @This();
+        state: *State,
+        from_version: u32,
+        to_version: u32,
+        temp_allocs: TempAllocs,
+
+        fn init(state: *State, from_version: u32, to_version: u32) Self {
+            return .{
+                .state = state,
+                .from_version = from_version,
+                .to_version = to_version,
+                .temp_allocs = TempAllocs.init(state.temp_alloc, state.passed_temp_alloc),
+            };
+        }
+
+        fn free_temp_record(self: *Self, rec: AllocRecord) void {
+            const pow2 = PowerOf2.from_std_align(std.mem.Alignment.fromByteUnits(rec.alignment_bytes));
+            self.state.temp_alloc.free_raw_native(rec.ptr[0..rec.len], pow2, self.state.passed_temp_alloc);
+        }
+
+        pub fn deinit(self: *Self) void {
+            var i = self.temp_allocs.len;
+            while (i > 0) {
+                i -= 1;
+                self.free_temp_record(self.temp_allocs.items_const()[i]);
+            }
+            self.temp_allocs.deinit();
+        }
+
+        pub fn alloc_raw(self: *Self, comptime align_bytes: usize, byte_len: usize) anyerror![]u8 {
+            return self.state.alloc_tracked(align_bytes, byte_len);
+        }
+
+        pub fn create(self: *Self, comptime T: type) anyerror!*T {
+            const align_bytes = comptime @max(@alignOf(T), 1);
+            const slice = try self.alloc_types_with_align(T, 1, align_bytes);
+            return &slice[0];
+        }
+
+        pub fn destroy(self: *Self, comptime T: type, ptr: *T) void {
+            _ = @sizeOf(T);
+            self.state.free_tracked(@intFromPtr(ptr), 1);
+        }
+
+        pub fn alloc_bytes(self: *Self, byte_len: usize) anyerror![]u8 {
+            return self.state.alloc_tracked(1, byte_len);
+        }
+
+        pub fn alloc_types(self: *Self, comptime T: type, count: usize) anyerror![]T {
+            return self.state.alloc_types_aligned(T, count, @alignOf(T));
+        }
+
+        pub fn alloc_types_with_align(self: *Self, comptime T: type, count: usize, comptime align_bytes: usize) anyerror![]T {
+            return self.state.alloc_types_aligned(T, count, align_bytes);
+        }
+
+        pub fn free_bytes(self: *Self, bytes: []u8) void {
+            self.state.free_tracked(@intFromPtr(bytes.ptr), bytes.len);
+        }
+
+        pub fn free_types(self: *Self, comptime T: type, values: []T) void {
+            _ = @sizeOf(T);
+            self.state.free_tracked(@intFromPtr(values.ptr), values.len);
+        }
+
+        /// Transfers tracked ownership of a single-item pointer or slice allocation from the source
+        /// generation to the destination generation without copying. Repeated transfers within the
+        /// same step are idempotent and zero-length slices are returned unchanged. Passing a
+        /// nonempty allocation that is not tracked by the source (or an unrelated) generation is a
+        /// programmer error. Static/external pointers must not be passed here.
+        ///
+        /// Note: directly assigning a tracked old pointer without `transfer` is a contract
+        /// violation because the old allocation is freed after this step succeeds.
+        pub fn transfer(self: *Self, value: anytype) @TypeOf(value) {
+            const V = @TypeOf(value);
+            const info = @typeInfo(V);
+            if (comptime info != .pointer) {
+                @compileError("VersionMigration.transfer supports only single-item pointers and slices, got `" ++ @typeName(V) ++ "`");
+            }
+            switch (comptime info.pointer.size) {
+                .one => {
+                    self.state.transfer_tracked(self.from_version, self.to_version, @intFromPtr(value));
+                },
+                .slice => {
+                    if (value.len == 0) return value;
+                    self.state.transfer_tracked(self.from_version, self.to_version, @intFromPtr(value.ptr));
+                },
+                else => @compileError("VersionMigration.transfer supports only single-item pointers and slices, got `" ++ @typeName(V) ++ "`"),
+            }
+            return value;
+        }
+
+        fn free_temp_tracked(self: *Self, ptr_addr: usize) void {
+            const list = self.temp_allocs.items_const();
+            for (list, 0..) |rec, i| {
+                if (@intFromPtr(rec.ptr) == ptr_addr) {
+                    self.free_temp_record(rec);
+                    var j = i;
+                    while (j + 1 < self.temp_allocs.len) : (j += 1) {
+                        self.temp_allocs.all_ptr()[j] = self.temp_allocs.all_ptr()[j + 1];
+                    }
+                    self.temp_allocs.len -= 1;
+                    return;
+                }
+            }
+            assert_with_reason(false, @src(), "free of untracked temporary migration allocation at 0x{x}", .{ptr_addr});
+        }
+
+        pub fn alloc_temp_raw(self: *Self, comptime align_bytes: usize, byte_len: usize) anyerror![]u8 {
+            if (byte_len == 0) return @as([]u8, &.{});
+            if (comptime DDEF.TEMP_ALLOC_SOURCE.CAN_NEVER_ALLOCATE()) return error.SERIALIZER_SCRATCH_ALLOCATOR_REQUIRED;
+            const align_obj = comptime std.mem.Alignment.fromByteUnits(align_bytes);
+            const pow2 = comptime PowerOf2.from_std_align(align_obj);
+            const raw = self.state.temp_alloc.alloc_raw_native(byte_len, pow2, self.state.passed_temp_alloc) orelse return error.OutOfMemory;
+            self.temp_allocs.append(.{
+                .ptr = raw,
+                .len = byte_len,
+                .alignment_bytes = align_bytes,
+                .owner_version = 0,
+            }) catch |e| {
+                self.state.temp_alloc.free_raw_native(raw[0..byte_len], pow2, self.state.passed_temp_alloc);
+                return e;
+            };
+            return raw[0..byte_len];
+        }
+
+        pub fn alloc_temp_bytes(self: *Self, byte_len: usize) anyerror![]u8 {
+            return self.alloc_temp_raw(1, byte_len);
+        }
+
+        pub fn alloc_temp_types(self: *Self, comptime T: type, count: usize) anyerror![]T {
+            if (count == 0) return &[_]T{};
+            const byte_len = std.math.mul(usize, count, @sizeOf(T)) catch return error.OutOfMemory;
+            const actual_len = if (byte_len == 0) @as(usize, 1) else byte_len;
+            const align_bytes = comptime @max(@alignOf(T), 1);
+            const mem = try self.alloc_temp_raw(align_bytes, actual_len);
+            const ptr: [*]T = @ptrCast(@alignCast(mem.ptr));
+            return ptr[0..count];
+        }
+
+        pub fn create_temp(self: *Self, comptime T: type) anyerror!*T {
+            const slice = try self.alloc_temp_types(T, 1);
+            return &slice[0];
+        }
+
+        pub fn free_temp_bytes(self: *Self, bytes: []u8) void {
+            if (bytes.len == 0) return;
+            self.free_temp_tracked(@intFromPtr(bytes.ptr));
+        }
+
+        pub fn free_temp_types(self: *Self, comptime T: type, values: []T) void {
+            _ = @sizeOf(T);
+            if (values.len == 0) return;
+            self.free_temp_tracked(@intFromPtr(values.ptr));
+        }
+    };
+}
+
+fn VersionOps(comptime DDEF: DeserializerDef) type {
+    const State = DeserialState(DDEF);
+    return struct {
+        version: u32,
+        decode_temp: *const fn (*State) anyerror!*anyopaque,
+        alloc_temp: *const fn (*State) anyerror!*anyopaque,
+        free_temp: *const fn (*State, *anyopaque) void,
+        upgrade_from_prev: ?*const fn (*State, *anyopaque, *anyopaque) anyerror!void,
+        downgrade_to_prev: ?*const fn (*State, *anyopaque, *anyopaque) anyerror!void,
+        prev_ops: ?*const fn () *const VersionOps(DDEF),
+        next_ops: ?*const fn () *const VersionOps(DDEF),
+    };
+}
+
+fn version_ops(comptime DDEF: DeserializerDef, comptime T: type) *const VersionOps(DDEF) {
+    const Ops = VersionOps(DDEF);
+    const State = DeserialState(DDEF);
+    const Impl = struct {
+        fn decodeTemp(state: *State) anyerror!*anyopaque {
+            const ptr = try state.alloc_temp_root(T);
+            errdefer state.free_temp_root(T, ptr);
+            const prev_owner = state.active_owner_version;
+            state.active_owner_version = comptime version_info(T).version;
+            defer state.active_owner_version = prev_owner;
+            try state.run_root_result(T, @alignOf(T), @ptrCast(ptr));
+            return @ptrCast(ptr);
+        }
+
+        fn allocTemp(state: *State) anyerror!*anyopaque {
+            const ptr = try state.alloc_temp_root(T);
+            return @ptrCast(ptr);
+        }
+
+        fn freeTemp(state: *State, ptr: *anyopaque) void {
+            const typed: *T = @ptrCast(@alignCast(ptr));
+            state.free_temp_root(T, typed);
+        }
+
+        fn migrateUpgrade(state: *State, src: *anyopaque, dst: *anyopaque) anyerror!void {
+            const Prev = comptime version_info(T).prev;
+            const prev_ptr: *const Prev = @ptrCast(@alignCast(src));
+            const self_ptr: *T = @ptrCast(@alignCast(dst));
+            const from_ver = comptime version_info(Prev).version;
+            const to_ver = comptime version_info(T).version;
+            const prev_owner = state.active_owner_version;
+            state.active_owner_version = to_ver;
+            defer state.active_owner_version = prev_owner;
+            var migration = VersionMigration(DDEF).init(state, from_ver, to_ver);
+            defer migration.deinit();
+            try @field(T, "SERIAL").upgrade_from_prev(prev_ptr, self_ptr, DDEF, &migration);
+        }
+
+        fn migrateDowngrade(state: *State, src: *anyopaque, dst: *anyopaque) anyerror!void {
+            const Prev = comptime version_info(T).prev;
+            const self_ptr: *const T = @ptrCast(@alignCast(src));
+            const prev_ptr: *Prev = @ptrCast(@alignCast(dst));
+            const from_ver = comptime version_info(T).version;
+            const to_ver = comptime version_info(Prev).version;
+            const prev_owner = state.active_owner_version;
+            state.active_owner_version = to_ver;
+            defer state.active_owner_version = prev_owner;
+            var migration = VersionMigration(DDEF).init(state, from_ver, to_ver);
+            defer migration.deinit();
+            try @field(T, "SERIAL").downgrade_to_prev(self_ptr, prev_ptr, DDEF, &migration);
+        }
+
+        fn prevOps() *const Ops {
+            return version_ops(DDEF, comptime version_info(T).prev);
+        }
+
+        fn nextOps() *const Ops {
+            return version_ops(DDEF, comptime version_info(T).next);
+        }
+
+        const ops: Ops = .{
+            .version = version_info(T).version,
+            .decode_temp = &decodeTemp,
+            .alloc_temp = &allocTemp,
+            .free_temp = &freeTemp,
+            .upgrade_from_prev = if (version_info(T).prev != void) &migrateUpgrade else null,
+            .downgrade_to_prev = if (version_info(T).prev != void) &migrateDowngrade else null,
+            .prev_ops = if (version_info(T).prev != void) &prevOps else null,
+            .next_ops = if (version_info(T).next != void) &nextOps else null,
+        };
+    };
+    return &Impl.ops;
+}
+
+fn deserialize_with_state(
+    comptime DDEF: DeserializerDef,
+    comptime versioning: VersioningMode,
+    state: *DeserialState(DDEF),
+    comptime RootT: type,
+    comptime root_align_bytes: usize,
+    dest_ptr: *anyopaque,
+) anyerror!DeserializeResult(versioning) {
+    if (comptime versioning == .USE_VERSIONING) {
+        return try deserialize_versioned_root(DDEF, state, RootT, root_align_bytes, dest_ptr);
+    } else {
+        try state.run_root_result(RootT, root_align_bytes, dest_ptr);
+        return;
+    }
+}
+
+fn deserialize_versioned_root(
+    comptime DDEF: DeserializerDef,
+    state: *DeserialState(DDEF),
+    comptime RootT: type,
+    comptime root_align_bytes: usize,
+    dest_ptr: *anyopaque,
+) anyerror!VersionDeserializeResult {
+    comptime validate_version_chain(RootT);
+    var source_version: u32 = undefined;
+    try state.read_encoded(u32, .LITTLE_ENDIAN, &source_version);
+    const target_version = comptime version_info(RootT).version;
+    if (source_version == target_version) {
+        const prev_owner = state.active_owner_version;
+        state.active_owner_version = target_version;
+        defer state.active_owner_version = prev_owner;
+        try state.run_root_result(RootT, root_align_bytes, dest_ptr);
+        return .{ .source_version = source_version, .target_version = target_version };
+    }
+
+    const Ops = VersionOps(DDEF);
+    var ops = version_ops(DDEF, RootT);
+    if (source_version < target_version) {
+        while (ops.version > source_version) {
+            const prev_fn = ops.prev_ops orelse return error.SERIALIZER_UNSUPPORTED_VERSION;
+            ops = prev_fn();
+            if (ops.version < source_version) return error.SERIALIZER_UNSUPPORTED_VERSION;
+        }
+    } else {
+        while (ops.version < source_version) {
+            const next_fn = ops.next_ops orelse return error.SERIALIZER_UNSUPPORTED_VERSION;
+            ops = next_fn();
+            if (ops.version > source_version) return error.SERIALIZER_UNSUPPORTED_VERSION;
+        }
+    }
+    if (ops.version != source_version) return error.SERIALIZER_UNSUPPORTED_VERSION;
+
+    const source_root = try ops.decode_temp(state);
+    var current_ops: *const Ops = ops;
+    var current_ptr: *anyopaque = source_root;
+    var current_is_temp: bool = true;
+    errdefer {
+        if (current_is_temp) current_ops.free_temp(state, current_ptr);
+    }
+
+    while (current_ops.version != target_version) {
+        const is_upgrade = current_ops.version < target_version;
+        const adjacent_ops = if (is_upgrade)
+            (current_ops.next_ops orelse return error.SERIALIZER_UNSUPPORTED_VERSION)()
+        else
+            (current_ops.prev_ops orelse return error.SERIALIZER_UNSUPPORTED_VERSION)();
+        const next_is_temp = adjacent_ops.version != target_version;
+        var next_ptr: *anyopaque = undefined;
+        if (next_is_temp) {
+            next_ptr = try adjacent_ops.alloc_temp(state);
+        } else {
+            next_ptr = dest_ptr;
+        }
+        {
+            errdefer if (next_is_temp) adjacent_ops.free_temp(state, next_ptr);
+            if (is_upgrade) {
+                const upgrade_fn = adjacent_ops.upgrade_from_prev orelse return error.SERIALIZER_UNSUPPORTED_VERSION;
+                try upgrade_fn(state, current_ptr, next_ptr);
+            } else {
+                const downgrade_fn = current_ops.downgrade_to_prev orelse return error.SERIALIZER_UNSUPPORTED_VERSION;
+                try downgrade_fn(state, current_ptr, next_ptr);
+            }
+        }
+        state.free_generation(current_ops.version);
+        if (current_is_temp) {
+            current_ops.free_temp(state, current_ptr);
+        }
+        current_ops = adjacent_ops;
+        current_ptr = next_ptr;
+        current_is_temp = next_is_temp;
+    }
+
+    for (state.allocs.items_const()) |rec| {
+        assert_with_reason(
+            rec.owner_version == target_version,
+            @src(),
+            "versioned deserialization left a data allocation owned by version {d}, expected target version {d}",
+            .{ rec.owner_version, target_version },
+        );
+    }
+    return .{ .source_version = source_version, .target_version = target_version };
 }
