@@ -151,6 +151,18 @@ pub const HashAlgorithm = enum(u8) {
     HMAC_SHA_256 = 3,
     HMAC_SHA_384 = 4,
     HMAC_SHA_512 = 5,
+    HMAC_SHA3_128 = 6,
+    HMAC_SHA3_256 = 7,
+    HMAC_BLAKE2S_128 = 8,
+    HMAC_BLAKE2S_160 = 9,
+    HMAC_BLAKE2S_224 = 10,
+    HMAC_BLAKE2S_256 = 11,
+    HMAC_BLAKE2B_128 = 12,
+    HMAC_BLAKE2B_160 = 13,
+    HMAC_BLAKE2B_256 = 14,
+    HMAC_BLAKE2B_384 = 15,
+    HMAC_BLAKE2B_512 = 16,
+    HMAC_BLAKE3_256 = 17,
 
     pub const IMPLS = [_]type{
         std.crypto.auth.hmac.HmacMd5,
@@ -159,6 +171,18 @@ pub const HashAlgorithm = enum(u8) {
         std.crypto.auth.hmac.sha2.HmacSha256,
         std.crypto.auth.hmac.sha2.HmacSha384,
         std.crypto.auth.hmac.sha2.HmacSha512,
+        Root.Crypto.HMAC_Adapters.KMac128Fixed,
+        Root.Crypto.HMAC_Adapters.KMac256Fixed,
+        Root.Crypto.HMAC_Adapters.Blake2sFixed_128,
+        Root.Crypto.HMAC_Adapters.Blake2sFixed_160,
+        Root.Crypto.HMAC_Adapters.Blake2sFixed_224,
+        Root.Crypto.HMAC_Adapters.Blake2sFixed_256,
+        Root.Crypto.HMAC_Adapters.Blake2bFixed_128,
+        Root.Crypto.HMAC_Adapters.Blake2bFixed_160,
+        Root.Crypto.HMAC_Adapters.Blake2bFixed_256,
+        Root.Crypto.HMAC_Adapters.Blake2bFixed_384,
+        Root.Crypto.HMAC_Adapters.Blake2bFixed_512,
+        Root.Crypto.HMAC_Adapters.Blake3Fixed_256,
     };
 
     pub fn Type(comptime self: @This()) type {

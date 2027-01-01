@@ -1056,6 +1056,60 @@ test "Serializer -> protected AEAD roundtrip and tamper detection" {
     try std.testing.expectError(error.SERIALIZER_AUTHENTICATION_FAILED, rd_bad.deserialize(&dec, mode, dmode_init, .NO_VERSIONING, .{}, AllocSource.passed_allocator_interface(), deserAdapter(), arena.allocator(), NoTempSource, NoTempAdapter{}, {}));
 }
 
+test "Serializer -> built-in HMAC and AEAD algorithm contracts" {
+    const hash_info = @typeInfo(BRW.HashAlgorithm).@"enum";
+    try std.testing.expectEqual(hash_info.field_names.len, BRW.HashAlgorithm.IMPLS.len);
+    inline for (hash_info.field_names, hash_info.field_values) |_, value| {
+        const alg: BRW.HashAlgorithm = @enumFromInt(value);
+        const H = alg.Type();
+        const mac_len = H.mac_length;
+        try std.testing.expect(mac_len > 0);
+        if (comptime @TypeOf(H.init) != fn ([]const u8) H) {
+            @compileError("HMAC algorithm `" ++ @typeName(H) ++ "` has an invalid `init` signature");
+        }
+        if (comptime @TypeOf(H.update) != fn (*H, []const u8) void) {
+            @compileError("HMAC algorithm `" ++ @typeName(H) ++ "` has an invalid `update` signature");
+        }
+        if (comptime @TypeOf(H.final) != fn (*H, *[mac_len]u8) void) {
+            @compileError("HMAC algorithm `" ++ @typeName(H) ++ "` has an invalid `final` signature");
+        }
+        var hasher = H.init("sanity-key");
+        hasher.update("sanity-message");
+        var out: [mac_len]u8 = undefined;
+        hasher.final(&out);
+    }
+
+    const enc_info = @typeInfo(BRW.EncryptAlgorithm).@"enum";
+    try std.testing.expectEqual(enc_info.field_names.len, BRW.EncryptAlgorithm.IMPLS.len);
+    inline for (enc_info.field_names, enc_info.field_values) |_, value| {
+        const alg: BRW.EncryptAlgorithm = @enumFromInt(value);
+        const A = alg.Type();
+        try std.testing.expect(A.key_length > 0);
+        try std.testing.expect(A.nonce_length > 0);
+        try std.testing.expect(A.tag_length > 0);
+        const EncryptFn = fn ([]u8, *[A.tag_length]u8, []const u8, []const u8, [A.nonce_length]u8, [A.key_length]u8) void;
+        const DecryptFn = fn ([]u8, []const u8, [A.tag_length]u8, []const u8, [A.nonce_length]u8, [A.key_length]u8) std.crypto.errors.AuthenticationError!void;
+        if (comptime @TypeOf(A.encrypt) != EncryptFn) {
+            @compileError("AEAD algorithm `" ++ @typeName(A) ++ "` has an invalid `encrypt` signature");
+        }
+        if (comptime @TypeOf(A.decrypt) != DecryptFn) {
+            @compileError("AEAD algorithm `" ++ @typeName(A) ++ "` has an invalid `decrypt` signature");
+        }
+        const msg = "sanity-message";
+        const ad = "sanity-ad";
+        var key: [A.key_length]u8 = undefined;
+        @memset(&key, 0xA5);
+        var nonce: [A.nonce_length]u8 = undefined;
+        @memset(&nonce, 0x5A);
+        var ciphertext: [msg.len]u8 = undefined;
+        var tag: [A.tag_length]u8 = undefined;
+        A.encrypt(&ciphertext, &tag, msg, ad, nonce, key);
+        var plaintext: [msg.len]u8 = undefined;
+        try A.decrypt(&plaintext, &ciphertext, tag, ad, nonce, key);
+        try std.testing.expectEqualSlices(u8, msg, &plaintext);
+    }
+}
+
 test "Serializer -> protected HMAC exact layout and digest" {
     const V = struct { a: u32 };
     const val = V{ .a = 0x11223344 };
